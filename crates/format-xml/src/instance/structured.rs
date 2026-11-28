@@ -463,16 +463,42 @@ mod tests {
     fn native_first_child_and_nil_comment_rules_are_preserved() {
         let mut schema = SchemaNode::scalar("Value", ScalarType::String);
         schema.nillable = true;
-        for input in [
-            "<Value><!--barrier-->later text</Value>",
-            "<Value><?barrier value?>later text</Value>",
-            "<Value xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:nil='true'><!-- --><?allowed value?></Value>",
+        // The bounded reader takes text only from its first child. The standard reader
+        // selects the first nonempty direct text node without trimming it.
+        for (input, bounded, standard) in [
+            ("<Value><!--barrier-->later text</Value>", "", "later text"),
+            (
+                "<Value><?barrier value?>later text</Value>",
+                "",
+                "later text",
+            ),
+            (
+                "<Value><!--barrier--> \tfirst<!--split-->last</Value>",
+                "",
+                " \tfirst",
+            ),
+            (
+                "<Value> \tfirst<?split value?>last</Value>",
+                " \tfirst",
+                " \tfirst",
+            ),
         ] {
             assert_eq!(
                 from_str_structured(input, &schema).unwrap(),
-                super::super::from_str(input, &schema).unwrap()
+                Instance::Scalar(Value::String(bounded.into())),
+                "{input}"
+            );
+            assert_eq!(
+                super::super::from_str(input, &schema).unwrap(),
+                Instance::Scalar(Value::String(standard.into())),
+                "{input}"
             );
         }
+        let input = "<Value xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:nil='true'><!-- --><?allowed value?></Value>";
+        let nil = Instance::Scalar(Value::xml_nil());
+        assert_eq!(from_str_structured(input, &schema).unwrap(), nil);
+        assert_eq!(super::super::from_str(input, &schema).unwrap(), nil);
+
         let input = "<Value xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:nil='1'><!--nonblank--></Value>";
         assert!(matches!(
             from_str_structured(input, &schema),

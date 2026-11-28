@@ -161,7 +161,12 @@ fn read_node_with_root_policy(
             if xml_nil {
                 return Ok(Instance::Scalar(Value::xml_nil()));
             }
-            let text = el.text().unwrap_or("");
+            // Empty CDATA can leave a parser text node, but XPath text nodes are nonempty.
+            let text = el
+                .children()
+                .filter(roxmltree::Node::is_text)
+                .find_map(|child| child.text().filter(|text| !text.is_empty()))
+                .unwrap_or("");
             Ok(Instance::Scalar(parse_input_schema_scalar(
                 schema, *ty, text,
             )?))
