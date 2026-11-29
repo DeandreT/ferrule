@@ -94,7 +94,9 @@ fn generated_joined_concatenated_and_document_receivers_refuse_only_the_count_us
         );
     let concatenated = DESIGN.replace(r#"<entry name="Cell" inpkey="120"><entry name="Label" inpkey="121"/><entry name="Count" inpkey="122"/></entry>"#, r#"<entry name="Cell" inpkey="120"><entry name="Label" inpkey="121"/><entry name="Count" inpkey="122"/></entry><entry name="Cell" inpkey="130"><entry name="Label" inpkey="131"/><entry name="Count" inpkey="132"/></entry>"#)
         .replace("</connections>", r#"<edge from="12" to="130"/><edge from="13" to="131"/><edge from="51" to="132"/></connections>"#);
-    let document = DESIGN.replace(r#"<root><entry name="Results">"#, r#"<root><entry name="FileInstance" inpkey="210"><file role="outputinstance" name="fallback.xml"/><entry name="document"><entry name="Results">"#)
+    // Match the multiline target boundary on both LF and CRLF checkouts.
+    let document_fixture = DESIGN.replace("\r\n", "\n");
+    let document = document_fixture.replace(r#"<root><entry name="Results">"#, r#"<root><entry name="FileInstance" inpkey="210"><file role="outputinstance" name="fallback.xml"/><entry name="document"><entry name="Results">"#)
         .replace(r#"</entry></root>
     <document schema="row-cell-target.xsd""#, r#"</entry></entry></entry></root>
     <document schema="row-cell-target.xsd""#)
