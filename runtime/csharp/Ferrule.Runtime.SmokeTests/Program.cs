@@ -441,6 +441,7 @@ internal static partial class Program
                 "regex property invalid and unsupported queries",
                 RegexPropertyInvalidAndUnsupportedQueries
             ),
+            ("portable scalar catalog dispatch", PortableCatalogDispatch),
             ("portable scalar function batch A", ScalarFunctionBatchA),
             ("portable scalar function batch B", ScalarFunctionBatchB),
             ("portable scalar function batch C", ScalarFunctionBatchC),
