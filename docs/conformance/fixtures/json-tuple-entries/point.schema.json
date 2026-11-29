@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["Closed", "Open"],
+  "properties": {
+    "Closed": {
+      "type": "array",
+      "prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "integer"}],
+      "items": false,
+      "minItems": 3
+    },
+    "Open": {
+      "type": "array",
+      "prefixItems": [{"type": "string"}, {"type": "integer"}],
+      "items": {"type": "integer"},
+      "minItems": 2,
+      "maxItems": 5
+    }
+  }
+}

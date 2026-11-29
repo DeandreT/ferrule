@@ -20,6 +20,7 @@ mod flextext;
 mod generic_xml;
 mod http_get;
 mod json;
+mod json_tuple;
 mod json_undeclared;
 mod json_variable;
 pub(super) mod occurrence_provenance;

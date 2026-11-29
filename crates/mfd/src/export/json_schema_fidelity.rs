@@ -12,8 +12,8 @@ use serde_json::Value;
 use crate::MfdError;
 
 pub(super) fn render(schema: &SchemaNode, owner: &str) -> Result<String, MfdError> {
-    // Design entries cannot address tuple positions yet, so a frame never
-    // reaches a generated sibling.
+    // Parser/serializer and other specialized components have no qualified
+    // positional entries. Only an admitted ordinary boundary uses them.
     if schema.contains_json_tuple() {
         return Err(
             format_json::JsonFormatError::UnsupportedJsonTupleFrameExport {
@@ -22,6 +22,10 @@ pub(super) fn render(schema: &SchemaNode, owner: &str) -> Result<String, MfdErro
             .into(),
         );
     }
+    render_boundary(schema, owner)
+}
+
+pub(super) fn render_boundary(schema: &SchemaNode, owner: &str) -> Result<String, MfdError> {
     let rendered = format_json::json_schema::export(schema)?;
     let imported = format_json::json_schema::import_str(&rendered).map_err(|error| {
         MfdError::SchemaFidelity(format!(

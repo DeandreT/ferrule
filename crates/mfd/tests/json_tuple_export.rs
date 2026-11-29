@@ -1,5 +1,5 @@
-//! `.mfd` export refuses JSON tuple frames before writing anything, because
-//! design entries cannot address tuple positions yet.
+//! Tuple projects outside the native positional projection are refused before
+//! any design or schema sibling is published.
 
 use std::error::Error;
 

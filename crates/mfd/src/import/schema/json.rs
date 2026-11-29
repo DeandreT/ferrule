@@ -203,8 +203,18 @@ fn read_json_component_resolved(
     let mut schema = json_el
         .and_then(|j| j.attribute("schema"))
         .and_then(|rel| {
-            let imported =
-                shared::read_json_schema_resource(mfd_path, resources, rel, "JSON Schema");
+            let imported = shared::read_json_resource(mfd_path, resources, rel, "JSON Schema")
+                .and_then(|schema| {
+                    if schema.contains_json_tuple() && ordinary_json_schema_declaration(component) {
+                        super::json_tuple::check_xml(root_el)?;
+                        super::json_tuple::check_wrapper_path(root_el, entry)?;
+                        if let Some(proved) = super::json_tuple::ports(entry, &schema, is_source) {
+                            ports = proved;
+                            return Ok(schema);
+                        }
+                    }
+                    shared::refuse_json_tuple_frames(schema)
+                });
             match imported {
                 Ok(schema) => {
                     json_schema_imported = true;
