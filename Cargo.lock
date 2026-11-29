@@ -979,6 +979,7 @@ dependencies = [
  "engine",
  "format-edi",
  "format-xml",
+ "functions",
  "ir",
  "mapping",
  "serde",

@@ -42,7 +42,8 @@ mod scalar;
 
 pub use catalog::{
     BuiltinArity, BuiltinCategory, BuiltinDefinition, BuiltinExposure, BuiltinNames,
-    BuiltinParameter, ScalarDomain, catalog as builtin_catalog, find as builtin,
+    BuiltinParameter, MfdFunctionName, ScalarDomain, ScalarFunction, catalog as builtin_catalog,
+    find as builtin,
 };
 #[cfg(feature = "runtime")]
 pub use invocation_counters::{
