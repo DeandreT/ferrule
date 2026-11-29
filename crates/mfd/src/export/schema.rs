@@ -379,7 +379,7 @@ pub(super) fn render_schema_component(
                     });
             sibling = Some(GeneratedSibling {
                 path: dir.join(&schema_file),
-                contents: super::json_schema_fidelity::render(
+                contents: super::json_schema_fidelity::render_boundary(
                     schema,
                     &format!("JSON boundary `{component_name}`"),
                 )?,
@@ -1810,6 +1810,22 @@ impl PortTree {
     ) {
         let pad = "\t".repeat(indent);
         let key = self.by_abs[&*path];
+        if let Some(frame) = node.json_tuple_frame() {
+            let _ = writeln!(out, "{pad}<entry name=\"array\" expanded=\"1\">");
+            for (i, member) in frame.members.iter().chain(frame.rest).enumerate() {
+                let role = crate::json_tuple_entries::role_name(i, member);
+                path.push(member.name.clone());
+                let pin = self.by_abs[&*path];
+                path.pop();
+                let ty = crate::json_tuple_entries::leaf_name(member).expect("admitted tuple leaf");
+                let _ = writeln!(
+                    out,
+                    "{pad}\t<entry name=\"{role}\" type=\"json-item\"><entry name=\"{ty}\" {attr}=\"{pin}\"/></entry>"
+                );
+            }
+            let _ = writeln!(out, "{pad}</entry>");
+            return;
+        }
         if let Some(item) = node.json_array_wrapper_item() {
             path.push(item.name.clone());
             let item_key = if item.json_array_wrapper {

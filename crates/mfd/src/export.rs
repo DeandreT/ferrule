@@ -403,6 +403,16 @@ fn prepare_export_mode(
     path: &Path,
     filesystem: bool,
 ) -> Result<PreparedExport, MfdError> {
+    if let Some(schema) = crate::json_tuple_entries::tuple_boundary(project)
+        && !crate::json_tuple_entries::supports_projection(project)
+    {
+        return Err(
+            format_json::JsonFormatError::UnsupportedJsonTupleFrameExport {
+                schema: schema.name.clone(),
+            }
+            .into(),
+        );
+    }
     if project.execution_contract.is_some() {
         return Err(MfdError::Unsupported(
             "closed primary-source safety guards have no fail-closed .mfd export representation"

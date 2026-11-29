@@ -1,7 +1,5 @@
-//! A referenced JSON Schema whose positional array items differ keeps the
-//! schema-fallback diagnostic and the design's entry tree. The importer
-//! models such schemas as tuple frames, and the MFD boundary refuses the
-//! frames until entries can address them (#1230).
+//! Without matching positional entries a tuple schema keeps the schema
+//! fallback diagnostic and the design's ordinary entry tree.
 
 use std::error::Error;
 
@@ -99,12 +97,25 @@ fn heterogeneous_positional_schemas_keep_the_fallback() -> Result<(), Box<dyn Er
         ),
     ];
     for (label, schema) in cases {
+        // A failure to import the schema itself must not masquerade as an
+        // intentional refusal at the MFD boundary.
+        assert!(
+            format_json::json_schema::import_str(schema)?.contains_json_tuple(),
+            "{label}"
+        );
         let directory = TempDir::new(label)?;
         let file = (import(&directory, UNREADABLE)?, import(&directory, schema)?);
         let package = (import_package(UNREADABLE)?, import_package(schema)?);
         for (unreadable, imported) in [file, package] {
             assert_fallback(&unreadable, label);
             assert_fallback(&imported, label);
+            assert!(
+                imported.warnings.iter().any(|warning| {
+                    warning.starts_with(FALLBACK) && warning.contains("contains a JSON tuple frame")
+                }),
+                "{label}: {:?}",
+                imported.warnings
+            );
             assert!(!imported.project.source.contains_json_tuple(), "{label}");
             assert_eq!(
                 imported.project.source, unreadable.project.source,

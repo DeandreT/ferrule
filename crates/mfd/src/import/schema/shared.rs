@@ -11,22 +11,34 @@ pub(super) fn read_json_schema_resource(
     reference: &str,
     description: &str,
 ) -> Result<SchemaNode, String> {
-    let schema = match resources {
+    refuse_json_tuple_frames(read_json_resource(
+        mfd_path,
+        resources,
+        reference,
+        description,
+    )?)
+}
+
+pub(super) fn read_json_resource(
+    mfd_path: &Path,
+    resources: Option<&ResourceResolver>,
+    reference: &str,
+    description: &str,
+) -> Result<SchemaNode, String> {
+    match resources {
         Some(resources) => resources.import_json_schema(reference),
         None => {
             let path = super::resolve_resource_reference(mfd_path, None, reference, description)?;
             format_json::json_schema::import(&path).map_err(|error| error.to_string())
         }
-    }?;
-    refuse_json_tuple_frames(schema)
+    }
 }
 
-/// MFD entries cannot address tuple positions yet, so a schema that imports
-/// with a frame takes the caller's schema-fallback diagnostic and entry tree.
-fn refuse_json_tuple_frames(schema: SchemaNode) -> Result<SchemaNode, String> {
+/// Without a complete physical tuple declaration use the ordinary fallback.
+pub(super) fn refuse_json_tuple_frames(schema: SchemaNode) -> Result<SchemaNode, String> {
     if schema.contains_json_tuple() {
         return Err(format!(
-            "schema `{}` contains a JSON tuple frame; .mfd designs do not support JSON tuple frames until #1230",
+            "schema `{}` contains a JSON tuple frame without matching positional entries",
             schema.name
         ));
     }
@@ -464,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn json_schemas_with_tuple_frames_are_refused() {
+    fn tuple_frames_without_matching_entries_are_refused() {
         use ir::{ItemCountRange, JsonTupleLayout, JsonTupleTail, ScalarType};
 
         let point = || {
@@ -492,7 +504,10 @@ mod tests {
         for schema in [frame.clone(), document(frame)] {
             let error = refuse_json_tuple_frames(schema).unwrap_err();
             assert!(error.contains("JSON tuple frame"), "{error}");
-            assert!(error.contains("#1230"), "{error}");
+            assert!(
+                error.contains("without matching positional entries"),
+                "{error}"
+            );
         }
         let ordinary = document(point());
         assert_eq!(refuse_json_tuple_frames(ordinary.clone()), Ok(ordinary));

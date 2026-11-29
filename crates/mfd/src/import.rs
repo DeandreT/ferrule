@@ -1839,6 +1839,19 @@ fn import_resolved(
         .finish_construction()
         .map_err(MfdError::Resource)?;
     context_audit.map_err(MfdError::UnsupportedImport)?;
+    if crate::json_tuple_entries::tuple_boundary(&project).is_some()
+        && (!crate::json_tuple_entries::supports_projection(&project)
+            || !edges.complete
+            || !copy_all_targets.is_empty()
+            || !primary.output_keys.is_disjoint(&target.input_keys)
+            || edges.feeds.len() != target.ports.values().filter(|p| p.len() == 2).count()
+            || !edges.feeds.iter().all(|(to, from)| {
+                target.ports.get(to).is_some_and(|p| p.len() == 2)
+                    && primary.ports.get(from).is_some_and(|p| p.len() == 2)
+            }))
+    {
+        warnings.push("JSON tuple entries require a complete direct positional projection with a matching tail".into());
+    }
     filtered_counts
         .audit(
             &materialized_counts,

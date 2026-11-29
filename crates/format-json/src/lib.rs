@@ -241,10 +241,9 @@ pub enum JsonFormatError {
     UndeclaredTupleField { name: String, field: String },
     #[error("non-repeating tuple frame root `{name}` cannot hold root rows or JSON Lines records")]
     TupleRootRows { name: String },
-    /// `.mfd` export refuses frames until design entries can address tuple
-    /// positions; JSON Schema export itself writes them.
+    /// The project cannot represent this frame with native MFD entries.
     #[error(
-        "schema `{schema}` contains a JSON tuple frame; `.mfd` export cannot address tuple positions yet"
+        "schema `{schema}` contains a JSON tuple frame outside the supported `.mfd` positional mapping"
     )]
     UnsupportedJsonTupleFrameExport { schema: String },
     #[error("JSON object-item nullability metadata on `{name}` is invalid")]

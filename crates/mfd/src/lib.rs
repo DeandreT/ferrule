@@ -57,6 +57,7 @@ mod float_cast_shape;
 mod function_names;
 mod import;
 mod json_parser_recipe;
+mod json_tuple_entries;
 mod node_inputs;
 mod package;
 mod resource;
