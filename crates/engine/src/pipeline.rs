@@ -130,7 +130,12 @@ pub fn run_pipeline_with_context(
     if observers.tracing || observers.debugging {
         let plan = plan_pipeline(pipeline).map_err(PipelineError::Invalid)?;
         validate_hosts(&plan, hosts)?;
-        check_plan_source_ownership_capability(pipeline, &plan, observers)?;
+        check_plan_source_ownership_capability(
+            pipeline,
+            &plan,
+            observers,
+            execution.owned_source_limits,
+        )?;
     }
     run_pipeline_with_stage_contexts(pipeline, hosts, |_| *execution)
 }
@@ -154,17 +159,24 @@ pub fn check_pipeline_source_ownership_capability_with_observers(
     observers: crate::SourceOwnershipObservers,
 ) -> Result<(), PipelineError> {
     let plan = plan_pipeline(pipeline).map_err(PipelineError::Invalid)?;
-    check_plan_source_ownership_capability(pipeline, &plan, observers)
+    check_plan_source_ownership_capability(
+        pipeline,
+        &plan,
+        observers,
+        crate::OwnedSourceLimits::default(),
+    )
 }
 
 fn check_plan_source_ownership_capability(
     pipeline: &Pipeline,
     plan: &Plan,
     observers: crate::SourceOwnershipObservers,
+    limits: crate::OwnedSourceLimits,
 ) -> Result<(), PipelineError> {
     for &index in &plan.order {
         let stage = &pipeline.stages[index];
-        crate::check_source_ownership_capability_with_observers(&stage.project, None, observers)
+        observers
+            .admit(&stage.project, None, limits)
             .map_err(|source| PipelineError::StageExecution {
                 stage: stage.id.clone(),
                 source,

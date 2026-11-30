@@ -42,6 +42,14 @@ pub(crate) fn admit_project(
     project: &Project,
     selection: Option<TargetSelection<'_>>,
 ) -> Result<AdmissionSummary, EngineError> {
+    admit_project_with_limits(project, selection, ir::OwnedSourceLimits::default())
+}
+
+pub(crate) fn admit_project_with_limits(
+    project: &Project,
+    selection: Option<TargetSelection<'_>>,
+    limits: ir::OwnedSourceLimits,
+) -> Result<AdmissionSummary, EngineError> {
     // Legacy projects gain no target lookup, graph traversal or error precedence change.
     if !has_owned_nodes(project) {
         return Ok(AdmissionSummary::default());
@@ -66,11 +74,12 @@ pub(crate) fn admit_project(
                     )
                 }
             };
-            admit_roots(project, [(root, SourceScopeLocation::root(owner))])
+            admit_roots(project, limits, [(root, SourceScopeLocation::root(owner))])
         }
         None => {
             admit_roots(
                 project,
+                limits,
                 std::iter::once((
                     &project.root,
                     SourceScopeLocation::root(SourceScopeTarget::Primary),
@@ -93,9 +102,10 @@ pub(crate) fn admit_project(
 
 fn admit_roots<'a>(
     project: &'a Project,
+    limits: ir::OwnedSourceLimits,
     roots: impl IntoIterator<Item = (&'a Scope, SourceScopeLocation)>,
 ) -> Result<AdmissionSummary, EngineError> {
-    let mut admission = Admission::new(project);
+    let mut admission = Admission::with_limits(project, limits);
     admission.scopes(roots)?;
     for rule in &project.failure_rules {
         match &rule.iteration {
@@ -169,10 +179,16 @@ struct Admission<'a> {
     functions: BTreeSet<FunctionId>,
     dynamic: BTreeSet<usize>,
     summary: AdmissionSummary,
+    limits: ir::OwnedSourceLimits,
     owned_budget: Option<crate::owned_context::OwnedBudget>,
 }
 impl<'a> Admission<'a> {
+    #[cfg(test)]
     fn new(project: &'a Project) -> Self {
+        Self::with_limits(project, ir::OwnedSourceLimits::default())
+    }
+
+    fn with_limits(project: &'a Project, limits: ir::OwnedSourceLimits) -> Self {
         Self {
             project,
             pending: Vec::new(),
@@ -180,6 +196,7 @@ impl<'a> Admission<'a> {
             functions: BTreeSet::new(),
             dynamic: BTreeSet::new(),
             summary: AdmissionSummary::default(),
+            limits,
             owned_budget: None,
         }
     }
@@ -544,11 +561,8 @@ impl<'a> Admission<'a> {
     ) -> Result<(), EngineError> {
         if self.owned_budget.is_none() {
             self.owned_budget = Some(
-                crate::owned_context::OwnedBudget::new(
-                    self.project,
-                    crate::owned_context::OwnedLimits::default(),
-                )
-                .map_err(|source| access_error(node, scope, source))?,
+                crate::owned_context::OwnedBudget::new(self.project, self.limits)
+                    .map_err(|source| access_error(node, scope, source))?,
             );
         }
         let name = match owner {

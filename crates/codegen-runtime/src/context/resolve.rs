@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::{Instance, Value};
+use ir::OwnedSourceLimitKind;
 
 use super::{ScopeContext, has_prefix, has_suffix, same_path};
 
@@ -543,16 +544,6 @@ fn display_path(path: &[String]) -> String {
 pub enum OwnedSourceIdentity {
     Primary,
     Named(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OwnedSourceLimitKind {
-    Roots,
-    Frames,
-    PathSegments,
-    MetadataBytes,
-    WalkContexts,
-    MetadataSlots,
 }
 
 /// Failures specific to the additive owned runtime core.

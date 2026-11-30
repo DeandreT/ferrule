@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ir::{Instance, ScalarType, Value};
+pub use ir::{OwnedSourceLimitKind, OwnedSourceLimits};
 use mapping::{FunctionId, FunctionParameterId, JoinId, NodeId, Project, RuntimeValue};
 #[cfg(test)]
 use mapping::{Graph, IterationOutput, Node, Scope, ScopeConstruction};
@@ -178,6 +179,18 @@ pub struct SourceOwnershipObservers {
     pub debugging: bool,
 }
 
+impl SourceOwnershipObservers {
+    fn admit(
+        self,
+        project: &Project,
+        selection: Option<TargetSelection<'_>>,
+        limits: OwnedSourceLimits,
+    ) -> Result<(), EngineError> {
+        // Trace and debug currently admit the same closure as an unobserved run.
+        source_ownership::admit_project_with_limits(project, selection, limits).map(|_| ())
+    }
+}
+
 /// Admits the complete potential target closure and its requested observers
 /// without acquiring inputs or invoking callbacks.
 ///
@@ -188,8 +201,17 @@ pub fn check_source_ownership_capability_with_observers(
     selection: Option<TargetSelection<'_>>,
     observers: SourceOwnershipObservers,
 ) -> Result<(), EngineError> {
-    let _ = observers;
-    source_ownership::admit_project(project, selection).map(|_| ())
+    observers.admit(project, selection, OwnedSourceLimits::default())
+}
+
+/// Preflight the selected owned-source closure using the same ceilings that
+/// will be passed to [`ExecutionContext::with_owned_source_limits`].
+pub fn check_source_ownership_capability_with_limits(
+    project: &Project,
+    selection: Option<TargetSelection<'_>>,
+    limits: OwnedSourceLimits,
+) -> Result<(), EngineError> {
+    SourceOwnershipObservers::default().admit(project, selection, limits)
 }
 
 /// The typed-resolution step shared by graph evaluation of required runtime
@@ -684,6 +706,7 @@ pub struct ExecutionContext<'a> {
     dynamic_source_loader: Option<&'a dyn DynamicSourceLoader>,
     trace_sink: Option<&'a dyn TraceSink>,
     debug_hook: Option<&'a dyn DebugHook>,
+    owned_source_limits: OwnedSourceLimits,
     filter_map_limits: FilterMapLimits,
     filter_map_cancellation: Option<&'a dyn FilterMapCancellation>,
     policy: &'a ExecutionPolicy,
@@ -694,20 +717,7 @@ static TRUSTED: ExecutionPolicy = ExecutionPolicy::Trusted;
 impl<'a> ExecutionContext<'a> {
     /// Uses one path for both the active and top-level mapping.
     pub fn new(mapping_file_path: &'a Path) -> Self {
-        Self {
-            mapping_file_path,
-            main_mapping_file_path: mapping_file_path,
-            current_datetime: None,
-            parameters: None,
-            purpose: ExecutionPurpose::Run,
-            dynamic_source_loader: None,
-            trace_sink: None,
-            debug_hook: None,
-            filter_map_limits: FilterMapLimits::default(),
-            filter_map_cancellation: None,
-            policy: &TRUSTED,
-            invocation_counter_limits: None,
-        }
+        Self::with_main_mapping_file_path(mapping_file_path, mapping_file_path)
     }
 
     /// Distinguishes a reusable mapping's path from its top-level caller.
@@ -724,6 +734,7 @@ impl<'a> ExecutionContext<'a> {
             dynamic_source_loader: None,
             trace_sink: None,
             debug_hook: None,
+            owned_source_limits: OwnedSourceLimits::default(),
             filter_map_limits: FilterMapLimits::default(),
             filter_map_cancellation: None,
             policy: &TRUSTED,
@@ -779,6 +790,12 @@ impl<'a> ExecutionContext<'a> {
     /// insertions. A host may pause in the callback and cancel the run.
     pub fn with_debug_hook(mut self, hook: &'a dyn DebugHook) -> Self {
         self.debug_hook = Some(hook);
+        self
+    }
+
+    /// Supplies the owned-source metadata limits for both admission and evaluation.
+    pub fn with_owned_source_limits(mut self, limits: OwnedSourceLimits) -> Self {
+        self.owned_source_limits = limits;
         self
     }
 
@@ -878,7 +895,8 @@ fn run_outputs_internal(
 ) -> Result<ExecutionOutputs, EngineError> {
     admit_source_contract(project, source, extras.len(), execution)?;
     let preserve_scalars = project.validate_xml_scalar_output()?;
-    let admission = source_ownership::admit_project(project, None)?;
+    let admission =
+        source_ownership::admit_project_with_limits(project, None, owned_source_limits(execution))?;
     evaluate_run(
         project,
         source,
@@ -931,7 +949,11 @@ fn run_selected_target_internal(
     admit_source_contract(project, source, extras.len(), execution)?;
     let preserve_scalars = project.validate_xml_scalar_output()?;
     let named_target = required_sources::selected_target(project, selection)?;
-    let admission = source_ownership::admit_project(project, Some(selection))?;
+    let admission = source_ownership::admit_project_with_limits(
+        project,
+        Some(selection),
+        owned_source_limits(execution),
+    )?;
     evaluate_run(
         project,
         source,
@@ -1020,6 +1042,12 @@ fn admit_source_contract_bindings(
     Ok(None)
 }
 
+fn owned_source_limits(execution: Option<&ExecutionContext<'_>>) -> OwnedSourceLimits {
+    execution
+        .map(|context| context.owned_source_limits)
+        .unwrap_or_default()
+}
+
 fn evaluate_run<R>(
     project: &Project,
     source: &Instance,
@@ -1072,7 +1100,7 @@ fn evaluate_run<R>(
                 project,
                 source,
                 &extras_frame,
-                owned_context::OwnedLimits::default(),
+                owned_source_limits(execution),
             )
         })
         .transpose()

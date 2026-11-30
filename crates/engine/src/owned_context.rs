@@ -61,26 +61,7 @@ pub(crate) enum OwnerKey {
     Named(usize),
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct OwnedLimits {
-    pub roots: usize,
-    pub depth: usize,
-    pub path_segments: usize,
-    pub metadata_bytes: usize,
-    pub walk_contexts: usize,
-}
-
-impl Default for OwnedLimits {
-    fn default() -> Self {
-        Self {
-            roots: 4096,
-            depth: 256,
-            path_segments: 256,
-            metadata_bytes: 16 * 1024 * 1024,
-            walk_contexts: 1_000_000,
-        }
-    }
-}
+pub(crate) use ir::OwnedSourceLimits as OwnedLimits;
 
 pub(crate) struct OwnedBudget {
     pub limits: OwnedLimits,
@@ -121,13 +102,13 @@ impl OwnedBudget {
                 .len()
                 .checked_add(1)
                 .ok_or(OwnedSourceError::ResourceLimit {
-                    resource: "root entries",
-                    limit: limits.roots,
+                    resource: ir::OwnedSourceLimitKind::Roots.resource_name(),
+                    limit: limits.max_roots,
                 })?;
-        if entries > limits.roots {
+        if entries > limits.max_roots {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "root entries",
-                limit: limits.roots,
+                resource: ir::OwnedSourceLimitKind::Roots.resource_name(),
+                limit: limits.max_roots,
             });
         }
         let registry_bytes = project
@@ -135,35 +116,40 @@ impl OwnedBudget {
             .iter()
             .try_fold(0usize, |sum, source| sum.checked_add(source.name.len()))
             .ok_or(OwnedSourceError::ResourceLimit {
-                resource: "metadata bytes",
-                limit: limits.metadata_bytes,
+                resource: ir::OwnedSourceLimitKind::MetadataBytes.resource_name(),
+                limit: limits.max_metadata_bytes,
             })?;
-        if registry_bytes > limits.metadata_bytes {
+        if registry_bytes > limits.max_metadata_bytes {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "metadata bytes",
-                limit: limits.metadata_bytes,
+                resource: ir::OwnedSourceLimitKind::MetadataBytes.resource_name(),
+                limit: limits.max_metadata_bytes,
             });
         }
         // Fixed registry/current/scratch/result slots are separate from UTF-8 bytes.
         // The checked contexts*depth product is explicit even when either limit is zero.
-        let result_frames = limits.walk_contexts.checked_mul(limits.depth);
+        let result_frames = limits
+            .max_walk_contexts
+            .checked_mul(limits.max_active_frames);
         let slot_limit = result_frames
             .and_then(|frames| frames.checked_mul(16))
             .and_then(|slots| {
-                limits.walk_contexts.checked_add(1).and_then(|contexts| {
-                    limits
-                        .path_segments
-                        .checked_add(limits.depth)
-                        .and_then(|depth| depth.checked_add(2))
-                        .and_then(|scratch| scratch.checked_mul(16))
-                        .and_then(|scratch| contexts.checked_mul(scratch))
-                        .and_then(|scratch| slots.checked_add(scratch))
-                })
+                limits
+                    .max_walk_contexts
+                    .checked_add(1)
+                    .and_then(|contexts| {
+                        limits
+                            .max_path_segments
+                            .checked_add(limits.max_active_frames)
+                            .and_then(|depth| depth.checked_add(2))
+                            .and_then(|scratch| scratch.checked_mul(16))
+                            .and_then(|scratch| contexts.checked_mul(scratch))
+                            .and_then(|scratch| slots.checked_add(scratch))
+                    })
             })
             .and_then(|slots| slots.checked_add(entries))
             .and_then(|slots| slots.checked_add(OWNED_ERROR_SCOPE_BOX_SLOTS))
             .ok_or(OwnedSourceError::ResourceLimit {
-                resource: "derived metadata slots",
+                resource: ir::OwnedSourceLimitKind::MetadataSlots.resource_name(),
                 limit: usize::MAX,
             })?;
         Ok(Self {
@@ -174,10 +160,10 @@ impl OwnedBudget {
         })
     }
     pub fn path(&self, path: &[String]) -> Result<(), OwnedSourceError> {
-        if path.len() > self.limits.path_segments {
+        if path.len() > self.limits.max_path_segments {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "path segments",
-                limit: self.limits.path_segments,
+                resource: ir::OwnedSourceLimitKind::PathSegments.resource_name(),
+                limit: self.limits.max_path_segments,
             });
         }
         Ok(())
@@ -194,10 +180,12 @@ impl OwnedBudget {
         if let Some(pin) = pin {
             self.path(pin)?;
         }
-        if frames.len() > self.limits.depth || origins.len() > self.limits.depth {
+        if frames.len() > self.limits.max_active_frames
+            || origins.len() > self.limits.max_active_frames
+        {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "frame depth",
-                limit: self.limits.depth,
+                resource: ir::OwnedSourceLimitKind::Frames.resource_name(),
+                limit: self.limits.max_active_frames,
             });
         }
         let work = WorkBudget {
@@ -269,8 +257,8 @@ impl WorkBudget {
     }
     pub fn overflow(&self) -> OwnedSourceError {
         OwnedSourceError::ResourceLimit {
-            resource: "metadata bytes",
-            limit: self.limits.metadata_bytes,
+            resource: ir::OwnedSourceLimitKind::MetadataBytes.resource_name(),
+            limit: self.limits.max_metadata_bytes,
         }
     }
     pub fn charge(&self, bytes: usize) -> Result<(), OwnedSourceError> {
@@ -279,24 +267,24 @@ impl WorkBudget {
             .get()
             .checked_add(bytes)
             .ok_or_else(|| self.overflow())?;
-        if next > self.limits.metadata_bytes {
+        if next > self.limits.max_metadata_bytes {
             return Err(self.overflow());
         }
         self.bytes.set(next);
         Ok(())
     }
     pub fn path(&self, path: &[String]) -> Result<(), OwnedSourceError> {
-        if path.len() > self.limits.path_segments {
+        if path.len() > self.limits.max_path_segments {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "path segments",
-                limit: self.limits.path_segments,
+                resource: ir::OwnedSourceLimitKind::PathSegments.resource_name(),
+                limit: self.limits.max_path_segments,
             });
         }
         Ok(())
     }
     pub fn slot_overflow(&self) -> OwnedSourceError {
         OwnedSourceError::ResourceLimit {
-            resource: "derived metadata slots",
+            resource: ir::OwnedSourceLimitKind::MetadataSlots.resource_name(),
             limit: self.slot_limit,
         }
     }
@@ -318,13 +306,13 @@ impl WorkBudget {
             .get()
             .checked_add(1)
             .ok_or(OwnedSourceError::ResourceLimit {
-                resource: "walk contexts",
-                limit: self.limits.walk_contexts,
+                resource: ir::OwnedSourceLimitKind::WalkContexts.resource_name(),
+                limit: self.limits.max_walk_contexts,
             })?;
-        if next > self.limits.walk_contexts {
+        if next > self.limits.max_walk_contexts {
             return Err(OwnedSourceError::ResourceLimit {
-                resource: "walk contexts",
-                limit: self.limits.walk_contexts,
+                resource: ir::OwnedSourceLimitKind::WalkContexts.resource_name(),
+                limit: self.limits.max_walk_contexts,
             });
         }
         self.contexts.set(next);
@@ -372,10 +360,10 @@ impl<'a> SourceRoots<'a> {
         match owner {
             SourceOwner::Primary => Ok(OwnerKey::Primary),
             SourceOwner::Named { name } => {
-                if name.len() > self.budget.limits.metadata_bytes {
+                if name.len() > self.budget.limits.max_metadata_bytes {
                     return Err(OwnedSourceError::ResourceLimit {
-                        resource: "metadata bytes",
-                        limit: self.budget.limits.metadata_bytes,
+                        resource: ir::OwnedSourceLimitKind::MetadataBytes.resource_name(),
+                        limit: self.budget.limits.max_metadata_bytes,
                     });
                 }
                 if name.is_empty() {

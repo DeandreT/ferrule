@@ -385,11 +385,12 @@ pub(super) fn eval_basic_owned_groups<'a>(
             .checked_add(1 + usize::from(wrapper_name.is_some()))
             .ok_or_else(|| access(budget.slot_overflow()))?;
         if owner.is_some()
-            && (frame_count > budget.limits.depth || origin_count > budget.limits.depth)
+            && (frame_count > budget.limits.max_active_frames
+                || origin_count > budget.limits.max_active_frames)
         {
             return Err(access(crate::OwnedSourceError::ResourceLimit {
-                resource: "frame depth",
-                limit: budget.limits.depth,
+                resource: ir::OwnedSourceLimitKind::Frames.resource_name(),
+                limit: budget.limits.max_active_frames,
             }));
         }
         // Each projected frame, member container, wrapper and new position owns

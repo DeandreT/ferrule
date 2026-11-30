@@ -1410,7 +1410,7 @@ fn null_pruning_preserves_raw_boundary_positions_and_first_zero_still_runs_all_c
 #[test]
 fn boundary_bool_produces_no_native_group_key_text_or_successful_string_frontier() {
     let mut p = project(SourceOwner::Primary);
-    let limit = crate::owned_context::OwnedLimits::default().metadata_bytes;
+    let limit = crate::owned_context::OwnedLimits::default().max_metadata_bytes;
     p.graph
         .nodes
         .insert(100, constant(Value::String("x".repeat(limit + 1))));

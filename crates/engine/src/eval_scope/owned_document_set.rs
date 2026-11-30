@@ -50,10 +50,10 @@ pub(super) fn eval_document_set_scope<'a>(
     } = selected;
     let mut extensions = Vec::new();
     for member in members {
-        if state.origins.len() >= budget.limits.depth {
+        if state.origins.len() >= budget.limits.max_active_frames {
             return Err(access(OwnedSourceError::ResourceLimit {
                 resource: "source provenance depth",
-                limit: budget.limits.depth,
+                limit: budget.limits.max_active_frames,
             }));
         }
         let mut origins = state.origins.clone();

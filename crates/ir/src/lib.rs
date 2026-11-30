@@ -16,6 +16,7 @@ mod exact_float;
 mod flat_rows;
 mod instance;
 mod instance_group;
+mod owned_source_limits;
 mod primary_root;
 mod scalar_lexical;
 mod schema;
@@ -44,6 +45,7 @@ pub use decimal::{
 pub use flat_rows::{flat_row_schema_is_supported, is_flat_row};
 pub use instance::{DocumentMember, Instance};
 pub use instance_group::InstanceGroup;
+pub use owned_source_limits::{OwnedSourceLimitKind, OwnedSourceLimits};
 pub use primary_root::{
     MAX_PRIMARY_ROOT_FIELDS, MAX_PRIMARY_ROOT_IDENTITY_BYTES, MAX_PRIMARY_ROOT_PATH_BYTES,
     MAX_PRIMARY_ROOT_PATH_SEGMENTS, PrimaryRootError, primary_root_ncname_is_valid,
