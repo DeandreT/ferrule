@@ -1624,9 +1624,31 @@ fn public_owned_source_limits_preserve_actual_root_accounting_and_precedence() {
             },
         })
     );
-    let expected = group(vec![("Value", text("P.root"))]);
+    // An uniterated owned scope still emits one singleton context before
+    // evaluating its bindings, even though its root pin needs no active frame.
     for max_roots in [1, usize::MAX] {
         let limits = crate::OwnedSourceLimits { max_roots, ..one };
+        crate::check_source_ownership_capability_with_limits(&p, None, limits).unwrap();
+        assert!(matches!(
+            crate::run_with_context(&p, &input, &host.with_owned_source_limits(limits)),
+            Err(EngineError::OwnedSourceAccess {
+                node: None,
+                scope: Some(_),
+                source: Access::ResourceLimit {
+                    resource: "walk contexts",
+                    limit: 0,
+                },
+            })
+        ));
+    }
+
+    let expected = group(vec![("Value", text("P.root"))]);
+    for max_roots in [1, usize::MAX] {
+        let limits = crate::OwnedSourceLimits {
+            max_roots,
+            max_walk_contexts: 1,
+            ..one
+        };
         assert_eq!(
             crate::run_with_context(&p, &input, &host.with_owned_source_limits(limits)),
             Ok(expected.clone())
