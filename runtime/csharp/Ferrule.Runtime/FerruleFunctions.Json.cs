@@ -39,21 +39,6 @@ public static partial class FerruleFunctions
         }
     }
 
-    internal static FerruleValue CallJsonArrayProjection(
-        JsonArrayProjectionState state,
-        uint source,
-        string function,
-        IReadOnlyList<FerruleValue> arguments
-    ) =>
-        function switch
-        {
-            "json_parse_array_length" => JsonParseArrayLength(arguments, state, source),
-            "json_parse_array_field" => JsonParseArrayField(arguments, state, source),
-            "json_parse_field" => JsonParseField(arguments, state, source),
-            "json_parse_object_exists" => JsonParseObjectExists(arguments, state, source),
-            _ => Call(function, arguments),
-        };
-
     private static FerruleInstance ParseArrayDocument(string schema, string input)
     {
         return FerruleJson.ParseFunctionInput(schema, input);
@@ -130,7 +115,7 @@ public static partial class FerruleFunctions
             : throw InvalidArgument(function, "array path does not resolve to an array");
     }
 
-    private static FerruleValue JsonParseArrayLength(
+    internal static FerruleValue JsonParseArrayLength(
         IReadOnlyList<FerruleValue> arguments,
         JsonArrayProjectionState? state = null,
         uint source = 0
@@ -143,7 +128,7 @@ public static partial class FerruleFunctions
         );
     }
 
-    private static FerruleValue JsonParseArrayField(
+    internal static FerruleValue JsonParseArrayField(
         IReadOnlyList<FerruleValue> arguments,
         JsonArrayProjectionState? state = null,
         uint source = 0
@@ -181,7 +166,7 @@ public static partial class FerruleFunctions
             : throw InvalidArgument(function, "field path does not resolve to a scalar");
     }
 
-    private static FerruleValue JsonParseObjectExists(
+    internal static FerruleValue JsonParseObjectExists(
         IReadOnlyList<FerruleValue> arguments,
         JsonArrayProjectionState? state = null,
         uint source = 0
@@ -242,7 +227,7 @@ public static partial class FerruleFunctions
         };
     }
 
-    private static FerruleValue JsonParseField(
+    internal static FerruleValue JsonParseField(
         IReadOnlyList<FerruleValue> arguments,
         JsonArrayProjectionState? state = null,
         uint source = 0

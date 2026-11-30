@@ -225,6 +225,11 @@ macro_rules! define_builtins {
         impl ScalarFunction {
             pub const ALL: &'static [Self] = &[$(Self::$portable),+];
 
+            /// Statically bound member on the C# scalar runtime.
+            pub const fn csharp_method(self) -> &'static str {
+                match self { $(Self::$portable => concat!("Call", stringify!($portable))),+ }
+            }
+
             pub const fn as_str(self) -> &'static str {
                 let id = match self { $(Self::$portable => BuiltinId::$portable),+ };
                 id.definition().native_name
@@ -238,6 +243,19 @@ macro_rules! define_builtins {
             }
         }
     };
+}
+
+impl ScalarFunction {
+    /// Main-graph calls with a source node can share the invocation's parsed JSON.
+    pub const fn uses_json_projection(self) -> bool {
+        matches!(
+            self,
+            Self::JsonParseArrayLength
+                | Self::JsonParseArrayField
+                | Self::JsonParseField
+                | Self::JsonParseObjectExists
+        )
+    }
 }
 
 const fn parameter(name: &'static str, domain: ScalarDomain) -> BuiltinParameter {

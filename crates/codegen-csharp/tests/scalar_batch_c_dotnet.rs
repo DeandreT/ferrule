@@ -16,6 +16,17 @@ use mapping::{
 #[test]
 fn generated_scalar_batch_c_preserves_runtime_semantics() {
     let artifacts = codegen_csharp::emit(&fixture()).expect("scalar batch C fixture emits");
+    let source = artifacts
+        .files()
+        .iter()
+        .find(|file| file.path.as_str() == "GeneratedMapping.cs")
+        .expect("mapping source");
+    let source = std::str::from_utf8(&source.contents).expect("mapping source is UTF-8");
+    assert!(source.contains("context.CallJsonParseField(8U, "));
+    assert!(source.contains("FerruleFunctions.CallReplaceLiteral("));
+    assert!(source.contains("FerruleFunctions.CallReplace("));
+    assert!(!source.contains("FerruleFunctions.Call("));
+    assert!(!source.contains("CallFlextextParseField"));
     let directory = TempDir::new("scalar-batch-c-dotnet").expect("temporary directory is created");
     for file in artifacts.files() {
         directory
@@ -88,6 +99,10 @@ fn fixture() -> Program {
                 SchemaNode::scalar("DelimitedCount", ScalarType::Int),
                 SchemaNode::scalar("FixedCode", ScalarType::String),
                 SchemaNode::scalar("FixedCount", ScalarType::Int),
+                SchemaNode::scalar("Literal", ScalarType::String),
+                SchemaNode::scalar("Regex", ScalarType::String),
+                SchemaNode::scalar("Suffix", ScalarType::String),
+                SchemaNode::scalar("Slice", ScalarType::String),
             ],
         ),
         expressions: vec![
@@ -140,6 +155,15 @@ fn fixture() -> Program {
                     parser: fixed_width_parser("Count"),
                 },
             },
+            constant(20, Value::String("a.c".into())),
+            constant(21, Value::String(".".into())),
+            constant(22, Value::String("-".into())),
+            call(23, ScalarFunction::ReplaceLiteral, &[20, 21, 22]),
+            call(24, ScalarFunction::Replace, &[20, 21, 22]),
+            constant(25, Value::Int(2)),
+            constant(26, Value::Int(1)),
+            call(27, ScalarFunction::Substring, &[20, 25]),
+            call(28, ScalarFunction::Substring, &[20, 25, 26]),
         ],
         user_functions: Vec::new(),
         failure_rules: Vec::new(),
@@ -158,6 +182,10 @@ fn fixture() -> Program {
                 binding("DelimitedCount", 16, ScalarType::Int),
                 binding("FixedCode", 18, ScalarType::String),
                 binding("FixedCount", 19, ScalarType::Int),
+                binding("Literal", 23, ScalarType::String),
+                binding("Regex", 24, ScalarType::String),
+                binding("Suffix", 27, ScalarType::String),
+                binding("Slice", 28, ScalarType::String),
             ],
             children: Vec::new(),
         },
@@ -306,6 +334,10 @@ Equal(Text("""{"Order":{"Note":"value"}}"""), Field(output, "Serialized"));
 Equal(FerruleValue.FromInt64(7), Field(output, "DelimitedCount"));
 Equal(Text("\u00C5B"), Field(output, "FixedCode"));
 Equal(FerruleValue.FromInt64(7), Field(output, "FixedCount"));
+Equal(Text("a-c"), Field(output, "Literal"));
+Equal(Text("---"), Field(output, "Regex"));
+Equal(Text(".c"), Field(output, "Suffix"));
+Equal(Text("."), Field(output, "Slice"));
 
 var emptyFixedString = Execute(
     " value ",

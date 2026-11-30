@@ -1263,7 +1263,7 @@ mod tests {
         let artifacts = emit(&program).expect("calls and conditionals emit");
         let source = generated_source(&artifacts);
         assert!(source.contains(
-            "FerruleFunctions.Call(\"not\", new global::Ferrule.Runtime.FerruleValue[] { Node_10(context) })"
+            "FerruleFunctions.CallNot(new global::Ferrule.Runtime.FerruleValue[] { Node_10(context) })"
         ));
         assert_eq!(
             source
@@ -1275,13 +1275,13 @@ mod tests {
         assert!(source.contains("return Node_9(context);"));
         assert!(source.contains("return Node_2(context);"));
         assert!(source.contains(
-            "FerruleFunctions.Call(\"matches\", new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context) })"
+            "FerruleFunctions.CallMatches(new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context) })"
         ));
         assert!(source.contains(
-            "FerruleFunctions.Call(\"replace\", new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context), Node_15(context) })"
+            "FerruleFunctions.CallReplace(new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context), Node_15(context) })"
         ));
         assert!(source.contains(
-            "FerruleFunctions.Call(\"translate\", new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context), Node_15(context) })"
+            "FerruleFunctions.CallTranslate(new global::Ferrule.Runtime.FerruleValue[] { Node_2(context), Node_13(context), Node_15(context) })"
         ));
     }
 

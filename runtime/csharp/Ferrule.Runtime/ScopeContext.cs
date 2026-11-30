@@ -73,7 +73,34 @@ public sealed partial class ScopeContext
         uint source,
         string function,
         IReadOnlyList<FerruleValue> arguments
-    ) => FerruleFunctions.CallJsonArrayProjection(_jsonProjections, source, function, arguments);
+    ) =>
+        function switch
+        {
+            // Generated from the portable scalar catalog (scalar_dispatch test).
+            "json_parse_field" => CallJsonParseField(source, arguments),
+            "json_parse_object_exists" => CallJsonParseObjectExists(source, arguments),
+            "json_parse_array_length" => CallJsonParseArrayLength(source, arguments),
+            "json_parse_array_field" => CallJsonParseArrayField(source, arguments),
+            _ => FerruleFunctions.Call(function, arguments),
+        };
+
+    public FerruleValue CallJsonParseField(uint source, IReadOnlyList<FerruleValue> arguments) =>
+        FerruleFunctions.JsonParseField(arguments, _jsonProjections, source);
+
+    public FerruleValue CallJsonParseObjectExists(
+        uint source,
+        IReadOnlyList<FerruleValue> arguments
+    ) => FerruleFunctions.JsonParseObjectExists(arguments, _jsonProjections, source);
+
+    public FerruleValue CallJsonParseArrayLength(
+        uint source,
+        IReadOnlyList<FerruleValue> arguments
+    ) => FerruleFunctions.JsonParseArrayLength(arguments, _jsonProjections, source);
+
+    public FerruleValue CallJsonParseArrayField(
+        uint source,
+        IReadOnlyList<FerruleValue> arguments
+    ) => FerruleFunctions.JsonParseArrayField(arguments, _jsonProjections, source);
 
     public FerruleValue NextInvocationCounter(
         uint node,
