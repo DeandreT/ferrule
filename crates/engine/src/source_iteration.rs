@@ -510,11 +510,12 @@ fn observe_walk<'a>(
                 continue;
             }
             if owner.is_some()
-                && (frames.len() >= budget.limits.depth || origins.len() >= budget.limits.depth)
+                && (frames.len() >= budget.limits.max_active_frames
+                    || origins.len() >= budget.limits.max_active_frames)
             {
                 return Err(OwnedSourceError::ResourceLimit {
-                    resource: "frame depth",
-                    limit: budget.limits.depth,
+                    resource: ir::OwnedSourceLimitKind::Frames.resource_name(),
+                    limit: budget.limits.max_active_frames,
                 });
             }
             let slot = position_offset
@@ -682,10 +683,10 @@ fn observe_walk<'a>(
                             && std::ptr::eq(origin.item, base)
                     })
                 });
-            if add_origin && origins.len() >= budget.limits.depth {
+            if add_origin && origins.len() >= budget.limits.max_active_frames {
                 return Err(OwnedSourceError::ResourceLimit {
                     resource: "source provenance depth",
-                    limit: budget.limits.depth,
+                    limit: budget.limits.max_active_frames,
                 });
             }
             budget.emit()?;

@@ -1016,7 +1016,7 @@ fn failed_window_inputs_and_preapplication_work_preserve_error_order_and_event_p
         &primary,
         &extras,
         OwnedLimits {
-            walk_contexts: 2,
+            max_walk_contexts: 2,
             ..OwnedLimits::default()
         },
     )

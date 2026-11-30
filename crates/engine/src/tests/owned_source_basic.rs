@@ -1498,11 +1498,148 @@ fn owned_named_discovery_uses_owner_not_first_path_segment() {
 }
 
 #[test]
+fn public_owned_source_limits_apply_to_admission_and_selected_walks() {
+    let mut p = value_position_project(SourceOwner::Primary, &["Rows"]);
+    p.extra_sources.clear();
+    let input = group(vec![(
+        "Rows",
+        Instance::Repeated(vec![row("first"), row("second")]),
+    )]);
+    let host = crate::ExecutionContext::new(Path::new("mapping.json"));
+    let expected = crate::run(&p, &input).unwrap();
+    assert_eq!(
+        crate::run_with_context(&p, &input, &host),
+        Ok(expected.clone())
+    );
+
+    let limits = ir::OwnedSourceLimits {
+        max_roots: 1,
+        max_walk_contexts: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::run_selected_target_with_sources_and_context(
+            &p,
+            &input,
+            vec![],
+            &host.with_owned_source_limits(limits),
+            TargetSelection::Primary
+        ),
+        Ok(crate::SelectedTargetOutput::Primary(expected))
+    );
+
+    // Admission charges roots before any input walk. Keep its diagnostic
+    // unchanged whether the caller preflights or just runs the mapping.
+    let zero_roots = ir::OwnedSourceLimits {
+        max_roots: 0,
+        ..limits
+    };
+    for error in [
+        crate::check_source_ownership_capability_with_limits(&p, None, zero_roots).unwrap_err(),
+        crate::run_with_context(&p, &input, &host.with_owned_source_limits(zero_roots))
+            .unwrap_err(),
+    ] {
+        assert!(matches!(
+            error,
+            EngineError::OwnedSourceAccess {
+                source: Access::ResourceLimit {
+                    resource: "root entries",
+                    limit: 0
+                },
+                ..
+            }
+        ));
+    }
+
+    // This limit is reached by actual input, after successful admission.
+    let limits = ir::OwnedSourceLimits {
+        max_walk_contexts: 1,
+        ..limits
+    };
+    crate::check_source_ownership_capability_with_limits(
+        &p,
+        Some(TargetSelection::Primary),
+        limits,
+    )
+    .unwrap();
+    assert!(matches!(
+        crate::run_selected_target_with_sources_and_context(
+            &p,
+            &input,
+            vec![],
+            &host.with_owned_source_limits(limits),
+            TargetSelection::Primary
+        ),
+        Err(EngineError::OwnedSourceAccess {
+            source: Access::ResourceLimit {
+                resource: "walk contexts",
+                limit: 1
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn public_owned_source_limits_preserve_actual_root_accounting_and_precedence() {
+    let mut p = empty_root_pin_project(SourceOwner::Primary, &[]);
+    p.source = scalar("Input");
+    p.extra_sources.truncate(1); // The unused Ref declaration still counts.
+    let input = text("P.root");
+    let host = crate::ExecutionContext::new(Path::new("mapping.json"));
+    let one = crate::OwnedSourceLimits {
+        max_roots: 1,
+        max_active_frames: 0,
+        max_path_segments: 0,
+        max_metadata_bytes: 0,
+        max_walk_contexts: 0,
+    };
+    let overflow = crate::OwnedSourceLimits {
+        max_active_frames: 2,
+        max_walk_contexts: usize::MAX,
+        ..one
+    };
+    for limits in [one, overflow] {
+        assert_eq!(
+            crate::run_with_context(&p, &input, &host.with_owned_source_limits(limits)),
+            Err(EngineError::OwnedSourceAccess {
+                node: Some(1),
+                scope: None,
+                source: Access::ResourceLimit {
+                    resource: "root entries",
+                    limit: 1
+                },
+            })
+        );
+    }
+    p.extra_sources.clear();
+    assert_eq!(
+        crate::run_with_context(&p, &input, &host.with_owned_source_limits(overflow)),
+        Err(EngineError::OwnedSourceAccess {
+            node: Some(1),
+            scope: None,
+            source: Access::ResourceLimit {
+                resource: "derived metadata slots",
+                limit: usize::MAX,
+            },
+        })
+    );
+    let expected = group(vec![("Value", text("P.root"))]);
+    for max_roots in [1, usize::MAX] {
+        let limits = crate::OwnedSourceLimits { max_roots, ..one };
+        assert_eq!(
+            crate::run_with_context(&p, &input, &host.with_owned_source_limits(limits)),
+            Ok(expected.clone())
+        );
+    }
+}
+
+#[test]
 fn b01_b05_count_payload_and_walk_limits_are_checked() {
     let mut p = project();
     let (input, supplied) = fixture();
     let limits = OwnedLimits {
-        roots: 0,
+        max_roots: 0,
         ..OwnedLimits::default()
     };
     assert!(matches!(
@@ -1513,7 +1650,7 @@ fn b01_b05_count_payload_and_walk_limits_are_checked() {
         })
     ));
     let limits = OwnedLimits {
-        metadata_bytes: 0,
+        max_metadata_bytes: 0,
         ..OwnedLimits::default()
     };
     assert!(matches!(
@@ -1543,7 +1680,7 @@ fn b01_b05_count_payload_and_walk_limits_are_checked() {
         1
     );
     let limits = OwnedLimits {
-        path_segments: 1,
+        max_path_segments: 1,
         ..OwnedLimits::default()
     };
     let roots = SourceRoots::new(&p, &input, &supplied, limits).unwrap();
@@ -1559,7 +1696,7 @@ fn b01_b05_count_payload_and_walk_limits_are_checked() {
         })
     ));
     let limits = OwnedLimits {
-        walk_contexts: 1,
+        max_walk_contexts: 1,
         ..OwnedLimits::default()
     };
     let roots = SourceRoots::new(&p, &input, &supplied, limits).unwrap();
@@ -1571,7 +1708,7 @@ fn b01_b05_count_payload_and_walk_limits_are_checked() {
         })
     ));
     let limits = OwnedLimits {
-        depth: 1,
+        max_active_frames: 1,
         ..OwnedLimits::default()
     };
     let roots = SourceRoots::new(&p, &input, &supplied, limits).unwrap();
@@ -1593,8 +1730,8 @@ fn metadata_and_derived_slot_overflow_refuse_before_walk_allocations() {
     p.extra_sources.clear();
     let empty = group(vec![]);
     let limits = OwnedLimits {
-        depth: usize::MAX,
-        walk_contexts: usize::MAX,
+        max_active_frames: usize::MAX,
+        max_walk_contexts: usize::MAX,
         ..OwnedLimits::default()
     };
     assert!(matches!(
@@ -1630,7 +1767,7 @@ fn metadata_and_derived_slot_overflow_refuse_before_walk_allocations() {
 fn oversized_selected_owner_and_path_refuse_before_diagnostic_copies() {
     let mut p = project();
     p.extra_sources.clear();
-    let limit = OwnedLimits::default().metadata_bytes;
+    let limit = OwnedLimits::default().max_metadata_bytes;
     for node in [
         Node::OwnedSourceField(field(named(&"x".repeat(limit + 1)), &["Value"], None)),
         Node::OwnedSourceField(OwnedSourceField {
@@ -2229,7 +2366,7 @@ fn empty_root_pins_keep_metadata_path_and_inactive_pin_bounds() {
     for (limits, request, expected) in [
         (
             OwnedLimits {
-                metadata_bytes: 0,
+                max_metadata_bytes: 0,
                 ..OwnedLimits::default()
             },
             field(SourceOwner::Primary, &["Value"], Some(&[])),
@@ -2240,7 +2377,7 @@ fn empty_root_pins_keep_metadata_path_and_inactive_pin_bounds() {
         ),
         (
             OwnedLimits {
-                path_segments: 1,
+                max_path_segments: 1,
                 ..OwnedLimits::default()
             },
             field(SourceOwner::Primary, &["Ref", "Value"], Some(&[])),
@@ -2510,19 +2647,19 @@ fn first_retention_preserves_lowered_walk_resource_errors() {
     let (input, supplied) = fixture();
     for limits in [
         OwnedLimits {
-            walk_contexts: 1,
+            max_walk_contexts: 1,
             ..OwnedLimits::default()
         },
         OwnedLimits {
-            depth: 1,
+            max_active_frames: 1,
             ..OwnedLimits::default()
         },
         OwnedLimits {
-            path_segments: 1,
+            max_path_segments: 1,
             ..OwnedLimits::default()
         },
         OwnedLimits {
-            metadata_bytes: 64,
+            max_metadata_bytes: 64,
             ..OwnedLimits::default()
         },
     ] {
@@ -2755,7 +2892,7 @@ fn first_retention_preserves_late_domain_priority_over_noop_filter_budget() {
     // Traversal reaches the later document at exactly 120 charged UTF-8 bytes.
     // Premature no-op filter copies of the first row would exceed this budget.
     let limits = OwnedLimits {
-        metadata_bytes: 120,
+        max_metadata_bytes: 120,
         ..OwnedLimits::default()
     };
     let roots = SourceRoots::new(&p, &input, &empty, limits).unwrap();

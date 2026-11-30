@@ -2181,7 +2181,7 @@ fn only_two_keyed_families_are_admitted_and_specialized_consumers_remain_closed(
 #[test]
 fn native_work_budget_keeps_post_before_new_string_key_charge_even_for_first_zero() {
     let mut p = project(SourceOwner::Primary);
-    let limit = crate::owned_context::OwnedLimits::default().metadata_bytes;
+    let limit = crate::owned_context::OwnedLimits::default().max_metadata_bytes;
     p.graph
         .nodes
         .insert(101, constant(Value::String("k".repeat(limit + 1))));

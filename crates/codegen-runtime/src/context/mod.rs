@@ -39,6 +39,7 @@ pub use basic_json_inputs::{
     BasicNamedJsonDocumentRef, admit_basic_json_inputs,
 };
 pub use grouping::GroupedItems;
+pub use ir::{OwnedSourceLimitKind, OwnedSourceLimits};
 pub use join::{
     InnerJoinCondition, InnerJoinKey, InnerJoinLeft, InnerJoinSource, InnerJoinSourceStage,
     InnerJoinStage,
@@ -48,7 +49,7 @@ pub use named_input_admission::{
 };
 pub(crate) use recursive::collect_from_root as collect_recursive_root;
 pub use resolve::{InstanceKind, SourcePathError, clone_scalar, resolve_scalar};
-pub use resolve::{OwnedSourceError, OwnedSourceIdentity, OwnedSourceLimitKind};
+pub use resolve::{OwnedSourceError, OwnedSourceIdentity};
 
 use crate::{DynamicSourceLoader, ExecutionContext, Instance, RuntimeError, RuntimeValue, Value};
 
@@ -739,16 +740,6 @@ pub enum SourceOwnerRef<'a> {
 pub struct DeclaredNamedSourceRoot<'a> {
     pub name: &'a str,
     pub instance: Option<&'a Instance>,
-}
-
-/// Caller-selected finite metadata limits; no deployment defaults are implied.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OwnedSourceLimits {
-    pub max_roots: usize,
-    pub max_active_frames: usize,
-    pub max_path_segments: usize,
-    pub max_metadata_bytes: usize,
-    pub max_walk_contexts: usize,
 }
 
 enum NamedRootStorage<'a> {

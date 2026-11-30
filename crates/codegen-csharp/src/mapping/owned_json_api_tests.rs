@@ -312,7 +312,19 @@ fn basic_owned_json520_generated_consumer_checks_capture_compact_bytes_and_polic
         "consumer/Consumer.csproj",
         &Ok::<_, std::io::Error>(CONSUMER_PROJECT),
     );
-    evidence.bytes("consumer/Program.cs", &Ok::<_, std::io::Error>(CONSUMER));
+    let limits = ir::OwnedSourceLimits::default();
+    let consumer = CONSUMER.replace(
+        "__EXPECTED_DEFAULT__",
+        &format!(
+            "{}, {}, {}, {}, {}",
+            limits.max_roots,
+            limits.max_active_frames,
+            limits.max_path_segments,
+            limits.max_metadata_bytes,
+            limits.max_walk_contexts
+        ),
+    );
+    evidence.bytes("consumer/Program.cs", &Ok::<_, std::io::Error>(&consumer));
     let mut build = consumer_build_command(&evidence, "consumer/Consumer.csproj");
     evidence.debug("BUILD_COMMAND.original.txt", &build);
     let built = build.output();
@@ -384,7 +396,7 @@ fn basic_owned_json520_generated_consumer_checks_capture_compact_bytes_and_polic
     evidence.assert_retained("generated", &artifacts);
     assert_eq!(
         fs::read(evidence.path().join("consumer/Program.cs")).unwrap(),
-        CONSUMER.as_bytes(),
+        consumer.as_bytes(),
     );
     assert_eq!(
         fs::read(evidence.path().join("negative-consumer/Program.cs")).unwrap(),
@@ -490,13 +502,13 @@ static class Consumer
 {
     private static void Check(bool value, string expected)
     { if (!value) throw new InvalidOperationException(expected); }
-    private static void Error(Func<object> call, FerruleRuntimeError kind)
+    private static FerruleRuntimeException Error(Func<object> call, FerruleRuntimeError kind)
     {
         try { Console.WriteLine(JsonSerializer.Serialize(call())); }
         catch (FerruleRuntimeException error)
         {
             Console.WriteLine(error.ToString());
-            Check(error.Error == kind, "exact failure category"); return;
+            Check(error.Error == kind, "exact failure category"); return error;
         }
         throw new InvalidOperationException("expected failure without a result");
     }
@@ -517,10 +529,13 @@ static class Consumer
                 type = parameter.ParameterType.FullName, parameter.IsOptional, parameter.HasDefaultValue})})));
         Check(methods.Length == 6, "two typed plus four document methods only");
         Check(methods.SelectMany(method => method.GetParameters()).All(parameter => !parameter.IsOptional && !parameter.HasDefaultValue), "all parameters mandatory");
+        var defaults = FerruleOwnedSourceLimits.Default;
+        Check(defaults == new FerruleOwnedSourceLimits(__EXPECTED_DEFAULT__), "default equals the shared Rust policy");
+        Check(default(FerruleOwnedSourceLimits) == new FerruleOwnedSourceLimits(0, 0, 0, 0, 0), "zero initialization remains zero");
         var limits = new FerruleOwnedSourceLimits(8,8,16,1_048_576,64);
         const string input = "{\"Value\":\"P\"}";
         var text = new Probe<NamedJsonInput>([new("ref", "7"), new("Ref", "\"N\"")]);
-        var all = GeneratedMapping.ExecuteJsonOutputsWithBasicOwnedSources(input, text, limits, null);
+        var all = GeneratedMapping.ExecuteJsonOutputsWithBasicOwnedSources(input, text, defaults, null);
         Console.WriteLine(JsonSerializer.Serialize(all));
         Check(all.Primary == "{\"Value\":\"P\"}" && all.Extras.Count == 1 && all.Extras[0].Name == " Ref 雪 " && all.Extras[0].Document == "{\"Value\":\"N\"}", "whole compact all outputs with original schemas");
         Check(text.CountReads == 1 && text.IndexReads == 2, "capture only, no parse/bind reread");
@@ -535,6 +550,16 @@ static class Consumer
         var unread = new Probe<NamedJsonInput>([]);
         Error(() => GeneratedMapping.ExecuteJsonSelectedTargetWithBasicOwnedSources("{", FerruleTargetSelection.Named("missing"), unread, default, null), FerruleRuntimeError.UnknownTarget);
         Check(unread.CountReads == 0 && unread.IndexReads == 0, "unknown target before policy/list/parser");
+        var zero = Error(() => GeneratedMapping.ExecuteJsonOutputsWithBasicOwnedSources(input, unread, default, null), FerruleRuntimeError.OwnedSource);
+        Check(zero.OwnedSourceFailure is
+            { Error: FerruleOwnedSourceErrorKind.MetadataLimit, LimitKind: FerruleOwnedSourceLimitKind.Roots, Maximum: 0 },
+            "zero ceilings refuse the declared roots");
+        var extreme = limits with { MaxRoots = nuint.MaxValue };
+        var overflow = Error(() => GeneratedMapping.ExecuteJsonOutputsWithBasicOwnedSources(input, unread, extreme, null), FerruleRuntimeError.OwnedSource);
+        Check(overflow.OwnedSourceFailure is
+            { Error: FerruleOwnedSourceErrorKind.MetadataArithmeticOverflow, LimitKind: FerruleOwnedSourceLimitKind.MetadataSlots },
+            "extreme root ceiling still overflows derived slots");
+        Check(unread.CountReads == 0 && unread.IndexReads == 0, "metadata refusal before caller list inspection");
         Error(() => GeneratedMapping.ExecuteJsonSelectedTargetWithBasicOwnedSources(input, FerruleTargetSelection.Primary(), [new NamedJsonInput("ref", "{")], limits, null), FerruleRuntimeError.JsonBoundary);
         Console.WriteLine("Basic JSON520 focused consumer passed");
     }

@@ -381,9 +381,16 @@ fn owned_json_generated_external_api_and_required_policy_compile_checks() {
     }
     fs::create_dir_all(directory.path().join("src")).unwrap();
     fs::create_dir_all(directory.path().join("tests")).unwrap();
-    fs::write(
-        directory.path().join("Cargo.toml"),
+    let ir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ir");
+    let manifest = format!(
+        "{}\n[dev-dependencies]\nir = {{ path = {} }}\n",
         render_manifest(&options),
+        toml_string(ir.to_str().unwrap())
+    );
+    fs::write(directory.path().join("Cargo.toml"), manifest).unwrap();
+    fs::write(
+        directory.path().join("Cargo.lock"),
+        include_bytes!("../../../Cargo.lock"),
     )
     .unwrap();
     fs::write(directory.path().join("src/lib.rs"), library).unwrap();
@@ -420,8 +427,8 @@ fn owned_json_generated_external_api_and_required_policy_compile_checks() {
 
 const EXTERNAL_API: &str = r##"
 use owned_json_api_host::{scalar, named, guarded, failure, invalid_output};
-use codegen_runtime::{ExecutionContext, JsonBoundaryError, OwnedSourceError, OwnedSourceLimitKind,
-    OwnedSourceLimits, RuntimeError, TargetSelection};
+use codegen_runtime::{ExecutionContext, JsonBoundaryError, OwnedSourceError, RuntimeError, TargetSelection};
+use ir::{OwnedSourceLimitKind, OwnedSourceLimits};
 use std::{error::Error, path::Path};
 
 fn limits() -> OwnedSourceLimits {
@@ -449,6 +456,28 @@ fn scalar_minimal_policy_admits_all_four_public_signatures() {
     assert_eq!(output,scalar::JsonBytesExecutionOutputs {primary:expected.as_bytes().to_vec(),extras:Vec::new()});
     assert_eq!(scalar::execute_json_selected_target_with_basic_owned_sources(source,&[],None,minimum(),TargetSelection::Primary).unwrap(),scalar::SelectedJsonTargetOutput::Primary(expected.into()));
     assert_eq!(scalar::execute_json_bytes_selected_target_with_basic_owned_sources(source.as_bytes(),&[],None,minimum(),TargetSelection::Primary).unwrap(),scalar::SelectedJsonBytesTargetOutput::Primary(expected.as_bytes().to_vec()));
+}
+
+#[test]
+fn shared_policy_is_accepted_by_public_typed_and_json_entries() {
+    let source=codegen_runtime::scalar(ir::Value::String("P.root".into()));
+    let policy=OwnedSourceLimits::default();
+    let output=scalar::execute_with_basic_owned_sources(&source,&[],None,policy).unwrap();
+    assert_eq!(output.primary.field("Value"),Some(&source));
+    let expected=r#"{"Value":"P.root"}"#;
+    assert_eq!(
+        scalar::execute_json_outputs_with_basic_owned_sources("\"P.root\"",&[],None,policy)
+            .unwrap().primary,
+        expected
+    );
+    execution_error(
+        scalar::execute_json_outputs_with_basic_owned_sources(
+            "\"P.root\"",&[],None,OwnedSourceLimits {max_roots:usize::MAX,..minimum()}
+        ),
+        RuntimeError::OwnedSource(OwnedSourceError::MetadataArithmeticOverflow {
+            kind:OwnedSourceLimitKind::MetadataSlots,
+        })
+    );
 }
 
 #[test]

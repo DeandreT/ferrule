@@ -1499,13 +1499,25 @@ public sealed class FerruleDeclaredNamedSourceRoot
     public FerruleInstance? Instance { get; }
 }
 
+/// <summary>Host-selected owned-source ceilings. Zero is valid in every unit.</summary>
 public readonly record struct FerruleOwnedSourceLimits(
     nuint MaxRoots,
     nuint MaxActiveFrames,
     nuint MaxPathSegments,
     nuint MaxMetadataBytes,
     nuint MaxWalkContexts
-);
+)
+{
+    /// <summary>The interpreter's policy, available to callers of generated mappings.</summary>
+    public static FerruleOwnedSourceLimits Default { get; } =
+        new(
+            MaxRoots: 4_096,
+            MaxActiveFrames: 256,
+            MaxPathSegments: 256,
+            MaxMetadataBytes: 16 * 1024 * 1024,
+            MaxWalkContexts: 1_000_000
+        );
+}
 
 public enum FerruleOwnedSourceErrorKind
 {
