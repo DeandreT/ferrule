@@ -14,10 +14,14 @@ mod fixtures;
 #[path = "basic_owned_row_failures/native.rs"]
 mod native;
 
+const HOST_INPUTS: &str = "host-inputs";
+
 struct Evidence(PathBuf);
 impl Evidence {
     fn new(temp: &TempDir) -> TestResult<Self> {
-        let path = temp.0.canonicalize()?.join("row808");
+        // MSBuild expands wildcard imports under this path; a canonical Windows
+        // device path makes the wildcard part of a literal filename.
+        let path = std::path::absolute(&temp.0)?.join("row808");
         fs::create_dir(&path)?;
         Ok(Self(path))
     }
@@ -35,10 +39,13 @@ impl Evidence {
     fn debug(&self, name: &str, value: &impl std::fmt::Debug) -> TestResult<()> {
         self.write(name, format!("{value:#?}\n").as_bytes())
     }
+    fn write_input(&self, name: &str, bytes: &[u8]) -> TestResult<()> {
+        self.write(&format!("{HOST_INPUTS}/{name}"), bytes)
+    }
     fn artifacts(&self, directory: &str, artifacts: &codegen::ArtifactSet) -> TestResult<()> {
         self.debug(&format!("{directory}-COMPLETE-ARTIFACTS.txt"), artifacts)?;
         for file in artifacts.files() {
-            self.write(
+            self.write_input(
                 &format!("{directory}/{}", file.path.as_str()),
                 &file.contents,
             )?;
@@ -54,7 +61,7 @@ impl Evidence {
 fn prepare(evidence: &Evidence) -> TestResult<()> {
     let projects = fixtures::projects();
     let controls = fixtures::controls();
-    evidence.write("controls.json", &serde_json::to_vec_pretty(&controls)?)?;
+    evidence.write_input("controls.json", &serde_json::to_vec_pretty(&controls)?)?;
     evidence.debug("ALL3-COMPLETE-PUBLIC-PROJECTS.txt", &projects)?;
     evidence.write("LIMITS-AND-API-INVENTORY.json", &serde_json::to_vec_pretty(&json!({
         "models":3,"cases":31,"calls_per_language":93,
@@ -125,10 +132,10 @@ fn prepare(evidence: &Evidence) -> TestResult<()> {
         match csharp {
             Ok(artifacts) => {
                 evidence.artifacts(&format!("csharp-model{index}"), &artifacts)?;
-                evidence.write(&format!("csharp-host{index}/Host.csproj"), format!(
+                evidence.write_input(&format!("csharp-host{index}/Host.csproj"), format!(
                     "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><NuGetAudit>false</NuGetAudit></PropertyGroup><ItemGroup><ProjectReference Include=\"../csharp-model{index}/Ferrule.Generated.csproj\" /></ItemGroup></Project>\n"
                 ).as_bytes())?;
-                evidence.write(
+                evidence.write_input(
                     &format!("csharp-host{index}/Program.cs"),
                     include_bytes!("basic_owned_row_failures/Host.cs.txt"),
                 )?;
@@ -138,11 +145,11 @@ fn prepare(evidence: &Evidence) -> TestResult<()> {
         dependencies.push_str(&format!("model{index} = {{ package = \"row808-model{index}\", path = \"../rust-model{index}\" }}\n"));
         preparation.push((index, okay, String::new()));
     }
-    evidence.write(
+    evidence.write_input(
         "rust-host/src/main.rs",
         include_bytes!("basic_owned_row_failures/Host.rs.txt"),
     )?;
-    evidence.write("rust-host/Cargo.toml", format!(
+    evidence.write_input("rust-host/Cargo.toml", format!(
         "[package]\nname = \"row808-public-host\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n[workspace]\n[dependencies]\ncodegen-runtime = {{ path = {} }}\nserde_json = \"=1.0.150\"\n{dependencies}",
         serde_json::to_string(&runtime.display().to_string())?
     ).as_bytes())?;
@@ -171,13 +178,16 @@ fn basic_row808_generated_rust_and_csharp_match_expected() -> TestResult<()> {
     let evidence = Evidence::new(&temp)?;
     prepare(&evidence)?;
     let directory = evidence.0;
+    // The recorder snapshots this tree before each command. Keep the complete
+    // emission dumps and each host's results alongside it, outside that snapshot.
+    let inputs = directory.join(HOST_INPUTS);
     // A failed emission is never replaced by a hand-authored Program.
     for index in 0..3 {
         for file in [
             format!("rust-model{index}/Cargo.toml"),
             format!("csharp-model{index}/Ferrule.Generated.csproj"),
         ] {
-            if !directory.join(file).is_file() {
+            if !inputs.join(file).is_file() {
                 return Err(
                     "public admission/emission did not prepare all three paired models".into(),
                 );
@@ -187,20 +197,20 @@ fn basic_row808_generated_rust_and_csharp_match_expected() -> TestResult<()> {
     let mut originals = Vec::new();
     for index in 0..3 {
         for language in ["rust", "csharp"] {
-            let path = directory.join(format!("{language}-model{index}"));
+            let path = inputs.join(format!("{language}-model{index}"));
             originals.push((path.clone(), artifact_files(&path)?));
         }
     }
     let mut statuses = Vec::new();
     let mut rust = Command::new("cargo");
     rust.args(["run", "--quiet", "--jobs", "1", "--manifest-path"])
-        .arg(directory.join("rust-host/Cargo.toml"))
+        .arg(inputs.join("rust-host/Cargo.toml"))
         .arg("--")
-        .arg(directory.join("controls.json"))
+        .arg(inputs.join("controls.json"))
         .arg(directory.join("rust-actual"))
         .current_dir(&directory)
         .env("RUSTFLAGS", "-D warnings");
-    let output = host_policy::recorded_output(&mut rust, &directory, "row808-rust-host")?;
+    let output = host_policy::recorded_output(&mut rust, &inputs, "row808-rust-host")?;
     statuses.push(("rust".to_owned(), output.status.success()));
     for index in 0..3 {
         let artifacts = directory.join(format!("dotnet-artifacts{index}"));
@@ -219,12 +229,12 @@ fn basic_row808_generated_rust_and_csharp_match_expected() -> TestResult<()> {
                 "--artifacts-path",
             ])
             .arg(&artifacts)
-            .arg(directory.join(format!("csharp-host{index}/Host.csproj")))
+            .arg(inputs.join(format!("csharp-host{index}/Host.csproj")))
             .current_dir(&directory)
             .env("DOTNET_PROCESSOR_COUNT", "2");
         let output = host_policy::recorded_output(
             &mut build,
-            &directory,
+            &inputs,
             &format!("row808-csharp{index}-build"),
         )?;
         statuses.push((format!("csharp{index}-build"), output.status.success()));
@@ -233,16 +243,13 @@ fn basic_row808_generated_rust_and_csharp_match_expected() -> TestResult<()> {
         }
         let mut run = dotnet_command(&directory);
         run.arg(artifacts.join("bin/Host/release/Host.dll"))
-            .arg(directory.join("controls.json"))
+            .arg(inputs.join("controls.json"))
             .arg(index.to_string())
             .arg(directory.join(format!("csharp{index}-actual")))
             .current_dir(&directory)
             .env("DOTNET_PROCESSOR_COUNT", "2");
-        let output = host_policy::recorded_output(
-            &mut run,
-            &directory,
-            &format!("row808-csharp{index}-host"),
-        )?;
+        let output =
+            host_policy::recorded_output(&mut run, &inputs, &format!("row808-csharp{index}-host"))?;
         statuses.push((format!("csharp{index}-host"), output.status.success()));
     }
     // Builds may add host locks and separate caches, never alter emitted code.
