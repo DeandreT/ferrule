@@ -883,7 +883,7 @@ fn validate_isa_separator(
             let Some(found) = chars.next() else {
                 return Ok(());
             };
-            // In pre-5010 X12, ISA11 is an alphanumeric standards ID rather
+            // Before ISA12 00402, ISA11 is an alphanumeric standards ID rather
             // than a repetition separator.
             if chars.next().is_some() || found.is_alphanumeric() {
                 return Ok(());

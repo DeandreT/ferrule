@@ -95,6 +95,7 @@ internal static partial class Program
             ("X12 output byte preflight", X12OutputBytePreflight),
             ("EDI source exact lexical constraints", EdiSourceLexicalConstraints),
             ("EDI source projected family decoding", EdiSourceProjectionAndFamilies),
+            ("EDI X12 ISA11 version boundary", EdiX12Isa11VersionBoundary),
             (
                 "EDI source metadata locations and bounded reports",
                 EdiSourceMetadataLocationsAndBounds

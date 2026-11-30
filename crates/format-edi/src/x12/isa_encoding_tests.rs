@@ -234,6 +234,120 @@ fn complete_isa_lf_input_and_custom_5010_preserve_selected_syntax() {
 }
 
 #[test]
+fn isa11_repetition_starts_at_interchange_version_00402() {
+    let (mut schema, _) = example();
+    let legacy = EXPECTED_DEFAULT
+        .replace("DEMO-ORDER-0042", "LEFT^RIGHT")
+        .replace("*004010~", "*005010~");
+    let defaults = Separators::default();
+    let value = from_str_with_separators(&legacy, &schema, false, Some(defaults)).unwrap();
+    assert_eq!(
+        value.field("W05").unwrap().field("02").unwrap().as_scalar(),
+        Some(&Value::String("LEFT^RIGHT".into()))
+    );
+    assert_eq!(to_string(&schema, &value).unwrap(), legacy);
+
+    let SchemaKind::Group { children, .. } = &mut schema.kind else {
+        unreachable!()
+    };
+    let SchemaKind::Group { children, .. } = &mut children[3].kind else {
+        unreachable!()
+    };
+    children[1].repeating = true;
+    let expected = |version, repetition| {
+        EXPECTED_DEFAULT
+            .replace("*U*00401*", &format!("*{repetition}*{version}*"))
+            .replace("DEMO-ORDER-0042", &format!("LEFT{repetition}RIGHT"))
+    };
+    // Build the writer input from a control with known repetition support.
+    let mut output = from_str(&expected("00501", '^'), &schema, false).unwrap();
+    for (version, repetition) in [("00402", '^'), ("00403", '!'), ("00501", '^')] {
+        let wire = expected(version, repetition);
+        let syntax = Separators {
+            repetition: Some(repetition),
+            ..defaults
+        };
+        let found = from_str(&wire, &schema, false).unwrap();
+        let with_syntax = from_str_with_separators(&wire, &schema, false, Some(syntax)).unwrap();
+        assert_eq!(found, with_syntax);
+        assert_eq!(
+            found.field("W05").unwrap().field("02"),
+            Some(&Instance::Repeated(vec![
+                Instance::Scalar(Value::String("LEFT".into())),
+                Instance::Scalar(Value::String("RIGHT".into())),
+            ])),
+        );
+        change(&mut output, "ISA", "11", &repetition.to_string());
+        change(&mut output, "ISA", "12", version);
+        assert_eq!(
+            to_string_with_syntax(&schema, &output, syntax, Some(version)).unwrap(),
+            wire
+        );
+
+        let other = Separators {
+            repetition: Some('+'),
+            ..defaults
+        };
+        assert!(matches!(
+            from_str_with_separators(&wire, &schema, false, Some(other)),
+            Err(EdiFormatError::X12SeparatorMismatch {
+                kind: "repetition",
+                expected: '+',
+                found,
+            }) if found == repetition
+        ));
+        assert!(matches!(
+            to_string_with_syntax(&schema, &output, other, Some(version)),
+            Err(EdiFormatError::EnvelopeSeparatorMismatch { element, expected: '+', found })
+                if element == "11" && found == repetition.to_string()
+        ));
+        assert!(matches!(
+            from_str(&expected(version, 'U'), &schema, false),
+            Err(EdiFormatError::InvalidEnvelopeElement { element, value, .. })
+                if element == "ISA11" && value == "U"
+        ));
+        change(&mut output, "ISA", "11", "U");
+        assert!(matches!(
+            to_string_with_syntax(&schema, &output, syntax, Some(version)),
+            Err(EdiFormatError::EnvelopeSeparatorMismatch { element, expected, found })
+                if element == "11" && expected == repetition && found == "U"
+        ));
+    }
+}
+
+#[test]
+fn fixed_isa11_agreement_starts_at_interchange_version_00402() {
+    use mapping::{EdiBoundaryKind, FormatOptions, X12Separators};
+
+    let (mut schema, _) = example();
+    let SchemaKind::Group { children, .. } = &mut schema.kind else {
+        unreachable!()
+    };
+    let SchemaKind::Group { children, .. } = &mut children[0].kind else {
+        unreachable!()
+    };
+    children[10].fixed = Some("U".into());
+    let mut options = FormatOptions {
+        x12_interchange_version: Some("00401".into()),
+        x12_separators: Some(X12Separators {
+            element: '*',
+            component: ':',
+            segment: '~',
+            repetition: Some('^'),
+            release: None,
+        }),
+        ..FormatOptions::default()
+    };
+    crate::document::validate(&schema, &options, EdiBoundaryKind::X12).unwrap();
+    options.x12_interchange_version = Some("00402".into());
+    assert!(matches!(
+        crate::document::validate(&schema, &options, EdiBoundaryKind::X12),
+        Err(EdiFormatError::UnsupportedSchema(message))
+            if message == "fixed ISA11 conflicts with the selected repetition separator"
+    ));
+}
+
+#[test]
 fn complete_isa_refuses_unrepresentable_fields_and_preserves_destination() {
     let _evidence = EvidenceUse::acquire();
     for (name, field, value) in [

@@ -4,6 +4,8 @@ namespace Ferrule.Runtime;
 
 public sealed partial class FerruleEdi
 {
+    private const string FirstX12RepetitionVersion = "00402";
+
     private (List<Segment>, Syntax) Tokenize(byte[] bytes)
     {
         if (_kind == "Idoc")
@@ -394,7 +396,7 @@ public sealed partial class FerruleEdi
         if (version.Length != 5 || !version.All(char.IsAsciiDigit))
             throw Fail(FerruleEdiError.Format, "Invalid ISA12 version.");
         char? repeat =
-            string.CompareOrdinal(version, "00501") >= 0
+            string.CompareOrdinal(version, FirstX12RepetitionVersion) >= 0
                 ? isa11.Length == 1 && !char.IsLetterOrDigit(isa11[0])
                     ? isa11[0]
                     : throw Fail(FerruleEdiError.Format, "Invalid ISA11 repetition separator.")
@@ -408,6 +410,18 @@ public sealed partial class FerruleEdi
             null,
             repeat
         );
+        if (
+            repeat is { } separator
+            && (
+                separator == syntax.Element
+                || separator == syntax.Component
+                || separator == syntax.Terminator
+            )
+        )
+            throw Fail(
+                FerruleEdiError.Format,
+                "ISA11 repetition separator must be distinct from the element, component, and segment separators."
+            );
         if (
             _options.TryGetProperty("x12_separators", out var configured)
             && configured.ValueKind == System.Text.Json.JsonValueKind.Object

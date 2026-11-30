@@ -3,9 +3,8 @@
 //!
 //! Separators are discovered from each ISA envelope on read: element
 //! separator from byte 3, component separator from ISA16, segment
-//! terminator from the character after ISA16, and the 5010 repetition
-//! separator from ISA11 when ISA12 selects the 5010-or-newer envelope
-//! layout. Writing uses the standard
+//! terminator from the character after ISA16, and the repetition separator
+//! from ISA11 when ISA12 is 00402 or newer. Writing uses the standard
 //! `*`/`:`/`~`/`^` with one segment per line unless the mapping boundary
 //! selects other separators; an LF or CR segment terminator is written
 //! alone, without the extra line break. A schema that writes X12
@@ -44,6 +43,8 @@ mod isa_encoding_tests;
 #[path = "x12/line_ending_tests.rs"]
 mod line_ending_tests;
 
+pub(crate) const FIRST_REPETITION_VERSION: &str = "00402";
+
 const WRITE_OPTIONS: WriteOptions = WriteOptions {
     element: '*',
     component: ':',
@@ -59,7 +60,7 @@ const WRITE_OPTIONS: WriteOptions = WriteOptions {
 
 /// Separators selected by an X12 mapping boundary.
 ///
-/// `element`, `component`, `segment`, and (for 5010+) `repetition` are
+/// `element`, `component`, `segment`, and (from ISA12 00402) `repetition` are
 /// reflected by the ISA envelope. `release` is mapping metadata because it
 /// cannot be discovered from the interchange itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,12 +350,12 @@ fn repetition_separator(isa11: &str, isa12: &str) -> Result<Option<char>, EdiFor
             reason: "expected a five-digit X12 version such as 00401 or 00501",
         });
     }
-    if isa12 < "00501" {
+    if isa12 < FIRST_REPETITION_VERSION {
         if isa11.is_empty() || !isa11.chars().all(char::is_alphanumeric) {
             return Err(EdiFormatError::InvalidEnvelopeElement {
                 element: "ISA11".into(),
                 value: isa11.to_string(),
-                reason: "pre-5010 envelopes require an alphanumeric standards identifier",
+                reason: "envelopes before 00402 require an alphanumeric standards identifier",
             });
         }
         return Ok(None);
@@ -367,7 +368,7 @@ fn repetition_separator(isa11: &str, isa12: &str) -> Result<Option<char>, EdiFor
         _ => Err(EdiFormatError::InvalidEnvelopeElement {
             element: "ISA11".into(),
             value: isa11.to_string(),
-            reason: "5010 and newer envelopes require one non-alphanumeric repetition separator",
+            reason: "00402 and newer envelopes require one non-alphanumeric repetition separator",
         }),
     }
 }
@@ -816,20 +817,20 @@ fn write_options_for_isa(
         });
     }
 
-    if isa12 < "00501" {
+    if isa12 < FIRST_REPETITION_VERSION {
         if isa11.is_empty() || !isa11.chars().all(char::is_alphanumeric) {
             return Err(EdiFormatError::InvalidEnvelopeElement {
                 element: isa11_schema
                     .map_or_else(|| "ISA11".into(), |element| element.name.clone()),
                 value: isa11.to_string(),
-                reason: "pre-5010 envelopes require an alphanumeric standards identifier",
+                reason: "envelopes before 00402 require an alphanumeric standards identifier",
             });
         }
         options.repetition = None;
     } else {
         let expected = options.repetition.ok_or_else(|| {
             EdiFormatError::InvalidX12Separators(
-                "5010 and newer envelopes require a repetition separator".to_string(),
+                "00402 and newer envelopes require a repetition separator".to_string(),
             )
         })?;
         let mut characters = isa11.chars();
