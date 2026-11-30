@@ -92,6 +92,19 @@ fn called_functions(project: &Project) -> Vec<&str> {
         .collect()
 }
 
+fn assert_csharp_member(project: &Project, member: &str) -> TestResult {
+    let program = codegen::lower(project)?;
+    let artifacts = codegen_csharp::emit(&program)?;
+    let source = artifacts
+        .files()
+        .iter()
+        .find(|file| file.path.as_str() == "GeneratedMapping.cs")
+        .expect("mapping source");
+    let source = std::str::from_utf8(&source.contents)?;
+    assert!(source.contains(&format!("FerruleFunctions.{member}(")));
+    Ok(())
+}
+
 #[test]
 fn connected_lang_replace_is_literal_through_export_and_reimport() -> TestResult {
     let directory = TempDir::new("mfd_lang_replace")?;
@@ -108,6 +121,7 @@ fn connected_lang_replace_is_literal_through_export_and_reimport() -> TestResult
     let reimported = mfd::import(&exported_path)?;
     assert!(reimported.warnings.is_empty(), "{:?}", reimported.warnings);
     assert_eq!(called_functions(&reimported.project), ["replace_literal"]);
+    assert_csharp_member(&reimported.project, "CallReplaceLiteral")?;
 
     // Results observed natively for the same connected inputs.
     for project in [&imported.project, &reimported.project] {
@@ -150,6 +164,7 @@ fn regular_expression_replace_spellings_are_unchanged() -> TestResult {
             ["replace"],
             "{library}"
         );
+        assert_csharp_member(&imported.project, "CallReplace")?;
         assert_eq!(
             run(&imported.project, "a.c abc", ".", "-")?,
             Value::String("-------".into()),

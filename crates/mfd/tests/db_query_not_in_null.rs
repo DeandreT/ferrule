@@ -866,7 +866,7 @@ fn literal_null_members_lower_and_emit_both_languages_without_building() {
                 .and_then(|file| std::str::from_utf8(&file.contents).ok())
                 .unwrap();
             assert!(csharp_source.contains("FerruleValue.Null"));
-            assert!(csharp_source.contains("FerruleFunctions.Call(\"exists\","));
+            assert!(csharp_source.contains("FerruleFunctions.CallExists("));
             assert!(csharp_source.contains("RequireBoolean("));
             assert!(csharp_source.contains("context.ResolveRuntimeParameter("));
         }
