@@ -19,7 +19,9 @@ const HOST_INPUTS: &str = "host-inputs";
 struct Evidence(PathBuf);
 impl Evidence {
     fn new(temp: &TempDir) -> TestResult<Self> {
-        let path = temp.0.canonicalize()?.join("row808");
+        // MSBuild expands wildcard imports under this path; a canonical Windows
+        // device path makes the wildcard part of a literal filename.
+        let path = std::path::absolute(&temp.0)?.join("row808");
         fs::create_dir(&path)?;
         Ok(Self(path))
     }
