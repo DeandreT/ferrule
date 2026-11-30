@@ -127,6 +127,16 @@ pub enum BuiltinExposure {
     Internal,
 }
 
+/// MFD spellings for name lookup. Component kind, library and argument-dependent
+/// semantics are checked by the importer and exporter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MfdFunctionName {
+    pub export_name: &'static str,
+    pub library: &'static str,
+    /// Only these spellings import by name alone, even if the export name differs.
+    pub import_aliases: &'static [&'static str],
+}
+
 /// Authoritative metadata and dispatch identity for one scalar built-in.
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinDefinition {
@@ -140,7 +150,8 @@ pub struct BuiltinDefinition {
     pub deterministic: bool,
     pub documentation: &'static str,
     pub exposure: BuiltinExposure,
-    #[cfg_attr(not(feature = "runtime"), allow(dead_code))]
+    /// Name-only interchange metadata, independent of authoring and portable lowering.
+    pub mfd: Option<MfdFunctionName>,
     pub(crate) id: BuiltinId,
 }
 
@@ -150,108 +161,44 @@ impl BuiltinDefinition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuiltinId {
-    Concat,
-    Upper,
-    Lower,
-    NormalizeSpace,
-    IsEmpty,
-    Trim,
-    Left,
-    Right,
-    LeftTrim,
-    RightTrim,
-    Length,
-    StartsWith,
-    EndsWith,
-    Contains,
-    Matches,
-    Replace,
-    ReplaceLiteral,
-    SqlLike,
-    PadStringLeft,
-    PadStringRight,
-    FormatGuidString,
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Equal,
-    NotEqual,
-    LessThan,
-    GreaterThan,
-    LessOrEqual,
-    GreaterOrEqual,
-    And,
-    Or,
-    Not,
-    Substring,
-    SubstringBefore,
-    SubstringAfter,
-    Translate,
-    String,
-    IsNumeric,
-    ToNumber,
-    CoerceFloat,
-    DecimalFromNullableText,
-    Boolean,
-    Positive,
-    Floor,
-    CreateGuid,
-    Random,
-    FormatNumber,
-    Exists,
-    Round,
-    RoundHalfCeiling,
-    DateFromDatetime,
-    YearFromDatetime,
-    MonthFromDatetime,
-    DayFromDatetime,
-    Weekday,
-    HoursFromDatetime,
-    MinutesFromDatetime,
-    TimeFromDatetime,
-    DatetimeFromDateAndTime,
-    DatetimeFromParts,
-    DurationFromParts,
-    DatetimeAdd,
-    ParseDate,
-    ParseDatetime,
-    ParseTime,
-    FormatDate,
-    FormatDatetime,
-    FormatTime,
-    EdifactToDatetime,
-    SubstituteMissing,
-    SubstituteMissingWithXmlNil,
-    GetFolder,
-    RemoveFolder,
-    GetFileext,
-    ResolveFilepath,
-    IsXmlNil,
-    Isbn10ToIsbn13,
-    SqliteMultiply,
-    JsonSerializeObject,
-    JsonParseField,
-    JsonParseObjectExists,
-    JsonParseArrayLength,
-    JsonParseArrayField,
-    FlextextParseField,
-    DelayPassthrough,
-    CoerceDatetime,
+// Most interchange names are symmetric. An explicit alias list replaces the
+// default; an empty list means the component cannot be imported by name alone.
+macro_rules! mfd_name {
+    ($library:literal, $name:literal) => {
+        mfd_name!($library, $name, [$name])
+    };
+    ($library:literal, $name:literal, [$($alias:literal),*]) => {
+        Some(MfdFunctionName {
+            export_name: $name,
+            library: $library,
+            import_aliases: &[$($alias),*],
+        })
+    };
 }
 
-const fn parameter(name: &'static str, domain: ScalarDomain) -> BuiltinParameter {
-    BuiltinParameter { name, domain }
-}
+// The enum and array are emitted in the same (authoring) order, so a dispatch
+// identity always indexes its own signature, including in catalog-only builds.
+macro_rules! define_builtins {
+    (portable [$($portable:ident),+ $(,)?];
+     specialized [$($specialized:ident),* $(,)?];
+     $($id:ident(
+        $native:literal, $mfd:expr, $display:literal, $category:ident, $parameters:expr,
+        $arity:expr, $returns:ident, $pure:literal, $deterministic:literal,
+        $exposure:ident, $documentation:literal
+    )),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum BuiltinId { $($id),+ }
 
-macro_rules! builtin {
-    ($id:ident, $native:literal, $display:literal, $category:ident, $parameters:expr,
-     $arity:expr, $returns:ident, $pure:literal, $deterministic:literal,
-     $exposure:ident, $documentation:literal) => {
-        BuiltinDefinition {
+        impl BuiltinId {
+            pub(crate) const fn definition(self) -> &'static BuiltinDefinition {
+                &BUILTINS[self as usize]
+            }
+        }
+
+        static BUILTINS: &[BuiltinDefinition] = &[$(BuiltinDefinition {
+            id: BuiltinId::$id,
             native_name: $native,
+            mfd: $mfd,
             display_name: $display,
             category: BuiltinCategory::$category,
             parameters: $parameters,
@@ -259,19 +206,72 @@ macro_rules! builtin {
             return_domain: ScalarDomain::$returns,
             pure: $pure,
             deterministic: $deterministic,
-            documentation: $documentation,
             exposure: BuiltinExposure::$exposure,
-            id: BuiltinId::$id,
+            documentation: $documentation,
+        }),+];
+
+        pub fn find(name: &str) -> Option<&'static BuiltinDefinition> {
+            let id = match name {
+                $($native => BuiltinId::$id,)+
+                _ => return None,
+            };
+            Some(id.definition())
+        }
+
+        /// Scalar calls that every code-generation backend must implement.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum ScalarFunction { $($portable),+ }
+
+        impl ScalarFunction {
+            pub const ALL: &'static [Self] = &[$(Self::$portable),+];
+
+            pub const fn as_str(self) -> &'static str {
+                let id = match self { $(Self::$portable => BuiltinId::$portable),+ };
+                id.definition().native_name
+            }
+
+            pub fn from_name(name: &str) -> Option<Self> {
+                match find(name)?.id {
+                    $(BuiltinId::$portable => Some(Self::$portable),)+
+                    $(BuiltinId::$specialized => None,)*
+                }
+            }
         }
     };
 }
 
+const fn parameter(name: &'static str, domain: ScalarDomain) -> BuiltinParameter {
+    BuiltinParameter { name, domain }
+}
+
 use ScalarDomain::*;
 
-pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
-    builtin!(
-        Concat,
+define_builtins! {
+    // ScalarFunction::ALL and Ord use this public order. The definition rows
+    // below keep the independent editor display order. An exhaustive match
+    // above requires each new ID to choose ordinary or specialized lowering.
+    portable [
+        And, Or, Not, Exists, IsEmpty, StartsWith, EndsWith, Contains, Matches, Replace,
+        ReplaceLiteral, Concat, Upper, Lower, NormalizeSpace, Trim, Left, Right, LeftTrim,
+        RightTrim, Length, SubstringBefore, SubstringAfter, Translate, String, IsNumeric,
+        ToNumber, DecimalFromNullableText, Boolean, Positive, Floor, CreateGuid, Random,
+        JsonParseField, JsonParseObjectExists, JsonParseArrayLength, JsonParseArrayField,
+        JsonSerializeObject, FormatNumber, SubstituteMissing, SubstituteMissingWithXmlNil,
+        IsXmlNil, GetFolder, RemoveFolder, GetFileext, ResolveFilepath, Substring, SqlLike,
+        PadStringLeft, PadStringRight, FormatGuidString, Isbn10ToIsbn13, Round,
+        RoundHalfCeiling, DelayPassthrough, DateFromDatetime, YearFromDatetime,
+        MonthFromDatetime, DayFromDatetime, Weekday, HoursFromDatetime, MinutesFromDatetime,
+        TimeFromDatetime, DatetimeFromDateAndTime, DatetimeFromParts, DurationFromParts,
+        CoerceDatetime, CoerceFloat, ParseDate, ParseDatetime, ParseTime, FormatDate,
+        FormatDatetime, FormatTime, DatetimeAdd, EdifactToDatetime, Add, Subtract, Multiply,
+        SqliteMultiply, Divide, Equal, NotEqual, LessThan, GreaterThan, LessOrEqual, GreaterOrEqual,
+    ];
+    // The FlexText parser needs its layout and lowers to a dedicated expression.
+    specialized [FlextextParseField];
+
+    Concat(
         "concat",
+        mfd_name!("core", "concat"),
         "Concat",
         String,
         &[parameter("value", Any)],
@@ -282,9 +282,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Concatenates scalar lexical values."
     ),
-    builtin!(
-        Upper,
+    Upper(
         "upper",
+        mfd_name!("lang", "uppercase", ["upper-case", "uppercase"]),
         "Uppercase",
         String,
         &[parameter("value", String)],
@@ -295,9 +295,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts text to uppercase."
     ),
-    builtin!(
-        Lower,
+    Lower(
         "lower",
+        mfd_name!("lang", "lowercase", ["lower-case", "lowercase"]),
         "Lowercase",
         String,
         &[parameter("value", String)],
@@ -308,9 +308,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts text to lowercase."
     ),
-    builtin!(
-        NormalizeSpace,
+    NormalizeSpace(
         "normalize_space",
+        mfd_name!("core", "normalize-space"),
         "Normalize Space",
         String,
         &[parameter("value", String)],
@@ -321,9 +321,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Collapses XML whitespace runs."
     ),
-    builtin!(
-        IsEmpty,
+    IsEmpty(
         "is_empty",
+        mfd_name!("lang", "empty"),
         "Is Empty",
         String,
         &[parameter("value", Any)],
@@ -334,9 +334,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests whether lexical text is empty."
     ),
-    builtin!(
-        Trim,
+    Trim(
         "trim",
+        mfd_name!("core", "trim"),
         "Trim",
         String,
         &[parameter("value", String)],
@@ -347,9 +347,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Removes surrounding whitespace."
     ),
-    builtin!(
-        Left,
+    Left(
         "left",
+        mfd_name!("lang", "left"),
         "Left",
         String,
         &[parameter("value", String), parameter("count", Numeric)],
@@ -360,9 +360,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns leading Unicode characters."
     ),
-    builtin!(
-        Right,
+    Right(
         "right",
+        mfd_name!("lang", "right"),
         "Right",
         String,
         &[parameter("value", String), parameter("count", Numeric)],
@@ -373,9 +373,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns trailing Unicode characters."
     ),
-    builtin!(
-        LeftTrim,
+    LeftTrim(
         "left_trim",
+        mfd_name!("lang", "left-trim"),
         "Trim Left",
         String,
         &[parameter("value", String)],
@@ -386,9 +386,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Removes leading XML whitespace."
     ),
-    builtin!(
-        RightTrim,
+    RightTrim(
         "right_trim",
+        mfd_name!("lang", "right-trim"),
         "Trim Right",
         String,
         &[parameter("value", String)],
@@ -399,9 +399,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Removes trailing XML whitespace."
     ),
-    builtin!(
-        Length,
+    Length(
         "length",
+        mfd_name!("core", "string-length"),
         "Length",
         String,
         &[parameter("value", Any)],
@@ -412,9 +412,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Counts Unicode characters."
     ),
-    builtin!(
-        StartsWith,
+    StartsWith(
         "starts_with",
+        mfd_name!("core", "starts-with"),
         "Starts With",
         String,
         &[parameter("value", Any), parameter("prefix", Any)],
@@ -425,9 +425,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests a lexical prefix."
     ),
-    builtin!(
-        EndsWith,
+    EndsWith(
         "ends_with",
+        mfd_name!("core", "ends-with"),
         "Ends With",
         String,
         &[parameter("value", Any), parameter("suffix", Any)],
@@ -438,9 +438,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests a lexical suffix."
     ),
-    builtin!(
-        Contains,
+    Contains(
         "contains",
+        mfd_name!("core", "contains"),
         "Contains",
         String,
         &[parameter("value", Any), parameter("needle", Any)],
@@ -451,9 +451,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests for a lexical substring."
     ),
-    builtin!(
-        Matches,
+    Matches(
         "matches",
+        mfd_name!("core", "matches"),
         "Regex Matches",
         String,
         &[
@@ -468,9 +468,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests a bounded regular expression."
     ),
-    builtin!(
-        Replace,
+    Replace(
         "replace",
+        mfd_name!("core", "replace"),
         "Regex Replace",
         String,
         &[
@@ -486,9 +486,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Performs bounded regular-expression replacement."
     ),
-    builtin!(
-        ReplaceLiteral,
+    ReplaceLiteral(
         "replace_literal",
+        mfd_name!("lang", "replace", []),
         "Replace Text",
         String,
         &[
@@ -503,9 +503,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Replaces each occurrence of non-empty search text with the replacement text, without pattern or escape syntax."
     ),
-    builtin!(
-        SqlLike,
+    SqlLike(
         "sql_like",
+        mfd_name!("ferrule", "sql_like", []),
         "SQL Like",
         String,
         &[parameter("value", String), parameter("pattern", String)],
@@ -516,9 +516,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Matches bounded SQLite-style LIKE wildcards with ASCII case folding and NUL termination."
     ),
-    builtin!(
-        PadStringLeft,
+    PadStringLeft(
         "pad_string_left",
+        mfd_name!("lang", "pad-string-left"),
         "Pad Left",
         String,
         &[
@@ -533,9 +533,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Left-pads text to a bounded length."
     ),
-    builtin!(
-        PadStringRight,
+    PadStringRight(
         "pad_string_right",
+        mfd_name!("lang", "pad-string-right"),
         "Pad Right",
         String,
         &[
@@ -550,9 +550,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Right-pads text to a bounded length."
     ),
-    builtin!(
-        FormatGuidString,
+    FormatGuidString(
         "format_guid_string",
+        mfd_name!("lang", "format-guid-string"),
         "Format GUID",
         String,
         &[parameter("unformatted_guid", String)],
@@ -563,9 +563,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Formats exactly 32 ASCII hexadecimal characters as a case-preserving GUID."
     ),
-    builtin!(
-        Add,
+    Add(
         "add",
+        mfd_name!("core", "add"),
         "Add",
         Numeric,
         &[parameter("left", Numeric), parameter("right", Numeric)],
@@ -576,9 +576,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Adds two or more numeric values."
     ),
-    builtin!(
-        Subtract,
+    Subtract(
         "subtract",
+        mfd_name!("core", "subtract"),
         "Subtract",
         Numeric,
         &[parameter("left", Numeric), parameter("right", Numeric)],
@@ -589,9 +589,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Subtracts each following numeric value from the first."
     ),
-    builtin!(
-        Multiply,
+    Multiply(
         "multiply",
+        mfd_name!("core", "multiply"),
         "Multiply",
         Numeric,
         &[parameter("left", Numeric), parameter("right", Numeric)],
@@ -602,9 +602,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Multiplies two or more numeric values."
     ),
-    builtin!(
-        Divide,
+    Divide(
         "divide",
+        mfd_name!("core", "divide"),
         "Divide",
         Numeric,
         &[parameter("left", Numeric), parameter("right", Numeric)],
@@ -615,9 +615,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Divides two numeric values."
     ),
-    builtin!(
-        Equal,
+    Equal(
         "equal",
+        mfd_name!("core", "equal"),
         "Equal",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -628,9 +628,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar equality."
     ),
-    builtin!(
-        NotEqual,
+    NotEqual(
         "not_equal",
+        mfd_name!("core", "not-equal"),
         "Not Equal",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -641,9 +641,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar inequality."
     ),
-    builtin!(
-        LessThan,
+    LessThan(
         "less_than",
+        mfd_name!("core", "less"),
         "Less Than",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -654,9 +654,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar ordering."
     ),
-    builtin!(
-        GreaterThan,
+    GreaterThan(
         "greater_than",
+        mfd_name!("core", "greater"),
         "Greater Than",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -667,9 +667,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar ordering."
     ),
-    builtin!(
-        LessOrEqual,
+    LessOrEqual(
         "less_or_equal",
+        mfd_name!("core", "equal-or-less", ["less-equal", "less-or-equal", "equal-or-less"]),
         "Less or Equal",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -680,9 +680,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar ordering."
     ),
-    builtin!(
-        GreaterOrEqual,
+    GreaterOrEqual(
         "greater_or_equal",
+        mfd_name!("core", "equal-or-greater", ["greater-equal", "greater-or-equal", "equal-or-greater"]),
         "Greater or Equal",
         Boolean,
         &[parameter("left", Any), parameter("right", Any)],
@@ -693,9 +693,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests scalar ordering."
     ),
-    builtin!(
-        And,
+    And(
         "and",
+        mfd_name!("core", "logical-and"),
         "And",
         Boolean,
         &[parameter("left", Boolean), parameter("right", Boolean)],
@@ -706,9 +706,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Computes conjunction of two or more Boolean values."
     ),
-    builtin!(
-        Or,
+    Or(
         "or",
+        mfd_name!("core", "logical-or"),
         "Or",
         Boolean,
         &[parameter("left", Boolean), parameter("right", Boolean)],
@@ -719,9 +719,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Computes disjunction of two or more Boolean values."
     ),
-    builtin!(
-        Not,
+    Not(
         "not",
+        mfd_name!("core", "logical-not"),
         "Not",
         Boolean,
         &[parameter("value", Boolean)],
@@ -732,9 +732,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Negates a boolean."
     ),
-    builtin!(
-        Substring,
+    Substring(
         "substring",
+        mfd_name!("core", "substring"),
         "Substring",
         String,
         &[
@@ -749,9 +749,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts an XPath-style substring."
     ),
-    builtin!(
-        SubstringBefore,
+    SubstringBefore(
         "substring_before",
+        mfd_name!("core", "substring-before"),
         "Substring Before",
         String,
         &[parameter("value", String), parameter("separator", String)],
@@ -762,9 +762,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns text before a separator."
     ),
-    builtin!(
-        SubstringAfter,
+    SubstringAfter(
         "substring_after",
+        mfd_name!("core", "substring-after"),
         "Substring After",
         String,
         &[parameter("value", String), parameter("separator", String)],
@@ -775,9 +775,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns text after a separator."
     ),
-    builtin!(
-        Translate,
+    Translate(
         "translate",
+        mfd_name!("core", "translate"),
         "Translate",
         String,
         &[
@@ -792,9 +792,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Replaces each search character with the replacement character at the same position, removing characters that have none."
     ),
-    builtin!(
-        String,
+    String(
         "string",
+        mfd_name!("core", "string"),
         "To String",
         Conversion,
         &[parameter("value", Any)],
@@ -805,9 +805,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts a scalar to lexical text."
     ),
-    builtin!(
-        IsNumeric,
+    IsNumeric(
         "is_numeric",
+        mfd_name!("lang", "numeric"),
         "Is Numeric",
         Validation,
         &[parameter("value", Any)],
@@ -818,9 +818,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests finite numeric lexical form."
     ),
-    builtin!(
-        ToNumber,
+    ToNumber(
         "to_number",
+        mfd_name!("ferrule", "to_number", ["number"]),
         "To Number",
         Conversion,
         &[parameter("value", Any)],
@@ -831,9 +831,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts a scalar to a finite number."
     ),
-    builtin!(
-        DecimalFromNullableText,
+    DecimalFromNullableText(
         "decimal_from_nullable_text",
+        None,
         "Decimal from Nullable Text",
         Conversion,
         &[parameter("value", Any)],
@@ -844,9 +844,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Parses bounded decimal numeric text, using zero for missing or JSON null. Plain decimal and exponent conversion policies remain distinct."
     ),
-    builtin!(
-        CoerceFloat,
+    CoerceFloat(
         "coerce_float",
+        mfd_name!("ferrule", "coerce_float", []),
         "Coerce Float Text",
         Conversion,
         &[parameter("value", Any)],
@@ -857,9 +857,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Parses finite floating-point text while leaving other scalar tags to their existing target policy."
     ),
-    builtin!(
-        Boolean,
+    Boolean(
         "boolean",
+        mfd_name!("core", "boolean"),
         "To Boolean",
         Conversion,
         &[parameter("value", Any)],
@@ -870,9 +870,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Computes effective boolean value."
     ),
-    builtin!(
-        Positive,
+    Positive(
         "positive",
+        mfd_name!("core", "positive"),
         "Positive",
         Numeric,
         &[parameter("value", Numeric)],
@@ -883,9 +883,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Applies numeric unary plus."
     ),
-    builtin!(
-        Floor,
+    Floor(
         "floor",
+        mfd_name!("core", "floor"),
         "Floor",
         Numeric,
         &[parameter("value", Numeric)],
@@ -896,9 +896,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Rounds a number toward negative infinity."
     ),
-    builtin!(
-        Random,
+    Random(
         "random",
+        mfd_name!("lang", "random"),
         "Random",
         Numeric,
         &[],
@@ -909,9 +909,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Generates a pseudorandom floating-point value from zero inclusive to one exclusive."
     ),
-    builtin!(
-        CreateGuid,
+    CreateGuid(
         "create_guid",
+        mfd_name!("lang", "create-guid"),
         "Create GUID",
         Generator,
         &[],
@@ -922,9 +922,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Generates a random compact UUID."
     ),
-    builtin!(
-        FormatNumber,
+    FormatNumber(
         "format_number",
+        mfd_name!("core", "format-number"),
         "Format Number",
         Numeric,
         &[
@@ -940,9 +940,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Formats a number with a picture."
     ),
-    builtin!(
-        Exists,
+    Exists(
         "exists",
+        mfd_name!("core", "exists"),
         "Exists",
         Validation,
         &[parameter("value", Any)],
@@ -953,9 +953,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests whether a value is present."
     ),
-    builtin!(
-        Round,
+    Round(
         "round",
+        None,
         "Round",
         Numeric,
         &[parameter("value", Numeric), parameter("precision", Numeric)],
@@ -966,9 +966,10 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Rounds a number with optional precision; exact halves round away from zero."
     ),
-    builtin!(
-        RoundHalfCeiling,
+    RoundHalfCeiling(
         "round_half_ceiling",
+        // Native export chooses round or round-precision by arity.
+        mfd_name!("core", "round_half_ceiling", ["round", "round-precision"]),
         "Round Half Ceiling",
         Numeric,
         &[parameter("value", Numeric), parameter("precision", Numeric)],
@@ -979,9 +980,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Rounds a decimal with optional precision; exact halves round toward positive infinity."
     ),
-    builtin!(
-        DateFromDatetime,
+    DateFromDatetime(
         "date_from_datetime",
+        mfd_name!("lang", "date-from-datetime"),
         "Date from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -992,9 +993,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts an ISO date."
     ),
-    builtin!(
-        YearFromDatetime,
+    YearFromDatetime(
         "year_from_datetime",
+        mfd_name!("lang", "year-from-datetime"),
         "Year from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1005,9 +1006,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts the local year."
     ),
-    builtin!(
-        MonthFromDatetime,
+    MonthFromDatetime(
         "month_from_datetime",
+        mfd_name!("lang", "month-from-datetime"),
         "Month from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1018,9 +1019,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts the local month."
     ),
-    builtin!(
-        DayFromDatetime,
+    DayFromDatetime(
         "day_from_datetime",
+        mfd_name!("lang", "day-from-datetime"),
         "Day from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1031,9 +1032,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts the local day."
     ),
-    builtin!(
-        Weekday,
+    Weekday(
         "weekday",
+        mfd_name!("lang", "weekday"),
         "Weekday",
         DateTime,
         &[parameter("value", Date)],
@@ -1044,9 +1045,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns the ISO weekday."
     ),
-    builtin!(
-        HoursFromDatetime,
+    HoursFromDatetime(
         "hours_from_datetime",
+        mfd_name!("lang", "hour-from-datetime", ["hour-from-datetime", "hours-from-datetime"]),
         "Hours from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1057,9 +1058,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts the local hour."
     ),
-    builtin!(
-        MinutesFromDatetime,
+    MinutesFromDatetime(
         "minutes_from_datetime",
+        mfd_name!("lang", "minute-from-datetime", ["minute-from-datetime", "minutes-from-datetime"]),
         "Minutes from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1070,9 +1071,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts the local minute."
     ),
-    builtin!(
-        TimeFromDatetime,
+    TimeFromDatetime(
         "time_from_datetime",
+        mfd_name!("lang", "time-from-datetime"),
         "Time from DateTime",
         DateTime,
         &[parameter("value", DateTime)],
@@ -1083,9 +1084,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Extracts an ISO time."
     ),
-    builtin!(
-        DatetimeFromDateAndTime,
+    DatetimeFromDateAndTime(
         "datetime_from_date_and_time",
+        mfd_name!("lang", "datetime-from-date-and-time"),
         "DateTime from Date and Time",
         DateTime,
         &[parameter("date", Date), parameter("time", Time)],
@@ -1096,9 +1097,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Combines ISO date and time values."
     ),
-    builtin!(
-        DatetimeFromParts,
+    DatetimeFromParts(
         "datetime_from_parts",
+        mfd_name!("lang", "datetime-from-parts"),
         "DateTime from Parts",
         DateTime,
         &[
@@ -1118,9 +1119,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Constructs an ISO dateTime."
     ),
-    builtin!(
-        DurationFromParts,
+    DurationFromParts(
         "duration_from_parts",
+        mfd_name!("lang", "duration-from-parts"),
         "Duration from Parts",
         DateTime,
         &[
@@ -1140,9 +1141,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Constructs an ISO duration."
     ),
-    builtin!(
-        DatetimeAdd,
+    DatetimeAdd(
         "datetime_add",
+        mfd_name!("lang", "datetime-add"),
         "Add Duration",
         DateTime,
         &[
@@ -1156,9 +1157,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Adds one or more durations to a date or dateTime."
     ),
-    builtin!(
-        ParseDate,
+    ParseDate(
         "parse_date",
+        mfd_name!("core", "parse-date"),
         "Parse Date",
         DateTime,
         &[parameter("value", String), parameter("picture", String)],
@@ -1169,9 +1170,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Parses a date picture."
     ),
-    builtin!(
-        ParseDatetime,
+    ParseDatetime(
         "parse_datetime",
+        mfd_name!("core", "parse-dateTime"),
         "Parse DateTime",
         DateTime,
         &[parameter("value", String), parameter("picture", String)],
@@ -1182,9 +1183,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Parses a dateTime picture."
     ),
-    builtin!(
-        ParseTime,
+    ParseTime(
         "parse_time",
+        mfd_name!("core", "parse-time"),
         "Parse Time",
         DateTime,
         &[parameter("value", String), parameter("picture", String)],
@@ -1195,9 +1196,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Parses a time picture."
     ),
-    builtin!(
-        FormatDate,
+    FormatDate(
         "format_date",
+        mfd_name!("core", "format-date"),
         "Format Date",
         DateTime,
         &[
@@ -1214,9 +1215,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Formats an ISO date picture."
     ),
-    builtin!(
-        FormatDatetime,
+    FormatDatetime(
         "format_datetime",
+        mfd_name!("core", "format-dateTime"),
         "Format DateTime",
         DateTime,
         &[
@@ -1233,9 +1234,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Formats an ISO dateTime picture."
     ),
-    builtin!(
-        FormatTime,
+    FormatTime(
         "format_time",
+        mfd_name!("core", "format-time"),
         "Format Time",
         DateTime,
         &[
@@ -1252,9 +1253,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Formats an ISO time picture."
     ),
-    builtin!(
-        EdifactToDatetime,
+    EdifactToDatetime(
         "edifact_to_datetime",
+        mfd_name!("edifact", "to-datetime", ["edifact-to-datetime"]),
         "EDIFACT to DateTime",
         DateTime,
         &[parameter("value", String), parameter("format_code", String)],
@@ -1265,9 +1266,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts an EDIFACT 2379 date/time."
     ),
-    builtin!(
-        SubstituteMissing,
+    SubstituteMissing(
         "substitute_missing",
+        mfd_name!("core", "substitute-missing", ["substitute-missing", "substitute-null"]),
         "Substitute Missing",
         Conversion,
         &[parameter("value", Any), parameter("replacement", Any)],
@@ -1278,9 +1279,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Replaces an absent or nil value."
     ),
-    builtin!(
-        SubstituteMissingWithXmlNil,
+    SubstituteMissingWithXmlNil(
         "substitute_missing_with_xml_nil",
+        mfd_name!("core", "substitute-missing-with-xsi-nil"),
         "Missing to XML Nil",
         Conversion,
         &[parameter("value", Any)],
@@ -1291,9 +1292,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts absence to XML nil."
     ),
-    builtin!(
-        GetFolder,
+    GetFolder(
         "get_folder",
+        mfd_name!("core", "get-folder"),
         "Get Folder",
         Path,
         &[parameter("path", Path)],
@@ -1304,9 +1305,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns a path's folder prefix."
     ),
-    builtin!(
-        RemoveFolder,
+    RemoveFolder(
         "remove_folder",
+        mfd_name!("core", "remove-folder"),
         "Remove Folder",
         Path,
         &[parameter("path", Path)],
@@ -1317,9 +1318,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns a path's final component."
     ),
-    builtin!(
-        GetFileext,
+    GetFileext(
         "get_fileext",
+        mfd_name!("core", "get-fileext"),
         "Get File Extension",
         Path,
         &[parameter("path", Path)],
@@ -1330,9 +1331,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Returns a path's file extension."
     ),
-    builtin!(
-        ResolveFilepath,
+    ResolveFilepath(
         "resolve_filepath",
+        mfd_name!("core", "resolve-filepath"),
         "Resolve File Path",
         Path,
         &[parameter("base", Path), parameter("path", Path)],
@@ -1343,9 +1344,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Resolves a lexical relative path."
     ),
-    builtin!(
-        IsXmlNil,
+    IsXmlNil(
         "is_xml_nil",
+        mfd_name!("core", "is-xsi-nil"),
         "Is XML Nil",
         Validation,
         &[parameter("value", Any)],
@@ -1356,9 +1357,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Tests for explicit XML nil."
     ),
-    builtin!(
-        Isbn10ToIsbn13,
+    Isbn10ToIsbn13(
         "isbn10_to_isbn13",
+        mfd_name!("ferrule", "isbn10_to_isbn13", ["convertToISBN13", "convertToEAN"]),
         "ISBN-10 to ISBN-13",
         Validation,
         &[parameter("isbn", String)],
@@ -1369,9 +1370,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Authoring,
         "Converts and validates an ISBN-10."
     ),
-    builtin!(
-        SqliteMultiply,
+    SqliteMultiply(
         "sqlite_multiply",
+        mfd_name!("ferrule", "sqlite_multiply", []),
         "SQLite Multiply",
         Internal,
         &[parameter("left", Numeric), parameter("right", Numeric)],
@@ -1382,9 +1383,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Multiplies nullable SQLite values."
     ),
-    builtin!(
-        JsonSerializeObject,
+    JsonSerializeObject(
         "json_serialize_object",
+        mfd_name!("ferrule", "json_serialize_object", []),
         "Serialize JSON Object",
         Json,
         &[
@@ -1399,9 +1400,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Serializes repeated path/type/value triples."
     ),
-    builtin!(
-        JsonParseField,
+    JsonParseField(
         "json_parse_field",
+        mfd_name!("ferrule", "json_parse_field", []),
         "Parse JSON Field",
         Json,
         &[
@@ -1416,9 +1417,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Projects a typed field from JSON text."
     ),
-    builtin!(
-        JsonParseObjectExists,
+    JsonParseObjectExists(
         "json_parse_object_exists",
+        mfd_name!("ferrule", "json_parse_object_exists", []),
         "JSON Object Exists",
         Json,
         &[
@@ -1433,9 +1434,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Tests ordinary object presence after validating the complete JSON document."
     ),
-    builtin!(
-        JsonParseArrayLength,
+    JsonParseArrayLength(
         "json_parse_array_length",
+        mfd_name!("ferrule", "json_parse_array_length", []),
         "JSON Array Length",
         Json,
         &[
@@ -1450,9 +1451,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Counts array items after validating the complete JSON document."
     ),
-    builtin!(
-        JsonParseArrayField,
+    JsonParseArrayField(
         "json_parse_array_field",
+        mfd_name!("ferrule", "json_parse_array_field", []),
         "JSON Array Field",
         Json,
         &[
@@ -1469,9 +1470,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Projects a typed field from a one-based JSON array item."
     ),
-    builtin!(
-        FlextextParseField,
+    FlextextParseField(
         "flextext_parse_field",
+        mfd_name!("ferrule", "flextext_parse_field", []),
         "Parse FlexText Field",
         FlexText,
         &[
@@ -1486,9 +1487,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Projects a field from embedded FlexText."
     ),
-    builtin!(
-        DelayPassthrough,
+    DelayPassthrough(
         "delay_passthrough",
+        mfd_name!("lang", "sleep"),
         "Delay Passthrough",
         Internal,
         &[parameter("value", Any), parameter("seconds", Numeric)],
@@ -1499,9 +1500,9 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Validates a captured delay dependency."
     ),
-    builtin!(
-        CoerceDatetime,
+    CoerceDatetime(
         "coerce_datetime",
+        mfd_name!("ferrule", "coerce_datetime", []),
         "Coerce DateTime",
         DateTime,
         &[parameter("value", Any)],
@@ -1512,14 +1513,10 @@ pub(crate) const BUILTINS: &[BuiltinDefinition] = &[
         Internal,
         "Normalizes a date or dateTime lexical value."
     ),
-];
+}
 
 pub fn catalog() -> &'static [BuiltinDefinition] {
     BUILTINS
-}
-
-pub fn find(name: &str) -> Option<&'static BuiltinDefinition> {
-    BUILTINS.iter().find(|builtin| builtin.native_name == name)
 }
 
 /// Compatibility iterator for authoring-only native names.
