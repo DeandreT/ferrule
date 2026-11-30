@@ -431,7 +431,7 @@ struct SelectionPlan<'a> {
     profiles: Vec<&'a Profile>,
     capabilities: Vec<&'a Capability>,
     dimensions: Vec<&'static str>,
-    full_profiles: bool,
+    complete_profiles: Vec<&'a Profile>,
 }
 
 impl Ledger {
@@ -502,8 +502,13 @@ impl Ledger {
                 missing_profiles.join(", ")
             )]));
         }
-        let full_profiles = dimensions.len() == DIMENSIONS.len()
-            && profiles.iter().all(|profile| {
+        let complete_profiles = profiles
+            .iter()
+            .copied()
+            .filter(|profile| {
+                if dimensions.len() != DIMENSIONS.len() {
+                    return false;
+                }
                 self.capabilities
                     .iter()
                     .filter(|capability| capability.profiles.contains(&profile.id))
@@ -512,12 +517,13 @@ impl Ledger {
                         .iter()
                         .filter(|capability| capability.profiles.contains(&profile.id))
                         .count()
-            });
+            })
+            .collect();
         Ok(SelectionPlan {
             profiles,
             capabilities,
             dimensions,
-            full_profiles,
+            complete_profiles,
         })
     }
 }
@@ -565,6 +571,10 @@ fn has_evidence_kind(ledger: &Ledger, assessment: &Assessment, kinds: &[Evidence
 /// Summarize every selected profile/dimension independently in stable order.
 pub fn summarize(ledger: &Ledger, selection: &Selection) -> Result<Summary, Error> {
     let plan = ledger.select(selection)?;
+    Ok(summarize_plan(ledger, &plan))
+}
+
+fn summarize_plan(ledger: &Ledger, plan: &SelectionPlan<'_>) -> Summary {
     let mut by_profile_dimension = Vec::new();
     let mut selected_cells = 0;
     for profile in &plan.profiles {
@@ -599,7 +609,7 @@ pub fn summarize(ledger: &Ledger, selection: &Selection) -> Result<Summary, Erro
             });
         }
     }
-    Ok(Summary {
+    Summary {
         schema_version: SCHEMA_VERSION,
         target: ledger.target.clone(),
         inventory_complete: ledger.inventory_complete,
@@ -607,11 +617,11 @@ pub fn summarize(ledger: &Ledger, selection: &Selection) -> Result<Summary, Erro
             profiles: plan.profiles.iter().map(|p| p.id.clone()).collect(),
             capabilities: plan.capabilities.iter().map(|c| c.id.clone()).collect(),
             dimensions: plan.dimensions.iter().map(|d| (*d).to_owned()).collect(),
-            full_profiles: plan.full_profiles,
+            full_profiles: plan.complete_profiles.len() == plan.profiles.len(),
         },
         selected_cells,
         by_profile_dimension,
-    })
+    }
 }
 
 fn not_applicable_is_evidenced(
@@ -637,11 +647,12 @@ fn not_applicable_is_evidenced(
 /// A strict release gate. Only supported cells with evidence pass. Documented
 /// non-applicability is excluded; unassessed or blocked cells always fail.
 pub fn gate(ledger: &Ledger, selection: &Selection) -> Result<GateReport, Error> {
-    let summary = summarize(ledger, selection)?;
+    let plan = ledger.select(selection)?;
+    let summary = summarize_plan(ledger, &plan);
     let mut failures = Vec::new();
     let mut in_scope_cells = 0;
     let mut excluded_not_applicable_cells = 0;
-    if summary.selection.full_profiles && !ledger.inventory_complete {
+    if !plan.complete_profiles.is_empty() && !ledger.inventory_complete {
         failures.push(GateFailure {
             profile: None,
             capability: None,

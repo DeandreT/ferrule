@@ -54,7 +54,8 @@ cargo run -p mfd-conformance -- gate \
 
 A gate covering every capability and dimension in a selected profile also
 requires `inventory_complete=true`, whether those values were selected
-implicitly or listed explicitly. The checked-in seeded inventory is incomplete,
+implicitly or listed explicitly. Selecting part of a second profile does not
+remove this requirement. The checked-in seeded inventory is incomplete,
 so its full-profile gate intentionally fails. A focused gate can qualify a
 development slice without implying that the product or profile is complete.
 
