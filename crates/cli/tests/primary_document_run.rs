@@ -10,6 +10,8 @@ use ir::{ScalarType, SchemaNode, Value};
 use mapping::{Binding, DocumentProject, Graph, Node, Project, Scope, ScopeIteration};
 use serde_json::Value as Json;
 
+#[path = "../../../conformance/primary-edi-documents/projects.rs"]
+mod edi_projects;
 #[path = "../../../conformance/primary-json-documents/projects.rs"]
 mod json_projects;
 use projects as csv_projects;
@@ -324,6 +326,66 @@ fn document_runs_refuse_unrouted_identities_missing_roots_and_input_replacement(
     )?;
     assert!(cli::load_document_project(&ordinary).is_err());
     assert!(cli::load_project(&project_path).is_err());
+    Ok(())
+}
+
+#[test]
+fn run_document_rejects_malformed_x12_bytes_before_publication() -> TestResult<()> {
+    let temp = TempDir::new("x12-encoding")?;
+    let root = temp.path();
+    let document = edi_projects::document("x12_direct");
+    let project_path = root.join("project.json");
+    std::fs::write(
+        &project_path,
+        mapping::document_project_file::encode_pretty(&document)?,
+    )?;
+    std::fs::create_dir(root.join("orders"))?;
+    let input = root.join("orders/input.edi");
+    let output = root.join("output.edi");
+    let policy = cli::PrimaryDocumentPolicy::new(root);
+    let mut parameters = engine::RuntimeParameters::new();
+    parameters.insert("Status", Value::String("ok".into()))?;
+    let run =
+        || cli::run_primary_document_file(&project_path, Some(&output), &policy, Some(&parameters));
+
+    let wire = "ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261025*1200*U*00401*000000001*0*P*:~DTL*a*Café*2~";
+    let mut malformed = wire.as_bytes().to_vec();
+    let offset = wire.find('é').unwrap();
+    malformed[offset] = 0xff;
+    std::fs::write(&input, &malformed)?;
+
+    let error = run().unwrap_err();
+    let Some(cli::PrimaryDocumentError::Run(engine::PrimaryDocumentRunError::Acquisition(
+        document_source::PrimaryAcquisitionError::Input {
+            path,
+            source: cli::PrimaryInputError::Edi(format_edi::EdiFormatError::Io(cause)),
+        },
+    ))) = error.downcast_ref::<cli::PrimaryDocumentError>()
+    else {
+        panic!("expected an input decoding error, got {error}");
+    };
+    assert_eq!(path, "orders/input.edi");
+    assert_eq!(cause.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        cause
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<std::str::Utf8Error>())
+            .map(std::str::Utf8Error::valid_up_to),
+        Some(offset)
+    );
+    let message = error.to_string();
+    assert!(message.contains("primary document input \"orders/input.edi\""));
+    assert!(message.to_ascii_lowercase().contains("invalid utf-8"));
+    assert!(!message.contains("unsupported schema shape"));
+    assert!(!output.exists());
+
+    std::fs::write(&output, b"keep this output")?;
+    assert!(run().is_err());
+    assert_eq!(std::fs::read(&output)?, b"keep this output");
+
+    std::fs::write(&input, wire)?;
+    run()?;
+    assert!(std::fs::read_to_string(&output)?.contains("DTL*a*Café*2*ok~"));
     Ok(())
 }
 
