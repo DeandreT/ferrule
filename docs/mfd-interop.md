@@ -141,6 +141,14 @@ ferrule run-document --project document.json --input-root inputs \
 ferrule generate --project document.json --primary-documents --language csharp --out generated
 ```
 
+With `--diagnostics json`, a refusal at the raw endpoint transport check
+adds `feature: "unsupported_filename_endpoint_transport"` and an `endpoint`
+object to the version 1 error record. It identifies the component by design
+`line` and `column` (one-based) and numeric `component_uid` when available.
+It reports `format`, `unsupported_declarations` (categories only), and
+`direction`: `reader`, `writer`, `mixed`, or `unknown`, based on connected
+document data pins. The existing error message is preserved.
+
 Use the parameter names declared by the design. The import retains both
 filename expressions as graph identities in `DocumentProject`; they are not
 business fields or replacement static paths. Only literal strings and required

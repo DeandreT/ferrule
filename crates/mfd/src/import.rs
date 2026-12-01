@@ -92,7 +92,10 @@ mod xml_scalar_output;
 mod xml_serializer;
 
 pub use csv_document::{ImportedDocument, import_csv_document, import_csv_document_with_options};
-pub use document_paths::{import_filename_document, import_filename_document_with_options};
+pub use document_paths::{
+    FilenameTransportDiagnostic, import_filename_document,
+    import_filename_document_with_diagnostic, import_filename_document_with_options,
+};
 pub use options::ImportOptions;
 pub(crate) use pipeline::validate_pipeline_export_graph;
 pub use pipeline::{ImportedPipeline, import_pipeline, import_pipeline_with_options};
@@ -175,11 +178,21 @@ struct LoweredStage {
     source_components: Vec<SourceIdentity>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FilenameImport {
+enum FilenameImport<'a> {
     None,
     CsvRetention,
-    Endpoints,
+    Endpoints(Option<&'a mut Option<FilenameTransportDiagnostic>>),
+}
+
+impl FilenameImport<'_> {
+    /// Lends the diagnostic slot to one import attempt.
+    fn reborrow(&mut self) -> FilenameImport<'_> {
+        match self {
+            Self::None => FilenameImport::None,
+            Self::CsvRetention => FilenameImport::CsvRetention,
+            Self::Endpoints(diagnostic) => FilenameImport::Endpoints(diagnostic.as_deref_mut()),
+        }
+    }
 }
 
 struct PrimarySourceHint {
@@ -329,14 +342,14 @@ fn import_resolved(
     resources: &ResourceResolver,
     selection: StageSelection<'_>,
     item_ordered_exceptions: bool,
-    filename_import: FilenameImport,
+    mut filename_import: FilenameImport<'_>,
 ) -> Result<LoweredStage, MfdError> {
-    let attempt = |refusal| {
+    let mut attempt = |refusal| {
         import_resolved_attempt(
             resources,
             selection,
             item_ordered_exceptions,
-            filename_import,
+            filename_import.reborrow(),
             refusal,
         )
     };
@@ -355,10 +368,10 @@ fn import_resolved_attempt(
     resources: &ResourceResolver,
     selection: StageSelection<'_>,
     item_ordered_exceptions: bool,
-    filename_import: FilenameImport,
+    filename_import: FilenameImport<'_>,
     terminal_item_refusal: Option<&'static str>,
 ) -> Result<Result<LoweredStage, &'static str>, MfdError> {
-    let retain_primary_filename = filename_import != FilenameImport::None;
+    let retain_primary_filename = !matches!(filename_import, FilenameImport::None);
     let path = resources.mapping_path();
     let text = resources.read_design()?;
     let doc = crate::design::parse(&text)?;
@@ -404,7 +417,7 @@ fn import_resolved_attempt(
     let count_routing = count_routing.map_err(MfdError::Resource)?;
     if retain_primary_filename && (!edges.complete || !edges.conflicts.is_empty()) {
         return Err(MfdError::UnsupportedImport(
-            if filename_import == FilenameImport::CsvRetention {
+            if matches!(filename_import, FilenameImport::CsvRetention) {
                 "CSV document filename retention requires complete, unambiguous input feeds"
             } else {
                 "filename endpoints require complete, unambiguous input feeds"
@@ -416,8 +429,12 @@ fn import_resolved_attempt(
     if let Some(assessment) = &csv_declarations {
         assessment.append_warnings(&mut warnings);
     }
-    let filename_endpoints = if filename_import == FilenameImport::Endpoints {
-        Some(document_paths::Endpoints::read(structure, &edges.feeds)?)
+    let filename_endpoints = if let FilenameImport::Endpoints(diagnostic) = filename_import {
+        Some(document_paths::Endpoints::read(
+            structure,
+            &edges.feeds,
+            diagnostic,
+        )?)
     } else {
         None
     };
@@ -1423,7 +1440,7 @@ fn import_resolved_attempt(
         &normalized,
         count_construction.as_ref(),
         count_demand,
-        matches!(selection, StageSelection::Ordinary) && filename_import == FilenameImport::None,
+        matches!(selection, StageSelection::Ordinary) && !retain_primary_filename,
         (&absorbed_alignment, &connected_outputs),
     );
     let certificate = udf::certificate::certify(&udf_registry, &udf_calls, normalized, structure);
