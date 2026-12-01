@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::{
     allowed_transport_attribute, parse_u32, transport_text, unqualified_transport_element,
 };
+use crate::import::{csv_document::protocol_namespace_header, schema::is_xml_document_wrapper};
 
 /// Identifies the saved endpoint refused by the raw filename transport gate.
 /// Contains no saved names, paths, or control values.
@@ -126,36 +127,53 @@ enum Pin {
     Other,
 }
 
+fn filename_wrapper<'a, 'input>(
+    root: Node<'a, 'input>,
+) -> Option<(Node<'a, 'input>, Node<'a, 'input>)> {
+    let mut entries = root
+        .children()
+        .filter(Node::is_element)
+        .filter(|node| !protocol_namespace_header(*node));
+    let wrapper = entries.next()?;
+    if entries.next().is_some()
+        || !wrapper.has_tag_name("entry")
+        || wrapper.attribute("name") != Some("FileInstance")
+        || wrapper.attribute("type").is_some()
+        || !unqualified_transport_element(wrapper)
+    {
+        return None;
+    }
+    let mut documents = wrapper
+        .children()
+        .filter(Node::is_element)
+        .filter(|node| !node.has_tag_name("file"));
+    let document = documents.next()?;
+    (documents.next().is_none()
+        && document.attribute("type").is_none()
+        && unqualified_transport_element(document)
+        && is_xml_document_wrapper(&document, root))
+    .then_some((wrapper, document))
+}
+
 fn connected_direction<'a, 'input>(
     children: Node<'a, 'input>,
     data: Node<'a, 'input>,
     feeds: &BTreeMap<u32, u32>,
 ) -> Direction {
-    let wrappers = data
+    let roots = data
         .children()
         .filter(|node| node.has_tag_name("root"))
-        .flat_map(|root| root.children().filter(|node| node.has_tag_name("entry")))
         .collect::<Vec<_>>();
-    let [wrapper] = wrappers.as_slice() else {
+    let [root] = roots.as_slice() else {
         return Direction::Unknown;
     };
-    let documents = wrapper
-        .children()
-        .filter(|node| node.has_tag_name("entry"))
-        .collect::<Vec<_>>();
-    let [document] = documents.as_slice() else {
+    let Some((_, document)) = filename_wrapper(*root) else {
         return Direction::Unknown;
     };
-    if wrapper.attribute("name") != Some("FileInstance")
-        || document.attribute("name") != Some("document")
-        || !unqualified_transport_element(*wrapper)
-        || !unqualified_transport_element(*document)
-    {
-        return Direction::Unknown;
-    }
 
     // The feed map alone can contain dangling edges. Require unique declared
-    // pins at both ends and never use a FileInstance pin as evidence.
+    // pins at both ends and exclude the protocol filename wrappers, not data
+    // entries that happen to have the same saved name.
     let is_component_child = |node: Node<'a, 'input>| {
         node.parent().is_some_and(|component| {
             component.has_tag_name("component") && component.parent() == Some(children)
@@ -164,10 +182,23 @@ fn connected_direction<'a, 'input>(
     let is_entry = |node: &Node<'a, 'input>| {
         node.has_tag_name("entry") && unqualified_transport_element(*node)
     };
+    let filename_wrappers = children
+        .children()
+        .filter(|node| node.has_tag_name("component"))
+        .flat_map(|component| {
+            component
+                .children()
+                .filter(|node| node.has_tag_name("data"))
+        })
+        .flat_map(|data| data.children().filter(|node| node.has_tag_name("root")))
+        .filter_map(filename_wrapper)
+        .map(|(wrapper, _)| wrapper)
+        .collect::<BTreeSet<_>>();
     let mut declarations = BTreeMap::new();
     for node in children.descendants() {
         let pins: &[(&str, Pin)] = if node.has_tag_name("entry") {
             if is_entry(&node)
+                && !filename_wrappers.contains(&node)
                 && node
                     .ancestors()
                     .find(|ancestor| !is_entry(ancestor))
@@ -206,16 +237,13 @@ fn connected_direction<'a, 'input>(
         node.ancestors()
             .take_while(is_entry)
             .skip(1)
-            .any(|ancestor| ancestor == *document)
+            .any(|ancestor| ancestor == document)
     };
     let mut reader = false;
     let mut writer = false;
     for (input, output) in feeds {
         if let (Some(Some((Pin::Input, target))), Some(Some((Pin::Output, source)))) =
             (declarations.get(input), declarations.get(output))
-            && ![target, source].iter().any(|node| {
-                node.has_tag_name("entry") && node.attribute("name") == Some("FileInstance")
-            })
         {
             reader |= body_entry(*source);
             writer |= body_entry(*target);

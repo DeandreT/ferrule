@@ -575,6 +575,65 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
     std::fs::remove_file(&plan)?;
 
     let reader = baseline.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+    // The only body edge goes to an ordinary JSON property named FileInstance.
+    // Keep its schema valid and prove this exact design imports without the
+    // transport declaration, so the edge cannot be mistaken for a filename.
+    std::fs::write(
+        fixture.0.join("file-property.schema.json"),
+        r#"{"type":"object","properties":{"FileInstance":{"type":"string"}},"required":["FileInstance"],"additionalProperties":false}"#,
+    )?;
+    let file_property = baseline
+        .replace(
+            "name=\"reading\" type=\"json-property\"",
+            "name=\"FileInstance\" type=\"json-property\"",
+        )
+        .replace(
+            "<entry name=\"count\" type=\"json-property\" inpkey=\"122\"/>",
+            "",
+        )
+        .replace(
+            "<vertex vertexkey=\"112\"><edges><edge vertexkey=\"122\"/></edges></vertex>",
+            "",
+        )
+        .replace("report.schema.json", "file-property.schema.json");
+    std::fs::write(&design, &file_property)?;
+    let admitted = command().args(["--diagnostics", "json"]).output()?;
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert!(admitted.stderr.is_empty(), "{admitted:?}");
+    std::fs::remove_file(&plan)?;
+    let file_property =
+        file_property.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+
+    // With no namespace table, the first document's ns slot cannot resolve.
+    // The transport check still comes first when both faults are present.
+    let unresolved_namespace = baseline.replacen(
+        "<entry name=\"document\">",
+        "<entry name=\"document\" ns=\"0\">",
+        1,
+    );
+    std::fs::write(&design, &unresolved_namespace)?;
+    let refused = command().args(["--diagnostics", "json"]).output()?;
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(!plan.exists());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&refused.stderr)?,
+        json!({
+            "schema_version": 1,
+            "command": "import-mfd",
+            "severity": "error",
+            "message": "cannot import: filename endpoints: FileInstance namespace is not a protocol namespace",
+        })
+    );
+    let resolved_namespace = unresolved_namespace
+        .replacen(
+            "<root>",
+            r#"<root><header><namespaces><namespace/><namespace uid="http://www.altova.com/mapforce"/></namespaces></header>"#,
+            1,
+        )
+        .replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+    let unresolved_namespace =
+        unresolved_namespace.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+
     let unknown = reader
         .replace("inpkey=\"110\"", "inpkey=\"110\" outkey=\"113\"")
         .replace("vertexkey=\"111\"><edges>", "vertexkey=\"113\"><edges>")
@@ -638,6 +697,30 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
     for (text, start, uid, format, direction, declarations) in [
         (
             &reader,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+        ),
+        (
+            &file_property,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+        ),
+        (
+            &unresolved_namespace,
+            reader_start,
+            None,
+            "hl7",
+            "unknown",
+            &["encoding"][..],
+        ),
+        (
+            &resolved_namespace,
             reader_start,
             None,
             "hl7",
