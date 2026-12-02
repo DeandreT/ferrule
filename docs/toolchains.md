@@ -5,7 +5,7 @@ generated Rust and C# consumers, and the browser demo.
 
 | Toolchain | Baseline | Pinned in |
 | --- | --- | --- |
-| Rust | `nightly-2026-11-16`, with rustfmt, clippy and `wasm32-unknown-unknown` | `rust-toolchain.toml`; the `dtolnay/rust-toolchain` steps in `ci.yml`, `codegen.yml` and `site.yml` |
+| Rust | `nightly-2026-12-01`, with rustfmt, clippy and `wasm32-unknown-unknown` | `rust-toolchain.toml`; the `dtolnay/rust-toolchain` steps in `ci.yml`, `codegen.yml` and `site.yml` |
 | .NET SDK | 10.0.112, rolling forward to the latest 10.0.1xx patch; projects target `net10.0` | `global.json`; `actions/setup-dotnet` reads it in `codegen.yml` |
 | trunk | 0.16.0, with the wasm-bindgen version locked in `Cargo.lock` | `site.yml` |
 | cargo-nextest | 0.9.150 or newer | `.config/nextest.toml`; test workflows |
@@ -49,7 +49,7 @@ on x86_64 Linux, select the dated nightly explicitly and pass the flags locally:
 ```sh
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold -Zthreads=0" \
-cargo +nightly-2026-11-16 build
+cargo +nightly-2026-12-01 build
 ```
 
 Cargo processes started from the checkout already pass these defaults and the

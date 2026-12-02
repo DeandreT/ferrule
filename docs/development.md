@@ -67,7 +67,7 @@ Native and generated-backend CI can use the dedicated OVHcloud build runner.
 See [OVHcloud CI operations](ovh-ci.md) for provisioning, isolation, resource
 limits, and the GitHub-hosted fallback switch.
 
-The checkout pins Rust `nightly-2026-11-16`, the .NET SDK band and trunk; see
+The checkout pins Rust `nightly-2026-12-01`, the .NET SDK band and trunk; see
 [Toolchain baselines](toolchains.md). rustup installs the pinned Rust
 toolchain, with rustfmt, clippy and the wasm32 target, on the first `cargo`
 command in the checkout, so do not pass a `+toolchain` override. This does not
