@@ -316,12 +316,48 @@ fn child_element<'a, 'input>(
     node.children().find(|child| child.has_tag_name(tag))
 }
 
+/// A terminal JSON item whose proof passes but whose lowered scopes no longer
+/// match that proof is imported again with every terminal item skipped, as
+/// for a failed proof, so best-effort import keeps the rest of the mapping.
+/// Only this mismatch retries; other lowering errors still fail the import.
+/// As for each stage of a pipeline, the second attempt reads its resources
+/// again, so a host's read records can repeat.
+const TERMINAL_ITEM_LOWERING: &str =
+    "terminal item lowering did not preserve the proved source frames and target bindings";
+
 fn import_resolved(
     resources: &ResourceResolver,
     selection: StageSelection<'_>,
     item_ordered_exceptions: bool,
     filename_import: FilenameImport,
 ) -> Result<LoweredStage, MfdError> {
+    let attempt = |refusal| {
+        import_resolved_attempt(
+            resources,
+            selection,
+            item_ordered_exceptions,
+            filename_import,
+            refusal,
+        )
+    };
+    match attempt(None)? {
+        Ok(stage) => Ok(stage),
+        Err(reason) => attempt(Some(reason))?.map_err(|_| {
+            MfdError::UnsupportedImport(format!(
+                "{TERMINAL_ITEM_LOWERING}; the skipped retry still produced terminal items"
+            ))
+        }),
+    }
+}
+
+/// `Ok(Err(reason))` asks the caller to retry with terminal items refused.
+fn import_resolved_attempt(
+    resources: &ResourceResolver,
+    selection: StageSelection<'_>,
+    item_ordered_exceptions: bool,
+    filename_import: FilenameImport,
+    terminal_item_refusal: Option<&'static str>,
+) -> Result<Result<LoweredStage, &'static str>, MfdError> {
     let retain_primary_filename = filename_import != FilenameImport::None;
     let path = resources.mapping_path();
     let text = resources.read_design()?;
@@ -411,6 +447,7 @@ fn import_resolved(
     let mut flextext_parsers =
         RegisteredVec::with_origin_capture(&udf_registry, count_capture.clone());
     let mut output_parameters = Vec::new();
+    let mut terminal_json_items = Vec::new();
     if resources.package().is_some() && udf_registry.has_declared_mapping_libraries() {
         return Err(MfdError::UnsupportedImport("declared mapping libraries are unsupported in immutable byte packages; no filesystem fallback".into()));
     }
@@ -457,7 +494,7 @@ fn import_resolved(
         }];
         let mut resource_warnings = Vec::new();
         resources.append_refusals(&mut resource_warnings);
-        return Ok(LoweredStage {
+        return Ok(Ok(LoweredStage {
             primary_filename: None,
             output_filename: None,
             imported: Imported {
@@ -466,7 +503,7 @@ fn import_resolved(
                 mapping_path: path.to_path_buf(),
             },
             source_components,
-        });
+        }));
     }
     let mut root_view_diagnostics = Vec::new();
     let mut unsupported_root_view_role = false;
@@ -600,6 +637,9 @@ fn import_resolved(
                 }
                 "json" => {
                     match read_json_component_in_package(&component, resources, &mut warnings) {
+                        Some(sc) if json_variable::is_terminal_item(&sc) => {
+                            terminal_json_items.push((component, sc));
+                        }
                         Some(sc) => {
                             // String adapters cease to own FormatOptions when lowered.
                             // Retain their original refusal independently of the recipe.
@@ -1081,6 +1121,43 @@ fn import_resolved(
             })?;
         component.is_variable = false;
         component.is_source = false;
+    }
+
+    let mut terminal_item_frames = None;
+    if !terminal_json_items.is_empty() {
+        let admitted = if let Some(reason) = terminal_item_refusal {
+            Err(reason)
+        } else if matches!(selection, StageSelection::Ordinary) {
+            json_variable::prove_terminal_items(
+                wrapper,
+                structure,
+                &terminal_json_items,
+                &schema_components,
+                &edges.feeds,
+            )
+        } else {
+            Err("terminal item requires an ordinary mapping")
+        };
+        match admitted {
+            Ok((schemas, frames)) => {
+                terminal_item_frames = Some(frames);
+                for ((component, mut variable), item) in
+                    terminal_json_items.into_iter().zip(schemas)
+                {
+                    variable.schema = item;
+                    schema_components.set_active(component);
+                    schema_components.push(variable);
+                }
+            }
+            Err(reason) => {
+                for (_, variable) in terminal_json_items {
+                    warnings.push(format!(
+                        "JSON variable `{}` has an unsupported root selection: selected root is an array; {reason}; skipped",
+                        variable.name
+                    ));
+                }
+            }
+        }
     }
 
     let alignment = transposed_source::absorb_alignment_filters(
@@ -1735,6 +1812,11 @@ fn import_resolved(
         graph: builder.graph,
         root,
     };
+    if let Some(frames) = terminal_item_frames
+        && frames.apply(&mut project, primary, target).is_none()
+    {
+        return Ok(Err(TERMINAL_ITEM_LOWERING));
+    }
     let requests = structure
         .descendants()
         .filter_map(xml_scalar_output::xml_request_owner)
@@ -1867,7 +1949,7 @@ fn import_resolved(
         project.validate_execution_contract().map_err(|error| MfdError::UnsupportedImport(format!("declared-library primary-source safety guard refused the materialized model: {error}")))?;
     }
     resources.append_refusals(&mut warnings);
-    Ok(LoweredStage {
+    Ok(Ok(LoweredStage {
         primary_filename,
         output_filename,
         imported: Imported {
@@ -1876,7 +1958,7 @@ fn import_resolved(
             mapping_path: path.to_path_buf(),
         },
         source_components,
-    })
+    }))
 }
 
 /// A component's format options in its target role, including the output

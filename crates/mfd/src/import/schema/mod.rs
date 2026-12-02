@@ -22,7 +22,7 @@ mod http_get;
 mod json;
 mod json_tuple;
 mod json_undeclared;
-mod json_variable;
+pub(super) mod json_variable;
 pub(super) mod occurrence_provenance;
 mod pdf;
 mod port_declarations;

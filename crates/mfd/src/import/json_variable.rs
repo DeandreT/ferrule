@@ -7,6 +7,16 @@ use super::graph::GraphBuilder;
 use super::schema::{ComponentFormat, SchemaComponent, schema_node_at};
 use super::source::SourcePath;
 
+mod current_item;
+pub(super) use current_item::prove_terminal_items;
+
+pub(super) fn is_terminal_item(component: &SchemaComponent) -> bool {
+    component
+        .port_declarations
+        .as_ref()
+        .is_some_and(|declarations| declarations.terminal_json_item())
+}
+
 pub(super) type RecordBindings = Vec<(Vec<String>, u32)>;
 
 /// A bounded constructed record has no structural driver or repeating

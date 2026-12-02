@@ -242,9 +242,19 @@ fn read_json_component_resolved(
             }
             json_entry_value_schema(&name, &entry)
         });
+    let mut terminal_item = false;
     let is_variable = match json_variable::select(data, &schema) {
         Ok(Some(selected)) => {
-            schema = selected;
+            schema = selected.schema;
+            terminal_item = selected.terminal_item;
+            if terminal_item
+                && (!json_schema_imported || json_schema_unresolved_reference.is_some())
+            {
+                warnings.push(format!(
+                    "JSON variable `{name}` has an unsupported root selection: selected root is an array; a terminal item requires its declared JSON Schema; skipped"
+                ));
+                return None;
+            }
             true
         }
         Ok(None) => false,
@@ -311,7 +321,11 @@ fn read_json_component_resolved(
         input_keys,
         output_keys,
         json_schema_authoritative,
-        port_declarations: Some(declarations.finish(root_el)),
+        port_declarations: Some(
+            declarations
+                .finish(root_el)
+                .with_terminal_json_item(terminal_item),
+        ),
         db_queries: Vec::new(),
         db_xml_columns: BTreeMap::new(),
         dynamic_json,
