@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapping>
+  <component name="map">
+    <structure>
+      <children>
+        <component name="source" library="json" kind="31">
+          <data>
+            <root><entry name="FileInstance"><entry name="document"><entry name="root"><entry name="object">
+              <entry name="Boards" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                <entry name="object" outkey="5">
+                  <entry name="Table" type="json-property"><entry name="object" outkey="6"/></entry>
+                </entry>
+              </entry></entry></entry>
+            </entry></entry></entry></entry></root>
+            <json schema="source.schema.json" inputinstance="input.json"/>
+          </data>
+        </component>
+        <component name="table_view" library="json" kind="31">
+          <data>
+            <root><entry name="document"><entry name="object" inpkey="7" outkey="8">
+              <entry name="Batches" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                <entry name="object" outkey="10"/>
+              </entry></entry></entry>
+              <entry name="Other" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                <entry name="object" outkey="14">
+                  <entry name="Name" type="json-property"><entry name="string" outkey="15"/></entry>
+                  <entry name="Rows" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                    <entry name="object" outkey="16">
+                      <entry name="Value" type="json-property"><entry name="string" outkey="17"/></entry>
+                    </entry>
+                  </entry></entry></entry>
+                </entry>
+              </entry></entry></entry>
+            </entry></entry></root>
+            <parameter usageKind="variable"><root>
+              <entry name="root"/><entry name="object"/>
+              <entry name="Boards" type="json-property"/>
+              <entry name="array"/><entry name="item" type="json-item"/><entry name="object"/>
+              <entry name="Table" type="json-property"/><entry name="object"/>
+            </root></parameter>
+            <json schema="source.schema.json"/>
+          </data>
+        </component>
+        <component name="batch_view" library="json" kind="31">
+          <data>
+            <root><entry name="document"><entry name="object" inpkey="18" outkey="19">
+              <entry name="Name" type="json-property"><entry name="string" outkey="11"/></entry>
+              <entry name="Rows" type="json-property"><entry name="array">
+                <entry name="item" type="json-item"><entry name="object" outkey="13"/></entry>
+              </entry></entry>
+            </entry></entry></root>
+            <parameter usageKind="variable"><root>
+              <entry name="root"/><entry name="object"/>
+              <entry name="Boards" type="json-property"/>
+              <entry name="array"/><entry name="item" type="json-item"/><entry name="object"/>
+              <entry name="Table" type="json-property"/><entry name="object"/>
+              <entry name="Batches" type="json-property"/>
+              <entry name="array"/><entry name="item" type="json-item"/><entry name="object"/>
+            </root></parameter>
+            <json schema="source.schema.json"/>
+          </data>
+        </component>
+        <component name="row_view" library="json" kind="31">
+          <data>
+            <root><entry name="document"><entry name="object" inpkey="20" outkey="21">
+              <entry name="Value" type="json-property"><entry name="string" outkey="22"/></entry>
+            </entry></entry></root>
+            <parameter usageKind="variable"><root>
+              <entry name="root"/><entry name="object"/>
+              <entry name="Batches" type="json-property"/>
+              <entry name="array"/><entry name="item" type="json-item"/><entry name="object"/>
+              <entry name="Rows" type="json-property"/>
+              <entry name="array"/><entry name="item" type="json-item"/><entry name="object"/>
+            </root></parameter>
+            <json schema="view.schema.json"/>
+          </data>
+        </component>
+        <component name="report" library="json" kind="31">
+          <properties XSLTDefaultOutput="1"/>
+          <data>
+            <root><entry name="FileInstance"><entry name="document"><entry name="root"><entry name="object">
+              <entry name="Reports" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                <entry name="object" inpkey="40">
+                  <entry name="Results" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                    <entry name="object" inpkey="30">
+                      <entry name="Label" type="json-property"><entry name="string" inpkey="31"/></entry>
+                      <entry name="Items" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                        <entry name="object" inpkey="32">
+                          <entry name="Text" type="json-property"><entry name="string" inpkey="33"/></entry>
+                        </entry>
+                      </entry></entry></entry>
+                    </entry>
+                  </entry></entry></entry>
+                  <entry name="Foreign" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                    <entry name="object" inpkey="34">
+                      <entry name="Label" type="json-property"><entry name="string" inpkey="35"/></entry>
+                      <entry name="Items" type="json-property"><entry name="array"><entry name="item" type="json-item">
+                        <entry name="object" inpkey="36">
+                          <entry name="Text" type="json-property"><entry name="string" inpkey="37"/></entry>
+                        </entry>
+                      </entry></entry></entry>
+                    </entry>
+                  </entry></entry></entry>
+                </entry>
+              </entry></entry></entry>
+            </entry></entry></entry></entry></root>
+            <json schema="report.schema.json" outputinstance="output.json"/>
+          </data>
+        </component>
+      </children>
+      <graph><vertices>
+        <vertex vertexkey="5"><edges><edge vertexkey="40"/></edges></vertex>
+        <vertex vertexkey="6"><edges><edge vertexkey="7"/></edges></vertex>
+        <vertex vertexkey="10"><edges><edge vertexkey="18"/></edges></vertex>
+        <vertex vertexkey="19"><edges><edge vertexkey="30"/></edges></vertex>
+        <vertex vertexkey="11"><edges><edge vertexkey="31"/></edges></vertex>
+        <vertex vertexkey="13"><edges><edge vertexkey="20"/></edges></vertex>
+        <vertex vertexkey="21"><edges><edge vertexkey="32"/></edges></vertex>
+        <vertex vertexkey="22"><edges><edge vertexkey="33"/></edges></vertex>
+        <vertex vertexkey="14"><edges><edge vertexkey="34"/></edges></vertex>
+        <vertex vertexkey="15"><edges><edge vertexkey="35"/></edges></vertex>
+        <vertex vertexkey="16"><edges><edge vertexkey="36"/></edges></vertex>
+        <vertex vertexkey="17"><edges><edge vertexkey="37"/></edges></vertex>
+      </vertices></graph>
+    </structure>
+  </component>
+</mapping>

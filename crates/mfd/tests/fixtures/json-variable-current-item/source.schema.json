@@ -1,0 +1,48 @@
+{
+  "title": "Input",
+  "type": "object",
+  "$defs": {
+    "Batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Name": {"type": "string"},
+          "Rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"Value": {"type": "string"}},
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["Rows"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "properties": {
+    "Boards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Table": {
+            "type": "object",
+            "properties": {
+              "Batches": {"$ref": "#/$defs/Batches"},
+              "Other": {"$ref": "#/$defs/Batches"}
+            },
+            "required": ["Batches", "Other"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["Table"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["Boards"],
+  "additionalProperties": false
+}

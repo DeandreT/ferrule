@@ -1,11 +1,56 @@
-use ir::{SchemaKind, SchemaNode};
+use ir::{JsonNullability, SchemaKind, SchemaNode};
+
+pub(super) struct Selection {
+    pub(super) schema: SchemaNode,
+    pub(super) terminal_item: bool,
+}
+
+/// Project only the supported object-item schema. The physical source keeps
+/// its original collection schema; this view is used only after the edge proof.
+pub(in crate::import) fn item_schema(array: &SchemaNode) -> Option<SchemaNode> {
+    if item_refusal(array).is_some() {
+        return None;
+    }
+    let mut item = array.clone();
+    item.repeating = false;
+    // The owned iteration admits an object before this transient view is used.
+    // The reader continues to use the complete, nullable collection schema.
+    item.container_nullable = false;
+    item.json_object_item_nullable = None;
+    Some(item)
+}
+
+pub(in crate::import) fn item_refusal(array: &SchemaNode) -> Option<&'static str> {
+    if !array.repeating
+        || !matches!(array.kind, SchemaKind::Group { .. })
+        || array.json_array_wrapper
+        || array.json_tuple.is_some()
+        || !array.alternatives().is_empty()
+        || array.recursive_ref.is_some()
+    {
+        return Some("selected root is an array; terminal item requires one declared object type");
+    }
+    if !matches!(
+        array.effective_json_nullability(),
+        Ok(JsonNullability::Array { .. })
+    ) {
+        return Some("selected root is an array; its JSON null layers are unsupported");
+    }
+    if array.item_count_range.is_some() || array.json_unique_items || array.json_contains.is_some()
+    {
+        return Some(
+            "selected root is an array; terminal item selection with array assertions is unsupported",
+        );
+    }
+    None
+}
 
 /// Variable selections describe a value below the schema document; structural
 /// views in the saved path do not become property names.
 pub(super) fn select(
     data: roxmltree::Node<'_, '_>,
     schema: &SchemaNode,
-) -> Result<Option<SchemaNode>, &'static str> {
+) -> Result<Option<Selection>, &'static str> {
     let parameters = data
         .children()
         .filter(|node| {
@@ -36,6 +81,7 @@ pub(super) fn select(
         .children()
         .filter(|node| node.has_tag_name("root"))
         .collect::<Vec<_>>();
+    let mut terminal_item = false;
     let selected = match roots.as_slice() {
         [] if schema.repeating => return Err("selected root is an array"),
         [] => schema,
@@ -98,7 +144,26 @@ pub(super) fn select(
             if expects_item {
                 return Err("array view must be followed by its canonical item role");
             }
-            if selected.repeating && !terminal_array {
+            terminal_item = selected.repeating
+                && item_view
+                && entries
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(|entry| (entry.attribute("type"), entry.attribute("name")))
+                    .eq([
+                        (None, Some("object")),
+                        (Some("json-item"), Some("item")),
+                        (None, Some("array")),
+                    ]);
+            if terminal_item && !plain_selector(*root) {
+                return Err("terminal item selection contains unsupported metadata");
+            }
+            if terminal_item {
+                if let Some(reason) = item_refusal(selected) {
+                    return Err(reason);
+                }
+            } else if selected.repeating && !terminal_array {
                 return Err("selected root is an array");
             }
             selected
@@ -112,7 +177,26 @@ pub(super) fn select(
     {
         return Err("selected root is an array");
     }
-    Ok(Some(selected.clone()))
+    Ok(Some(Selection {
+        schema: selected.clone(),
+        terminal_item,
+    }))
+}
+
+pub(in crate::import) fn plain_selector(root: roxmltree::Node<'_, '_>) -> bool {
+    root.tag_name().namespace().is_none()
+        && root.attributes().len() == 0
+        && root
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .all(|entry| {
+                entry.has_tag_name("entry")
+                    && entry.tag_name().namespace().is_none()
+                    && !entry.children().any(|child| child.is_element())
+                    && entry.attributes().all(|attr| {
+                        attr.namespace().is_none() && matches!(attr.name(), "name" | "type")
+                    })
+            })
 }
 
 #[cfg(test)]
@@ -124,7 +208,7 @@ mod tests {
             "<data><parameter usageKind=\"variable\"><root>{path}</root></parameter></data>"
         );
         let document = roxmltree::Document::parse(&text).unwrap();
-        select(document.root_element(), schema)
+        select(document.root_element(), schema).map(|selection| selection.map(|view| view.schema))
     }
 
     fn schema() -> SchemaNode {

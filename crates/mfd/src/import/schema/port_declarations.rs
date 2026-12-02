@@ -17,6 +17,7 @@ pub(in crate::import) struct PortDeclarations {
     ambiguous_paths: BTreeMap<u32, Vec<Vec<String>>>,
     unlowered: BTreeSet<u32>,
     json_roles: BTreeMap<u32, Option<JsonPortRole>>,
+    terminal_json_item: bool,
     complete_x12_config: bool,
     occurrence: Option<super::occurrence_provenance::RawOccurrenceOwner>,
 }
@@ -38,6 +39,15 @@ impl PortDeclarations {
 
     pub(in crate::import) fn json_array_object_frame(&self, key: u32) -> bool {
         self.json_roles.get(&key) == Some(&Some(JsonPortRole::ArrayObjectFrame))
+    }
+
+    pub(in crate::import) fn terminal_json_item(&self) -> bool {
+        self.terminal_json_item
+    }
+
+    pub(super) fn with_terminal_json_item(mut self, terminal: bool) -> Self {
+        self.terminal_json_item = terminal;
+        self
     }
 
     pub(super) fn declares_output(&self, key: u32) -> bool {

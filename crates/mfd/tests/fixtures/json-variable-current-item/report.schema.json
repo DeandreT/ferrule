@@ -1,0 +1,38 @@
+{
+  "title": "Report",
+  "type": "object",
+  "$defs": {
+    "Groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Label": {"type": "string"},
+          "Items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"Text": {"type": "string"}},
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "properties": {
+    "Reports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Results": {"$ref": "#/$defs/Groups"},
+          "Foreign": {"$ref": "#/$defs/Groups"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1092,9 +1092,34 @@ inputs, unresolved selections and variable scope controls retain refusals.
 JSON variable selectors can cross a declared object array through an explicit
 `array` followed by its canonical `item` / `json-item` role, then select a
 non-repeating descendant. The selected schema remains complete; graph inputs
-establish its value and iteration context. Selecting an item as a variable root
-does not remove repetition. Nested-array wrappers, malformed item roles and
-alternative views retain refusals.
+establish its value and iteration context. Nested-array wrappers, malformed
+item roles and alternative views retain refusals.
+
+A terminal `array/item/object` variable can forward a current object through
+one explicit structural input from a saved item-object port. For direct JSON
+target loops and scalar bindings, the importer traces transparent object
+variables back to the physical reader and checks the complete enclosing item
+frames. A whole-array port is not an item port even if their normalized paths
+match. The proved loops and their enclosing loops use owned source paths.
+Missing or null arrays supply no objects; null members admitted by the reader
+are skipped, and the remaining objects (including empty objects) keep their
+order. Scalar bindings read the same current object. The reader still rejects
+null values excluded by its schema.
+
+This path requires matching declared object-array schemas and required
+non-null singular objects along the source path. Its connections must use a
+single ordinary graph or a single legacy connections section, with unique wires
+between declared output and input pins. The wires used to prove the item and
+its target frames must be direct; a descriptive connection name does not
+change the mode. Other branches keep ordinary connection handling, including
+supported Copy-All. Mixed layouts, array assertions, competing feeds, overrides,
+Copy-All on a proof wire, scope controls, and non-JSON target consumers remain
+unsupported here. A retained unresolved schema reference and JSON Lines
+endpoints are refused too. If ordinary lowering does not keep the proved
+frames, for example because another component is the default output, every
+terminal item is skipped with a warning as for a failed proof. The interpreter
+supports these owned scopes. Code generation for owned sources requires an
+explicit backend policy.
 
 A terminal `array` view can select a complete array of records for transparent
 forwarding. One explicit structural input supplies the collection; descendant
