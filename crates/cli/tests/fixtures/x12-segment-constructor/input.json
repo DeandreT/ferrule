@@ -1,0 +1,60 @@
+{
+  "Transactions": [
+    {
+      "Reference": "0041",
+      "Batches": [
+        {
+          "Packages": [
+            {
+              "Tag": "second"
+            },
+            {}
+          ],
+          "Samples": [
+            {
+              "Tag": "sample-a"
+            }
+          ]
+        },
+        {
+          "Packages": [
+            {
+              "Tag": "first"
+            }
+          ],
+          "Samples": [
+            {
+              "Tag": "sample-b"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Reference": "0042",
+      "Batches": [
+        {
+          "Packages": [],
+          "Samples": [
+            {
+              "Tag": "sample-c"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Reference": "0043",
+      "Batches": [
+        {
+          "Packages": [
+            {
+              "Tag": "later"
+            }
+          ],
+          "Samples": []
+        }
+      ]
+    }
+  ]
+}

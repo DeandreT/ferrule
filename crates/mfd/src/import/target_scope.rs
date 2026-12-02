@@ -10,6 +10,8 @@ use super::{
     target_type_cast, transposed_target, udf,
 };
 
+mod x12_constructor;
+
 pub(super) fn scope_source_hints(
     structure: &roxmltree::Node<'_, '_>,
 ) -> BTreeMap<u32, Vec<String>> {
@@ -428,6 +430,7 @@ fn build_target_scope_inner(
         &mut scopes.root,
         &float_cast_witnesses,
     );
+    x12_constructor::install(target, *structure, copy_all_targets, builder, &mut scopes);
     group_projection::install_optional_text_occurrences(target, builder, &mut scopes);
     ensure_singleton_csv_row_set(target, &mut scopes);
     scopes.root
