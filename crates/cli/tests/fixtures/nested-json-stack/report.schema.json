@@ -1,0 +1,1 @@
+{"type":"object","properties":{"Reports":{"type":"array","items":{"type":"object","properties":{"Results":{"type":"array","items":{"type":"object","properties":{"Items":{"type":"array","items":{"type":"object","properties":{"Text":{"type":"string"}},"additionalProperties":false}}},"additionalProperties":false}}},"additionalProperties":false}}},"additionalProperties":false}

@@ -1,0 +1,1 @@
+{"type":"object","properties":{"Boards":{"type":"array","items":{"type":"object","properties":{"Name":{"type":"string"}},"additionalProperties":false}}},"additionalProperties":false}

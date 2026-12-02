@@ -460,7 +460,32 @@ impl DiagnosticFormat {
     }
 }
 
+/// Commands run on a worker with a fixed stack. The platform main-thread
+/// stack differs by host (1 MiB on Windows), and unoptimized builds can
+/// exceed it before an importer's own depth limit refuses a design. 8 MiB
+/// matches the usual Linux main-thread default.
+const COMMAND_STACK_BYTES: usize = 8 << 20;
+
 fn main() -> ExitCode {
+    // The name keeps panic messages identical to running on the main thread.
+    let worker = match std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(COMMAND_STACK_BYTES)
+        .spawn(run_command)
+    {
+        Ok(worker) => worker,
+        Err(error) => {
+            eprintln!("Error: could not start the command thread: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match worker.join() {
+        Ok(exit_code) => exit_code,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+fn run_command() -> ExitCode {
     let args = std::env::args_os().collect::<Vec<_>>();
     let json_diagnostics = json_diagnostics_requested(&args);
     let cli = match Cli::try_parse_from(&args) {
