@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "Package": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Tag": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "required": [
+    "Package"
+  ]
+}

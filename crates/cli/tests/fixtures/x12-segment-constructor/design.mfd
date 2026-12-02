@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapping version="26"><component name="map"><structure><children>
+  <component name="dispatch" library="json" kind="31"><data>
+    <root><entry name="FileInstance"><entry name="document"><entry name="root"><entry name="object">
+      <entry name="Transactions" type="json-property"><entry name="array"><entry name="item" type="json-item"><entry name="object" outkey="11">
+        <entry name="Reference" type="json-property"><entry name="string" outkey="12"/></entry>
+        <entry name="Batches" type="json-property"><entry name="array"><entry name="item" type="json-item"><entry name="object">
+          <entry name="Packages" type="json-property"><entry name="array"><entry name="item" type="json-item"><entry name="object" outkey="13">
+            <entry name="Tag" type="json-property"><entry name="string" outkey="14"/></entry>
+          </entry></entry></entry></entry>
+          <entry name="Samples" type="json-property"><entry name="array"><entry name="item" type="json-item"><entry name="object" outkey="15">
+            <entry name="Tag" type="json-property"><entry name="string" outkey="16"/></entry>
+          </entry></entry></entry></entry>
+        </entry></entry></entry></entry>
+      </entry></entry></entry></entry>
+    </entry></entry></entry></entry></root>
+    <json schema="input.schema.json" inputinstance="input.json"/>
+  </data></component>
+  <component name="package" library="json" kind="31"><data>
+    <root><entry name="document"><entry name="object" inpkey="30" outkey="31">
+      <entry name="Tag" type="json-property"><entry name="string" outkey="32"/></entry>
+    </entry></entry></root>
+    <parameter usageKind="variable"><root><entry name="root"/><entry name="object"/>
+      <entry name="Package" type="json-property"/><entry name="object"/>
+    </root></parameter>
+    <json schema="package.schema.json"/>
+  </data></component>
+  <component name="package_loop" library="text" kind="16"><data>
+    <root><entry name="document"><entry name="Loop0300" inpkey="40" outkey="42">
+      <entry name="LX"><entry name="LX01" inpkey="41"/></entry>
+      <entry name="MAN" inpkey="43"/>
+    </entry></entry></root>
+    <parameter usageKind="variable"><root><entry name="Envelope"/><entry name="Interchange"/><entry name="Group"/><entry name="Message_945"/><entry name="Loop0300"/></root></parameter>
+    <text type="edi" kind="EDIX12" config="Envelope.Config"><messages><message type="945"/></messages></text>
+  </data></component>
+  <component name="mark" library="text" kind="16"><data>
+    <root><entry name="document"><entry name="MAN" outkey="53">
+      <entry name="MAN01" inpkey="51"/><entry name="MAN02" inpkey="52"/>
+    </entry></entry></root>
+    <parameter usageKind="variable"><root><entry name="Envelope"/><entry name="Interchange"/><entry name="Group"/><entry name="Message_945"/><entry name="Loop0300"/><entry name="MAN"/></root></parameter>
+    <text type="edi" kind="EDIX12" config="Envelope.Config"><messages><message type="945"/></messages></text>
+  </data></component>
+  <component name="advice" library="text" kind="16"><properties XSLTDefaultOutput="1"/><data>
+    <root><entry name="document"><entry name="Envelope"><entry name="Interchange">
+      <entry name="ISA">
+            <entry name="ISA01" inpkey="200"/>
+            <entry name="ISA02" inpkey="201"/>
+            <entry name="ISA03" inpkey="202"/>
+            <entry name="ISA04" inpkey="203"/>
+            <entry name="ISA05" inpkey="204"/>
+            <entry name="ISA06" inpkey="205"/>
+            <entry name="ISA07" inpkey="206"/>
+            <entry name="ISA08" inpkey="207"/>
+            <entry name="ISA09" inpkey="208"/>
+            <entry name="ISA10" inpkey="209"/>
+            <entry name="ISA11" inpkey="210"/>
+            <entry name="ISA12" inpkey="211"/>
+            <entry name="ISA13" inpkey="212"/>
+            <entry name="ISA14" inpkey="213"/>
+            <entry name="ISA15" inpkey="214"/>
+            <entry name="ISA16" inpkey="215"/>
+      </entry>
+      <entry name="Group">
+        <entry name="GS">
+            <entry name="GS01" inpkey="216"/>
+            <entry name="GS02" inpkey="217"/>
+            <entry name="GS03" inpkey="218"/>
+            <entry name="GS04" inpkey="219"/>
+            <entry name="GS05" inpkey="220"/>
+            <entry name="GS06" inpkey="221"/>
+            <entry name="GS07" inpkey="222"/>
+            <entry name="GS08" inpkey="223"/>
+        </entry>
+        <entry name="Message_945" inpkey="70">
+          <entry name="ST"><entry name="ST01" inpkey="71"/><entry name="ST02" inpkey="72"/></entry>
+          <entry name="Loop0300" inpkey="73"/>
+        </entry>
+      </entry>
+    </entry></entry></entry></root>
+    <text type="edi" kind="EDIX12" config="Envelope.Config" outputinstance="advice.x12">
+      <messages><message type="945"/></messages>
+      <settings autocompletedata="true" interchangecontrolversionnumber="00401"/>
+    </text>
+  </data></component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="100"/></targets>
+    <data><constant value="00" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="101"/></targets>
+    <data><constant value="          " datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="102"/></targets>
+    <data><constant value="00" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="103"/></targets>
+    <data><constant value="          " datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="104"/></targets>
+    <data><constant value="ZZ" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="105"/></targets>
+    <data><constant value="ORIGIN         " datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="106"/></targets>
+    <data><constant value="ZZ" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="107"/></targets>
+    <data><constant value="DESTINATION    " datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="108"/></targets>
+    <data><constant value="260203" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="109"/></targets>
+    <data><constant value="0405" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="110"/></targets>
+    <data><constant value="U" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="111"/></targets>
+    <data><constant value="00401" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="112"/></targets>
+    <data><constant value="000000042" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="113"/></targets>
+    <data><constant value="0" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="114"/></targets>
+    <data><constant value="T" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="115"/></targets>
+    <data><constant value=":" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="116"/></targets>
+    <data><constant value="SW" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="117"/></targets>
+    <data><constant value="ORIGIN" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="118"/></targets>
+    <data><constant value="DESTINATION" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="119"/></targets>
+    <data><constant value="20260203" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="120"/></targets>
+    <data><constant value="0405" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="121"/></targets>
+    <data><constant value="42" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="122"/></targets>
+    <data><constant value="X" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="123"/></targets>
+    <data><constant value="004010" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="124"/></targets>
+    <data><constant value="945" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="125"/></targets>
+    <data><constant value="1" datatype="string"/></data>
+  </component>
+  <component name="constant" library="core" kind="2">
+    <targets><datapoint key="126"/></targets>
+    <data><constant value="ZZ" datatype="string"/></data>
+  </component>
+</children></structure><connections>
+  <edge from="100" to="200"/>
+<edge from="101" to="201"/>
+<edge from="102" to="202"/>
+<edge from="103" to="203"/>
+<edge from="104" to="204"/>
+<edge from="105" to="205"/>
+<edge from="106" to="206"/>
+<edge from="107" to="207"/>
+<edge from="108" to="208"/>
+<edge from="109" to="209"/>
+<edge from="110" to="210"/>
+<edge from="111" to="211"/>
+<edge from="112" to="212"/>
+<edge from="113" to="213"/>
+<edge from="114" to="214"/>
+<edge from="115" to="215"/>
+<edge from="116" to="216"/>
+<edge from="117" to="217"/>
+<edge from="118" to="218"/>
+<edge from="119" to="219"/>
+<edge from="120" to="220"/>
+<edge from="121" to="221"/>
+<edge from="122" to="222"/>
+<edge from="123" to="223"/>
+<edge from="124" to="71"/>
+<edge from="125" to="41"/>
+<edge from="126" to="51"/>
+<edge from="11" to="70"/>
+<edge from="12" to="72"/>
+<edge from="13" to="30"><data type="2"/></edge>
+<edge from="31" to="40"/>
+<edge from="32" to="52"/>
+<edge from="53" to="43"><data type="2"/></edge>
+<edge from="42" to="73"><data type="2"/></edge>
+</connections></component></mapping>
