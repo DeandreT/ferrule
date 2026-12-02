@@ -328,6 +328,136 @@ internal static partial class Program
         Equal("DTL_2[1]/Code", qualifiedError.Location);
     }
 
+    private static void EdiX12Isa11VersionBoundary()
+    {
+        string Schema(bool repeating) =>
+            JsonSerializer.Serialize(
+                EdiGroup(
+                    "Interchange",
+                    [
+                        EdiGroup(
+                            "ISA",
+                            Enumerable.Range(1, 16).Select(i => EdiLeaf($"E{i}")).ToArray()
+                        ),
+                        EdiGroup(
+                            "GS",
+                            Enumerable.Range(1, 8).Select(i => EdiLeaf($"E{i}")).ToArray()
+                        ),
+                        EdiGroup("ST", [EdiLeaf("E1"), EdiLeaf("E2")]),
+                        EdiGroup("REF", [EdiLeaf("E1"), EdiLeaf("E2", repeating: repeating)]),
+                        EdiGroup("SE", [EdiLeaf("E1"), EdiLeaf("E2")]),
+                        EdiGroup("GE", [EdiLeaf("E1"), EdiLeaf("E2")]),
+                        EdiGroup("IEA", [EdiLeaf("E1"), EdiLeaf("E2")]),
+                    ]
+                )
+            );
+
+        static string Syntax(char separator) =>
+            JsonSerializer.Serialize(
+                new
+                {
+                    x12_separators = new
+                    {
+                        element = "*",
+                        component = ":",
+                        segment = "~",
+                        repetition = separator.ToString(),
+                    },
+                }
+            );
+
+        static byte[] Wire(string version, char isa11, string body, string gs08) =>
+            Encoding.ASCII.GetBytes(
+                $"ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261025*1200*{isa11}*{version}*000000001*0*T*:~\n"
+                    + $"GS*PO*SENDER*RECEIVER*20261025*1200*1*X*{gs08}~\n"
+                    + $"ST*850*0001~\nREF*ZZ*{body}~\nSE*3*0001~\nGE*1*1~\nIEA*1*000000001~\n"
+            );
+
+        static FerruleRepeated Repeats(FerruleInstance value)
+        {
+            var body = (FerruleGroup)
+                ((FerruleGroup)value).Fields.Single(f => f.Name == "REF").Value;
+            return (FerruleRepeated)body.Fields.Single(f => f.Name == "E2").Value;
+        }
+
+        var legacyCodec = new FerruleEdi(Schema(false), Syntax('^'), "X12", input: true);
+        var legacy = Wire("00401", 'U', "LEFT^RIGHT", "005010");
+        var legacyValue = legacyCodec.Parse(legacy);
+        Equal("LEFT^RIGHT", EdiAt(legacyValue, "REF", "E2").StringValue);
+        Equal(
+            Convert.ToHexString(legacy),
+            Convert.ToHexString(legacyCodec.Serialize(legacyValue, null))
+        );
+
+        string schema = Schema(true);
+        var discovery = new FerruleEdi(schema, "{}", "X12", input: true);
+        var disagree = new FerruleEdi(schema, Syntax('+'), "X12", input: true);
+        foreach (
+            var (version, separator) in new[] { ("00402", '^'), ("00403", '!'), ("00501", '^') }
+        )
+        {
+            var matching = new FerruleEdi(schema, Syntax(separator), "X12", input: true);
+            var wire = Wire(version, separator, $"LEFT{separator}RIGHT", "004010");
+            var found = discovery.Parse(wire);
+            Equal("004010", EdiAt(found, "GS", "E8").StringValue);
+            var repeats = Repeats(found);
+            Equal(2, repeats.Items.Count);
+            Equal("LEFT", ((FerruleScalar)repeats.Items[0]).Value.StringValue);
+            Equal("RIGHT", ((FerruleScalar)repeats.Items[1]).Value.StringValue);
+            Equal(
+                Convert.ToHexString(wire),
+                Convert.ToHexString(matching.Serialize(matching.Parse(wire), null))
+            );
+            Equal(
+                "X12 separators do not match the configured syntax.",
+                EdiRefusal(FerruleEdiError.Format, () => disagree.Parse(wire)).Message
+            );
+            Equal(
+                "ISA separator mismatch.",
+                EdiRefusal(FerruleEdiError.Value, () => disagree.Serialize(found, null)).Message
+            );
+            Equal(
+                "Invalid ISA11 repetition separator.",
+                EdiRefusal(FerruleEdiError.Format, () =>
+                    discovery.Parse(Wire(version, 'U', $"LEFT{separator}RIGHT", "004010"))
+                ).Message
+            );
+        }
+
+        const string collision =
+            "ISA11 repetition separator must be distinct from the element, component, and segment separators.";
+        var first = Wire("00501", '^', "LEFT^RIGHT", "004010");
+        foreach (string version in new[] { "00402", "00501" })
+        {
+            foreach (char separator in new[] { '*', ':', '~' })
+            {
+                var invalid = Wire(version, separator, $"LEFT{separator}RIGHT", "004010");
+                string expected = separator == '*' ? "Invalid ISA12 version." : collision;
+                Equal(
+                    expected,
+                    EdiRefusal(FerruleEdiError.Format, () => discovery.Parse(invalid)).Message
+                );
+                Equal(
+                    expected,
+                    EdiRefusal(FerruleEdiError.Format, () =>
+                        discovery.Parse([.. first, .. invalid])
+                    ).Message
+                );
+            }
+        }
+
+        var release = new FerruleEdi(
+            schema,
+            """{"x12_separators":{"element":"*","component":":","segment":"~","release":"?"}}""",
+            "X12",
+            input: true
+        );
+        var escaped = Repeats(release.Parse(Wire("00402", '!', "LEFT?!INNER!RIGHT", "004010")));
+        Equal(2, escaped.Items.Count);
+        Equal("LEFT!INNER", ((FerruleScalar)escaped.Items[0]).Value.StringValue);
+        Equal("RIGHT", ((FerruleScalar)escaped.Items[1]).Value.StringValue);
+    }
+
     private static void EdiSourceMetadataLocationsAndBounds()
     {
         object[] children =

@@ -167,6 +167,66 @@ fn each_interchange_version_controls_its_own_repetition_semantics() {
 }
 
 #[test]
+fn discovered_isa11_must_be_distinct_from_the_current_interchange_delimiters() {
+    let defaults = Separators::default();
+    let schema = schema();
+    let first = wire(defaults, "00501", "000000001", "FIRST");
+    for version in ["00402", "00501"] {
+        for separator in [defaults.element, defaults.component, defaults.segment] {
+            let syntax = Separators {
+                repetition: Some(separator),
+                ..defaults
+            };
+            let invalid = wire(syntax, version, "000000002", "SECOND");
+            let combined = format!("{first}{invalid}");
+            for (text, lenient) in [(&invalid, false), (&combined, true)] {
+                let error = from_str(text, &schema, lenient).unwrap_err();
+                // An extra element delimiter shifts the ISA fields before ISA11 can be read.
+                if separator == defaults.element {
+                    assert!(matches!(
+                        error,
+                        EdiFormatError::InvalidEnvelopeElement { element, .. }
+                            if element == "ISA12"
+                    ));
+                } else {
+                    assert!(matches!(
+                        error,
+                        EdiFormatError::InvalidEnvelopeElement { element, value, reason }
+                            if element == "ISA11"
+                                && value == separator.to_string()
+                                && reason == "repetition separator must be distinct from the element, component, and segment separators"
+                    ));
+                }
+            }
+        }
+    }
+
+    let escaped = wire(
+        Separators {
+            repetition: Some('!'),
+            ..defaults
+        },
+        "00402",
+        "000000001",
+        "FIRST",
+    )
+    .replace("LEFT!RIGHT", "LEFT?!INNER!RIGHT");
+    let configured = Separators {
+        release: Some('?'),
+        repetition: None,
+        ..defaults
+    };
+    let value = from_str_with_separators(&escaped, &schema, false, Some(configured)).unwrap();
+    assert_eq!(
+        interchanges(&value)[0].field("NTE").unwrap().field("02"),
+        Some(&Instance::Repeated(vec![
+            Instance::Scalar(Value::String("LEFT!INNER".into())),
+            Instance::Scalar(Value::String("RIGHT".into())),
+        ]))
+    );
+}
+
+#[test]
 fn malformed_later_interchange_never_becomes_a_partial_lenient_result() {
     let first = wire(Separators::default(), "00501", "000000001", "FIRST");
     for suffix in [

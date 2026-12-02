@@ -293,7 +293,11 @@ public sealed partial class FerruleEdi
         string? version = Text(_options, "x12_interchange_version");
         bool foundIsa = false;
         FindVersion(_root, source, true);
-        if (foundIsa && version is { Length: 5 } && string.CompareOrdinal(version, "00501") >= 0)
+        if (
+            foundIsa
+            && version is { Length: 5 }
+            && string.CompareOrdinal(version, FirstX12RepetitionVersion) >= 0
+        )
         {
             if (repetition is null && explicitSyntax)
                 throw Fail(FerruleEdiError.Value, "Modern X12 requires a repetition separator.");
@@ -334,7 +338,7 @@ public sealed partial class FerruleEdi
                 }
                 if (version is null || version.Length != 5 || !version.All(char.IsAsciiDigit))
                     throw Fail(FerruleEdiError.Value, "Invalid ISA12 version.");
-                if (string.CompareOrdinal(version, "00501") < 0)
+                if (string.CompareOrdinal(version, FirstX12RepetitionVersion) < 0)
                 {
                     Node? standardField = node.Children.ElementAtOrDefault(10);
                     string standard = standardField is null

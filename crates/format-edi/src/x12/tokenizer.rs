@@ -131,6 +131,13 @@ fn discover(
     let segment = end
         .next()
         .ok_or(EdiFormatError::NotX12("missing segment terminator"))?;
+    if repetition.is_some_and(|separator| [element, component, segment].contains(&separator)) {
+        return Err(EdiFormatError::InvalidEnvelopeElement {
+            element: "ISA11".into(),
+            value: isa11.to_string(),
+            reason: "repetition separator must be distinct from the element, component, and segment separators",
+        });
+    }
     if let Some(expected) = configured {
         expected.validate()?;
         for (kind, expected, found) in [

@@ -69,10 +69,10 @@ pub fn validate(
                             "fixed ISA16 conflicts with the selected component separator",
                         ));
                     }
-                    let modern = fixed(11)
+                    let uses_repetition = fixed(11)
                         .or(options.x12_interchange_version.as_deref())
-                        .is_some_and(|version| version >= "00501");
-                    if modern
+                        .is_some_and(|version| version >= crate::x12::FIRST_REPETITION_VERSION);
+                    if uses_repetition
                         && syntax
                             .repetition
                             .zip(fixed(10))
