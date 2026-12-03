@@ -325,7 +325,7 @@ public static partial class FerruleX12
 
     private static FerruleValue ReadScalar(Node node, string raw, string[] path)
     {
-        ValidateText(node, raw, path);
+        ValidateText(node, raw, path, emptyIsNull: true);
         if (raw.Length == 0)
             return FerruleValue.Null;
         if (node.Type == "string")

@@ -1010,7 +1010,14 @@ public static partial class FerruleX12
             CollectEnvelopes(child, result, false);
     }
 
-    private static void ValidateText(Node node, string text, string[] path)
+    // A reader passes emptyIsNull: an absent or empty element reads as null, as in the
+    // native source validator, so a lexical constraint adds no requiredness rule.
+    private static void ValidateText(
+        Node node,
+        string text,
+        string[] path,
+        bool emptyIsNull = false
+    )
     {
         if (node.Fixed is not null && text != node.Fixed)
             throw Failure(
@@ -1027,6 +1034,7 @@ public static partial class FerruleX12
             );
         if (
             node.Constraint is { } constraint
+            && !(emptyIsNull && text.Length == 0)
             && (
                 count < constraint.Minimum
                 || count > constraint.Maximum
