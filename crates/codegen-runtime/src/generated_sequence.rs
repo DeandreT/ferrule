@@ -1,10 +1,27 @@
+use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
+
 use crate::{FunctionError, RuntimeError, Value};
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 
 pub const MAX_GENERATED_SEQUENCE_ITEMS: u128 = 1_000_000;
 pub const MAX_RECURSIVE_SEQUENCE_DEPTH: usize = 256;
 const MAX_TOKENIZE_REGEX_PATTERN_BYTES: usize = 64 * 1024;
 const MAX_TOKENIZE_REGEX_COMPILED_BYTES: usize = 10 * 1024 * 1024;
+const MAX_CACHED_TOKENIZE_REGEXES: usize = 256;
+const MAX_CACHED_TOKENIZE_PATTERN_BYTES: usize = 256 * 1024;
+
+struct CachedTokenizeRegexes {
+    by_flags: [BTreeMap<Box<str>, Regex>; 16],
+    count: usize,
+    pattern_bytes: usize,
+}
+
+static TOKENIZE_REGEX_CACHE: RwLock<CachedTokenizeRegexes> = RwLock::new(CachedTokenizeRegexes {
+    by_flags: [const { BTreeMap::new() }; 16],
+    count: 0,
+    pattern_bytes: 0,
+});
 
 #[derive(Clone, Copy)]
 pub struct RecursiveCollectPaths<'a> {
@@ -167,24 +184,7 @@ fn tokenize_regex_with_limit(
         });
     }
 
-    let mut builder = RegexBuilder::new(&pattern);
-    for flag in flags.chars() {
-        let apply: fn(&mut RegexBuilder, bool) -> &mut RegexBuilder = match flag {
-            'i' => RegexBuilder::case_insensitive,
-            'm' => RegexBuilder::multi_line,
-            's' => RegexBuilder::dot_matches_new_line,
-            'x' => RegexBuilder::ignore_whitespace,
-            _ => return Err(RuntimeError::InvalidTokenizeRegexFlags { flags }),
-        };
-        apply(&mut builder, true);
-    }
-    let regex = builder
-        .size_limit(MAX_TOKENIZE_REGEX_COMPILED_BYTES)
-        .dfa_size_limit(MAX_TOKENIZE_REGEX_COMPILED_BYTES)
-        .build()
-        .map_err(|error| RuntimeError::InvalidTokenizeRegex {
-            message: error.to_string(),
-        })?;
+    let regex = compile_tokenize_regex(&pattern, &flags)?;
     if regex.is_match("")
         || regex
             .find_iter(&input)
@@ -207,6 +207,74 @@ fn tokenize_regex_with_limit(
         });
     }
     Ok(values)
+}
+
+fn compile_tokenize_regex(pattern: &str, flags: &str) -> Result<Regex, RuntimeError> {
+    let mut mask = 0usize;
+    for flag in flags.chars() {
+        match flag {
+            'i' => mask |= 1,
+            'm' => mask |= 2,
+            's' => mask |= 4,
+            'x' => mask |= 8,
+            _ => {
+                return Err(RuntimeError::InvalidTokenizeRegexFlags {
+                    flags: flags.to_string(),
+                });
+            }
+        }
+    }
+    if let Some(cached) = TOKENIZE_REGEX_CACHE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .by_flags[mask]
+        .get(pattern)
+    {
+        return Ok(cached.clone());
+    }
+    // Compile outside the cache lock; invalid patterns are never retained.
+    let mut builder = RegexBuilder::new(pattern);
+    if mask & 1 != 0 {
+        builder.case_insensitive(true);
+    }
+    if mask & 2 != 0 {
+        builder.multi_line(true);
+    }
+    if mask & 4 != 0 {
+        builder.dot_matches_new_line(true);
+    }
+    if mask & 8 != 0 {
+        builder.ignore_whitespace(true);
+    }
+    let compiled = builder
+        .size_limit(MAX_TOKENIZE_REGEX_COMPILED_BYTES)
+        .dfa_size_limit(MAX_TOKENIZE_REGEX_COMPILED_BYTES)
+        .build()
+        .map_err(|error| RuntimeError::InvalidTokenizeRegex {
+            message: error.to_string(),
+        })?;
+    if pattern.len() > MAX_CACHED_TOKENIZE_PATTERN_BYTES {
+        return Ok(compiled);
+    }
+    let mut cache = TOKENIZE_REGEX_CACHE
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = cache.by_flags[mask].get(pattern) {
+        return Ok(existing.clone());
+    }
+    if cache.count >= MAX_CACHED_TOKENIZE_REGEXES
+        || cache.pattern_bytes + pattern.len() > MAX_CACHED_TOKENIZE_PATTERN_BYTES
+    {
+        for bucket in &mut cache.by_flags {
+            bucket.clear();
+        }
+        cache.count = 0;
+        cache.pattern_bytes = 0;
+    }
+    cache.count += 1;
+    cache.pattern_bytes += pattern.len();
+    cache.by_flags[mask].insert(pattern.into(), compiled.clone());
+    Ok(compiled)
 }
 
 /// Generates an inclusive integer range with the engine's one-million-item
@@ -874,6 +942,69 @@ mod tests {
                 got: "bool",
             }))
         );
+    }
+
+    #[test]
+    fn tokenize_regex_caches_compiled_patterns_within_bounds() {
+        let first = tokenize_regex(
+            Value::String("a,b;c".into()),
+            Value::String("[,;]".into()),
+            Some(Value::String("im".into())),
+        )
+        .unwrap();
+        let second = tokenize_regex(
+            Value::String("d;e,f".into()),
+            Value::String("[,;]".into()),
+            Some(Value::String("mi".into())),
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            vec![
+                Value::String("a".into()),
+                Value::String("b".into()),
+                Value::String("c".into()),
+            ]
+        );
+        assert_eq!(
+            second,
+            vec![
+                Value::String("d".into()),
+                Value::String("e".into()),
+                Value::String("f".into()),
+            ]
+        );
+        // Invalid patterns and flags remain rejected on repeated calls.
+        for _ in 0..2 {
+            assert!(matches!(
+                tokenize_regex(Value::String("a".into()), Value::String("[".into()), None),
+                Err(RuntimeError::InvalidTokenizeRegex { .. })
+            ));
+            assert!(matches!(
+                tokenize_regex(
+                    Value::String("a".into()),
+                    Value::String(",".into()),
+                    Some(Value::String("q".into())),
+                ),
+                Err(RuntimeError::InvalidTokenizeRegexFlags { .. })
+            ));
+        }
+        // Exceeding the cache entry cap resets cleanly without error.
+        for index in 0..(MAX_CACHED_TOKENIZE_REGEXES + 16) {
+            let delimiter = format!(r"\|{index}\|");
+            let input = format!("left|{index}|right");
+            let tokens =
+                tokenize_regex(Value::String(input), Value::String(delimiter), None).unwrap();
+            assert_eq!(
+                tokens,
+                vec![Value::String("left".into()), Value::String("right".into())]
+            );
+        }
+        let cache = TOKENIZE_REGEX_CACHE
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(cache.count <= MAX_CACHED_TOKENIZE_REGEXES);
+        assert!(cache.pattern_bytes <= MAX_CACHED_TOKENIZE_PATTERN_BYTES);
     }
 }
 

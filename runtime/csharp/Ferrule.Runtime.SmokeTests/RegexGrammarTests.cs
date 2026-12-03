@@ -273,4 +273,98 @@ internal static partial class Program
             Text("x")
         );
     }
+
+    private static void RegexProgramCaching()
+    {
+        var baseOptions =
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant
+            | System.Text.RegularExpressions.RegexOptions.NonBacktracking;
+        var hostPattern = @"^-?[1-9][0-9]{8}\.[0-9]{3}$";
+        var boundaryPattern = @"\bitem\b";
+
+        var hostA = FerruleScalarRegex.CompileProgram(hostPattern, baseOptions);
+        var hostB = FerruleScalarRegex.CompileProgram(hostPattern, baseOptions);
+        Equal(true, object.ReferenceEquals(hostA, hostB));
+
+        var hostCaseInsensitive = FerruleScalarRegex.CompileProgram(
+            hostPattern,
+            baseOptions | System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        );
+        Equal(false, object.ReferenceEquals(hostA, hostCaseInsensitive));
+
+        var boundaryA = FerruleScalarRegex.CompileProgram(boundaryPattern, baseOptions);
+        var boundaryB = FerruleScalarRegex.CompileProgram(boundaryPattern, baseOptions);
+        Equal(true, boundaryA.UsesBoundaryMachine);
+        Equal(true, object.ReferenceEquals(boundaryA, boundaryB));
+
+        // Invalid patterns are not cached and continue to throw on every call.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            AssertInvalidArgument(
+                "matches",
+                "pattern is invalid or exceeds the compiled-size limit",
+                Text("a"),
+                Text("[")
+            );
+        }
+
+        // Warm repeated matches stay accurate and avoid re-compiling the regex per call.
+        CallEquals(Bool(true), "matches", Text("123456789.123"), Text(hostPattern));
+        CallEquals(Bool(false), "matches", Text("12.3"), Text(hostPattern));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var iter = 0; iter < 100; iter++)
+        {
+            CallEquals(Bool(true), "matches", Text("123456789.123"), Text(hostPattern));
+            CallEquals(Bool(false), "matches", Text("12.3"), Text(hostPattern));
+        }
+        var warmBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        if (warmBytes > 256 * 1024)
+        {
+            throw new InvalidOperationException(
+                $"Expected cached regex matches to stay low-allocation; observed {warmBytes} bytes."
+            );
+        }
+
+        // Concurrent calls share cached programs while isolating match and replace results.
+        var tasks = Enumerable
+            .Range(0, 8)
+            .Select(worker =>
+                Task.Run(() =>
+                {
+                    for (var iter = 0; iter < 32; iter++)
+                    {
+                        var sample = iter % 2 == 0 ? "ITEM" : "item";
+                        CallEquals(
+                            Bool(iter % 2 != 0),
+                            "matches",
+                            Text(sample),
+                            Text(boundaryPattern)
+                        );
+                        CallEquals(
+                            Bool(true),
+                            "matches",
+                            Text(sample),
+                            Text(boundaryPattern),
+                            Text(worker % 2 == 0 ? "im" : "mi")
+                        );
+                        CallEquals(
+                            Text("x-[item]-y"),
+                            "replace",
+                            Text("x-item-y"),
+                            Text(@"(\bitem\b)"),
+                            Text("[$1]")
+                        );
+                    }
+                })
+            )
+            .ToArray();
+        Task.WaitAll(tasks);
+
+        // Filling past the cache entry cap resets cleanly without error.
+        for (var index = 0; index < 272; index++)
+        {
+            var uniquePattern = $"^cache-entry-{index}$";
+            CallEquals(Bool(true), "matches", Text($"cache-entry-{index}"), Text(uniquePattern));
+        }
+    }
 }

@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
+
 use ir::Value;
 use regex::{Regex, RegexBuilder};
 
@@ -7,6 +10,20 @@ const MAX_PATTERN_BYTES: usize = 64 * 1024;
 const MAX_COMPILED_BYTES: usize = 10 * 1024 * 1024;
 const MAX_REPLACEMENT_BYTES: usize = 64 * 1024;
 const MAX_RESULT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CACHED_REGEXES: usize = 256;
+const MAX_CACHED_PATTERN_BYTES: usize = 256 * 1024;
+
+struct CachedRegexes {
+    by_flags: [BTreeMap<Box<str>, Regex>; 16],
+    count: usize,
+    pattern_bytes: usize,
+}
+
+static REGEX_CACHE: RwLock<CachedRegexes> = RwLock::new(CachedRegexes {
+    by_flags: [const { BTreeMap::new() }; 16],
+    count: 0,
+    pattern_bytes: 0,
+});
 
 pub(super) fn matches(args: &[Value]) -> Result<Value, FunctionError> {
     let (input, pattern, flags) = match args {
@@ -92,26 +109,70 @@ fn compile(function: &'static str, pattern: &str, flags: &str) -> Result<Regex, 
             message: "pattern exceeds 64 KiB",
         });
     }
-    let mut builder = RegexBuilder::new(pattern);
-    builder.size_limit(MAX_COMPILED_BYTES);
+    let mut mask = 0usize;
     for flag in flags.chars() {
         match flag {
-            'i' => builder.case_insensitive(true),
-            'm' => builder.multi_line(true),
-            's' => builder.dot_matches_new_line(true),
-            'x' => builder.ignore_whitespace(true),
+            'i' => mask |= 1,
+            'm' => mask |= 2,
+            's' => mask |= 4,
+            'x' => mask |= 8,
             _ => {
                 return Err(FunctionError::InvalidArgument {
                     function,
                     message: "flags contain an unsupported value",
                 });
             }
-        };
+        }
     }
-    builder.build().map_err(|_| FunctionError::InvalidArgument {
-        function,
-        message: "pattern is invalid or exceeds the compiled-size limit",
-    })
+    if let Some(cached) = REGEX_CACHE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .by_flags[mask]
+        .get(pattern)
+    {
+        return Ok(cached.clone());
+    }
+    // Compile outside the cache lock; invalid patterns are never retained.
+    let mut builder = RegexBuilder::new(pattern);
+    builder.size_limit(MAX_COMPILED_BYTES);
+    if mask & 1 != 0 {
+        builder.case_insensitive(true);
+    }
+    if mask & 2 != 0 {
+        builder.multi_line(true);
+    }
+    if mask & 4 != 0 {
+        builder.dot_matches_new_line(true);
+    }
+    if mask & 8 != 0 {
+        builder.ignore_whitespace(true);
+    }
+    let compiled = builder
+        .build()
+        .map_err(|_| FunctionError::InvalidArgument {
+            function,
+            message: "pattern is invalid or exceeds the compiled-size limit",
+        })?;
+    if pattern.len() > MAX_CACHED_PATTERN_BYTES {
+        return Ok(compiled);
+    }
+    let mut cache = REGEX_CACHE.write().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = cache.by_flags[mask].get(pattern) {
+        return Ok(existing.clone());
+    }
+    if cache.count >= MAX_CACHED_REGEXES
+        || cache.pattern_bytes + pattern.len() > MAX_CACHED_PATTERN_BYTES
+    {
+        for bucket in &mut cache.by_flags {
+            bucket.clear();
+        }
+        cache.count = 0;
+        cache.pattern_bytes = 0;
+    }
+    cache.count += 1;
+    cache.pattern_bytes += pattern.len();
+    cache.by_flags[mask].insert(pattern.into(), compiled.clone());
+    Ok(compiled)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -285,5 +346,71 @@ mod tests {
                 })
             ));
         }
+    }
+
+    #[test]
+    fn regex_cache_reuses_canonical_flags_respects_bounds_and_isolates_threads() {
+        let pattern = r"^-?[1-9][0-9]{2}\.[0-9]{2}$";
+        let first = compile("matches", pattern, "im").unwrap();
+        let second = compile("matches", pattern, "mi").unwrap();
+        assert_eq!(first.as_str(), second.as_str());
+        assert_eq!(
+            matches(&[
+                Value::String("123.45".into()),
+                Value::String(pattern.into()),
+            ]),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            matches(&[
+                Value::String("012.34".into()),
+                Value::String(pattern.into()),
+            ]),
+            Ok(Value::Bool(false))
+        );
+        // Invalid patterns and unsupported flags are never retained.
+        for _ in 0..2 {
+            assert!(compile("matches", "[", "").is_err());
+            assert!(compile("matches", "abc", "q").is_err());
+        }
+        // Concurrent calls with mixed flags preserve behavior and stay bounded.
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|worker| {
+                    scope.spawn(move || {
+                        for iter in 0..32 {
+                            let input = if iter % 2 == 0 { "ABC" } else { "abc" };
+                            let sensitive = matches(&[
+                                Value::String(input.into()),
+                                Value::String("^abc$".into()),
+                            ])
+                            .unwrap();
+                            assert_eq!(sensitive, Value::Bool(iter % 2 != 0));
+                            let insensitive = matches(&[
+                                Value::String(input.into()),
+                                Value::String("^abc$".into()),
+                                Value::String(if worker % 2 == 0 { "im" } else { "mi" }.into()),
+                            ])
+                            .unwrap();
+                            assert_eq!(insensitive, Value::Bool(true));
+                        }
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+        // Filling past MAX_CACHED_REGEXES resets cleanly and keeps bounds.
+        for index in 0..(MAX_CACHED_REGEXES + 16) {
+            let pat = format!("^item-{index}$");
+            assert_eq!(
+                matches(&[Value::String(format!("item-{index}")), Value::String(pat),]),
+                Ok(Value::Bool(true))
+            );
+        }
+        let cache = REGEX_CACHE.read().unwrap_or_else(PoisonError::into_inner);
+        assert!(cache.count <= MAX_CACHED_REGEXES);
+        assert!(cache.pattern_bytes <= MAX_CACHED_PATTERN_BYTES);
     }
 }
