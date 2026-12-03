@@ -495,6 +495,7 @@ pub(super) fn compiled_config(schema: SchemaNode, definitions: &Definitions) -> 
         implied_decimals,
         lexical_formats,
         value_constraints,
+        unconsumed_selection: None,
     }
 }
 

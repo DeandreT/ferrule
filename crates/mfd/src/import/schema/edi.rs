@@ -305,6 +305,11 @@ pub(super) fn read(
                         }
                     }
                     .map(|compiled| {
+                        if let (Some(resources), Some(selected)) =
+                            (resources, compiled.unconsumed_selection.as_deref())
+                        {
+                            resources.record_unconsumed_edi_selection(selected);
+                        }
                         (
                             compiled.schema,
                             None,

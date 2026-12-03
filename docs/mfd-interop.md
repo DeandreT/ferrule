@@ -166,7 +166,11 @@ connection.
 This route refuses wildcard selection, empty/wildcard/control-character filename
 text, source-dependent filenames, wrapper controls, connected filename output
 ports, ambiguous declarations, named endpoints, and repeated document roots.
-Unsupported plans and filename values refuse before host calls. Path containment,
+On the EDI component, UTF-8 text transport (`encoding="1000"`, `byteorder="1"`,
+`byteordermark="0"`), an `autocompletedata` setting and one message selection
+consumed by the EDI configuration are admitted; other encodings refuse with the
+declared code, and other settings refuse by name. A JSON source with an EDI
+target still refuses. Unsupported plans and filename values refuse before host calls. Path containment,
 URI policy and physical I/O remain host-owned; the CLI's input host only reads
 beneath its explicit local root. Ordinary import and the repair-oriented CSV
 filename-retention API retain their existing behavior.

@@ -4,7 +4,8 @@ use roxmltree::Node;
 use serde::Serialize;
 
 use super::{
-    allowed_transport_attribute, parse_u32, transport_text, unqualified_transport_element,
+    allowed_transport_attribute, check_edi_messages, check_edi_settings, parse_u32, transport_text,
+    unqualified_transport_element,
 };
 use crate::import::{csv_document::protocol_namespace_header, schema::is_xml_document_wrapper};
 
@@ -75,23 +76,37 @@ impl FilenameTransportDiagnostic {
                 },
             );
         }
+        let mut settings = 0;
+        let mut messages = 0;
         for child in format
             .children()
             .filter(|node| node.is_element() || node.is_pi())
         {
-            unsupported_declarations.insert(if child.is_pi() {
-                Declaration::ProcessingInstruction
+            if child.is_pi() {
+                unsupported_declarations.insert(Declaration::ProcessingInstruction);
             } else {
                 match (
                     is_edi,
                     unqualified_transport_element(child),
                     child.tag_name().name(),
                 ) {
-                    (true, true, "settings") => Declaration::Settings,
-                    (true, true, "messages") => Declaration::Messages,
-                    _ => Declaration::OtherFormatChild,
+                    (true, true, "settings") => {
+                        settings += 1;
+                        if settings > 1 || check_edi_settings(child).is_err() {
+                            unsupported_declarations.insert(Declaration::Settings);
+                        }
+                    }
+                    (true, true, "messages") => {
+                        messages += 1;
+                        if messages > 1 || check_edi_messages(format, child).is_err() {
+                            unsupported_declarations.insert(Declaration::Messages);
+                        }
+                    }
+                    _ => {
+                        unsupported_declarations.insert(Declaration::OtherFormatChild);
+                    }
                 }
-            });
+            }
         }
         if data
             .children()
