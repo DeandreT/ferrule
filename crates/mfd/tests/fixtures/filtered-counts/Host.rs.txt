@@ -77,6 +77,20 @@ fn main() {
             _ => panic!("unknown authored input cohort"),
         };
         if case["reject"] == true {
+            if case["stage"] == "mapping" {
+                for (boundary, result) in [("text", text), ("utf8", bytes)] {
+                    let input = result.expect("valid input must reach the mapping");
+                    let error = ferrule_filtered_counts::execute(&input).expect_err("limit must refuse");
+                    assert!(matches!(&error, codegen_runtime::RuntimeError::Function(
+                        codegen_runtime::FunctionError::InvalidArgument {
+                            function: "count_distinct_text", message: "exceeds 4096 distinct values"
+                        }
+                    )), "{error:?}");
+                    println!("{}", serde_json::json!({"case":case["name"],"boundary":boundary,
+                        "stage":"mapping","category":"FunctionInvalidArgument","error":format!("{error:?}")}));
+                }
+                continue;
+            }
             assert_eq!(case["stage"], "input");
             for (boundary, result) in [("text", text), ("utf8", bytes)] {
                 let error = result.expect_err("invalid input reached mapping");

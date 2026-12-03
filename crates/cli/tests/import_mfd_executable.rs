@@ -198,6 +198,38 @@ fn dependency_design() -> String {
 }
 
 #[test]
+fn invalid_distinct_count_refuses_before_writing_the_requested_project() {
+    let dir = Directory::new("distinct-count");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mfd/tests/fixtures/physical-distinct-count/control");
+    for name in ["input.xml", "input.xsd", "results.xsd"] {
+        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+    }
+    let original = std::fs::read_to_string(fixture.join("probe.mfd")).unwrap();
+    let design = original.replace(r#"pos="0" key="30""#, r#"pos="1" key="30""#);
+    assert_ne!(design, original);
+    dir.design(&design);
+
+    let existing = dir.0.join("existing.json");
+    let absent = dir.0.join("absent/project.json");
+    std::fs::write(&existing, b"previous project\n").unwrap();
+    for (label, destination) in [("existing", &existing), ("absent", &absent)] {
+        let result = run(&dir.0, label, destination, &["--require-executable".into()]);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(diagnostics(&result).iter().any(|d| {
+            d["command"] == "import-mfd"
+                && d["severity"] == "error"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("physical filtered count"))
+        }));
+    }
+    assert_eq!(std::fs::read(existing).unwrap(), b"previous project\n");
+    assert!(!absent.parent().unwrap().exists());
+}
+
+#[test]
 fn all_static_blocker_kinds_refuse_before_destination_mutation() {
     for (label, design_text, expected_kinds, detail) in [
         (

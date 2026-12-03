@@ -68,6 +68,7 @@ internal static partial class Program
             ("decimal scalar identity", DecimalValueIdentity),
             ("decimal mapping operations", DecimalMappingOperations),
             ("ordered text selection", OrderedTextSelection),
+            ("bounded distinct text count", DistinctTextCount),
             ("value maps", ValueMaps),
             ("generated source positions", GeneratedSourcePositions),
             ("CSV native scalar lexicals", CsvScalarLexicals),

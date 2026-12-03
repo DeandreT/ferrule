@@ -72,7 +72,7 @@ impl Fact for FnComponent {
         if self.name == "count" && self.kind == 5 {
             event.count()?;
         }
-        if self.name == "filter" {
+        if matches!(self.name.as_str(), "filter" | "distinct-values") {
             event.filter()?;
         }
         for key in self.inputs.iter().flatten() {

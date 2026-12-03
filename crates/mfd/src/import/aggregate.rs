@@ -15,6 +15,7 @@ mod json_count;
 #[allow(clippy::large_enum_variant)]
 pub(super) enum AggregateRoute {
     Existing(Option<Node>),
+    PhysicalCount,
     Physical {
         input_count: usize,
         sequence_feed: u32,
@@ -41,6 +42,7 @@ impl GraphBuilder<'_> {
                     | AggregateOp::Join
                     | AggregateOp::LastPresentText
                     | AggregateOp::LastDistinctText
+                    | AggregateOp::CountDistinctText
                     | AggregateOp::ItemAt,
                 )
                 | None => ir::Value::Null,
@@ -93,6 +95,13 @@ impl GraphBuilder<'_> {
                 }
                 return Ok(node);
             }
+            AggregateRoute::PhysicalCount => {
+                if active_anchor.is_some() {
+                    return Err(self
+                        .refuse_filtered_count("anchored Count requested without ReceiverProof"));
+                }
+                return self.filtered_count_template(idx).map(Some);
+            }
             AggregateRoute::Physical {
                 input_count,
                 sequence_feed,
@@ -100,15 +109,6 @@ impl GraphBuilder<'_> {
                 arg,
             } => (input_count, sequence_feed, arg_feed, arg),
         };
-        if op == AggregateOp::Count && self.owns_filtered_count_index(idx) {
-            if active_anchor.is_some() {
-                return Err(
-                    self.refuse_filtered_count("anchored Count requested without ReceiverProof")
-                );
-            }
-            return self.filtered_count_template(idx).map(Some);
-        }
-
         self.aggregate_physical_legacy(
             op,
             idx,
@@ -152,6 +152,17 @@ impl GraphBuilder<'_> {
         let Some(sequence_feed) = sequence_feed else {
             return Ok(AggregateRoute::Existing(None));
         };
+        // A distinct-values feed needs its own proof even when its input comes
+        // from a group or a generated sequence. Those earlier Count routes
+        // describe the upstream cardinality, before deduplication.
+        if op == AggregateOp::Count
+            && self
+                .fn_by_output
+                .get(&sequence_feed)
+                .is_some_and(|&index| self.fn_components[index].name == "distinct-values")
+        {
+            return Ok(AggregateRoute::PhysicalCount);
+        }
         // Source-path resolution retains provenance, not grouping cardinality.
         // Neither the groups output nor the key output may become a physical
         // record count, including when a projection/forward hides the group-by.
@@ -212,6 +223,9 @@ impl GraphBuilder<'_> {
             )
         {
             return Ok(AggregateRoute::Existing(Some(node)));
+        }
+        if op == AggregateOp::Count && self.owns_filtered_count_index(idx) {
+            return Ok(AggregateRoute::PhysicalCount);
         }
         Ok(AggregateRoute::Physical {
             input_count,

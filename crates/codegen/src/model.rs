@@ -35,6 +35,7 @@ pub enum AggregateFunction {
     DecimalSum,
     LastPresentText,
     LastDistinctText,
+    CountDistinctText,
 }
 
 impl AggregateFunction {
@@ -50,6 +51,7 @@ impl AggregateFunction {
         Self::DecimalSum,
         Self::LastPresentText,
         Self::LastDistinctText,
+        Self::CountDistinctText,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -65,6 +67,7 @@ impl AggregateFunction {
             Self::DecimalSum => "decimal_sum",
             Self::LastPresentText => "last_present_text",
             Self::LastDistinctText => "last_distinct_text",
+            Self::CountDistinctText => "count_distinct_text",
         }
     }
 }
@@ -83,6 +86,7 @@ impl From<AggregateOp> for AggregateFunction {
             AggregateOp::DecimalSum => Self::DecimalSum,
             AggregateOp::LastPresentText => Self::LastPresentText,
             AggregateOp::LastDistinctText => Self::LastDistinctText,
+            AggregateOp::CountDistinctText => Self::CountDistinctText,
         }
     }
 }

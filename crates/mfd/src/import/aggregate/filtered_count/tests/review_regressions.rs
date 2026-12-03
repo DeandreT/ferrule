@@ -485,11 +485,12 @@ fn review_p4_only_element_roles_can_supply_repeated_frames_on_the_final_owner_ch
         field.text = text;
         let schema = SchemaNode::group("Source", vec![field]);
         let plan = Plan {
+            distinct: false,
             owner: vec![name.into()],
             suffix: Vec::new(),
             repeated_scalar: true,
             exclude: false,
-            predicate: Predicate::Literal(Value::Bool(true)),
+            predicate: Some(Predicate::Literal(Value::Bool(true))),
         };
         assert!(receiver::root(&schema, &plan, &CountConstruction::default()).is_err());
     }
@@ -510,11 +511,12 @@ fn review_p4_only_element_roles_can_supply_repeated_frames_on_the_final_owner_ch
             2
         );
         let plan = Plan {
+            distinct: false,
             owner: vec!["Value".into()],
             suffix: Vec::new(),
             repeated_scalar: true,
             exclude: false,
-            predicate: Predicate::Literal(Value::Bool(true)),
+            predicate: Some(Predicate::Literal(Value::Bool(true))),
         };
         assert!(matches!(
             receiver::root(&schema, &plan, &CountConstruction::default())

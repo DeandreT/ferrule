@@ -125,6 +125,7 @@ pub(super) fn aggregate_label(function: AggregateOp) -> &'static str {
         AggregateOp::ItemAt => "Item at",
         AggregateOp::LastPresentText => "Last present text",
         AggregateOp::LastDistinctText => "Last distinct text",
+        AggregateOp::CountDistinctText => "Count distinct text",
     }
 }
 

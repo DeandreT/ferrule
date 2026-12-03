@@ -47,15 +47,15 @@ fn imported_design(design: &str) -> mfd::Imported {
 }
 
 #[derive(Clone, Copy)]
-struct Cohort {
+struct Cohort<'a> {
     name: &'static str,
-    design: &'static str,
-    cases: &'static str,
-    rejections: &'static str,
+    design: &'a str,
+    cases: &'a str,
+    rejections: &'a str,
     kind: &'static str,
 }
 
-fn cohorts() -> [Cohort; 3] {
+fn cohorts() -> [Cohort<'static>; 3] {
     [
         Cohort {
             name: "xml",

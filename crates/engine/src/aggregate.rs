@@ -30,6 +30,38 @@ pub(crate) fn aggregate(
 ) -> Result<Value, EngineError> {
     use mapping::AggregateOp;
     match function {
+        AggregateOp::CountDistinctText => {
+            if arg.is_some() {
+                return Err(functions::FunctionError::InvalidArgument {
+                    function: "count_distinct_text",
+                    message: "does not accept an argument",
+                }
+                .into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for value in values {
+                match value {
+                    Value::Null | Value::XmlNil(_) => {}
+                    Value::String(s) => {
+                        if seen.len() == 4096 && !seen.contains(s.as_str()) {
+                            return Err(functions::FunctionError::InvalidArgument {
+                                function: "count_distinct_text",
+                                message: "exceeds 4096 distinct values",
+                            }
+                            .into());
+                        }
+                        seen.insert(s.as_str());
+                    }
+                    other => {
+                        return Err(EngineError::AggregateUnsupportedScalar {
+                            function,
+                            found: other.type_name(),
+                        });
+                    }
+                }
+            }
+            Ok(Value::Int(seen.len() as i64))
+        }
         AggregateOp::LastPresentText | AggregateOp::LastDistinctText => {
             if arg.is_some() {
                 return Err(functions::FunctionError::InvalidArgument {
@@ -385,6 +417,48 @@ mod text_selection_tests {
 
     fn text(value: &str) -> Value {
         Value::String(value.into())
+    }
+
+    #[test]
+    fn distinct_count_reports_typed_errors_and_resets_between_reductions() {
+        let op = AggregateOp::CountDistinctText;
+        let count = |values: &[Value]| aggregate(op, values.len(), values, None);
+        for value in [Value::Bool(false), Value::json_null()] {
+            assert!(matches!(count(std::slice::from_ref(&value)),
+                Err(EngineError::AggregateUnsupportedScalar { function, found })
+                if function == op && found == value.type_name()));
+        }
+        assert!(matches!(
+            aggregate(op, 0, &[], Some(Value::Null)),
+            Err(EngineError::Function(
+                functions::FunctionError::InvalidArgument {
+                    function: "count_distinct_text",
+                    message: "does not accept an argument",
+                }
+            ))
+        ));
+        let mut keys: Vec<_> = (0..4096).map(|i| Value::String(i.to_string())).collect();
+        keys.push(keys[0].clone());
+        assert_eq!(count(&keys).unwrap(), Value::Int(4096));
+        keys.push(text("extra"));
+        assert!(matches!(
+            count(&keys),
+            Err(EngineError::Function(
+                functions::FunctionError::InvalidArgument {
+                    function: "count_distinct_text",
+                    message: "exceeds 4096 distinct values",
+                }
+            ))
+        ));
+        let values = [
+            text("é"),
+            text("e\u{301}"),
+            Value::xml_nil(),
+            text(""),
+            Value::Null,
+            text("é"),
+        ];
+        assert_eq!(count(&values).unwrap(), Value::Int(3));
     }
 
     #[test]

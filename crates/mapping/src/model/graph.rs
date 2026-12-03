@@ -709,6 +709,10 @@ pub enum AggregateOp {
     LastPresentText,
     /// Final first-seen distinct string, with exact ordinal string identity.
     LastDistinctText,
+    /// Number of different present string values, with exact ordinal equality.
+    /// Missing values and XML nil are skipped; an empty string is a value.
+    /// More than 4096 unique values in one reduction is a typed argument error.
+    CountDistinctText,
 }
 
 /// The mapping graph for one project: every node that can be wired into a

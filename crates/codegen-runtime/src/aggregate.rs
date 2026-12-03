@@ -14,6 +14,7 @@ pub enum AggregateFunction {
     DecimalSum,
     LastPresentText,
     LastDistinctText,
+    CountDistinctText,
 }
 
 /// Append an ordinary aggregate operand, or advance a decimal fold immediately.
@@ -42,6 +43,38 @@ pub fn aggregate(
     arg: Option<Value>,
 ) -> Result<Value, RuntimeError> {
     match function {
+        AggregateFunction::CountDistinctText => {
+            if arg.is_some() {
+                return Err(crate::FunctionError::InvalidArgument {
+                    function: "count_distinct_text",
+                    message: "does not accept an argument",
+                }
+                .into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for value in values {
+                match value {
+                    Value::Null | Value::XmlNil(_) => {}
+                    Value::String(s) => {
+                        if seen.len() == 4096 && !seen.contains(s.as_str()) {
+                            return Err(crate::FunctionError::InvalidArgument {
+                                function: "count_distinct_text",
+                                message: "exceeds 4096 distinct values",
+                            }
+                            .into());
+                        }
+                        seen.insert(s.as_str());
+                    }
+                    other => {
+                        return Err(RuntimeError::AggregateUnsupportedScalar {
+                            function,
+                            found: other.type_name(),
+                        });
+                    }
+                }
+            }
+            Ok(Value::Int(seen.len() as i64))
+        }
         AggregateFunction::LastPresentText | AggregateFunction::LastDistinctText => {
             if arg.is_some() {
                 return Err(crate::FunctionError::InvalidArgument {

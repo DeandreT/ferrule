@@ -320,8 +320,10 @@ fn host_protocol(output: &Output, cases: &serde_json::Value) {
                     .filter(|record| record["boundary"] == boundary)
                     .collect::<Vec<_>>();
                 assert_eq!(matching.len(), 1);
-                assert_eq!(matching[0]["stage"], "input");
+                assert_eq!(matching[0]["stage"], case["stage"]);
                 assert_eq!(matching[0]["category"], case["runtimeCategory"]);
+                assert!(matching[0]["error"].as_str().is_some_and(|s| !s.is_empty()));
+                assert!(matching[0].get("output").is_none() && matching[0].get("xml").is_none());
             }
         } else {
             assert_eq!(
@@ -341,8 +343,8 @@ fn host_protocol(output: &Output, cases: &serde_json::Value) {
                     assert_eq!(matching.len(), 1);
                     assert_eq!(matching[0]["stage"], "mapping");
                     assert_eq!(matching[0]["output"], case["expected"]);
-                    if case.get("expectedXml").is_some() {
-                        assert!(matching[0]["xml"].is_string());
+                    if let Some(xml) = case["expectedXml"].as_str() {
+                        super::assert_xml(matching[0]["xml"].as_str().unwrap(), xml);
                     }
                 }
             }
@@ -361,9 +363,12 @@ fn compiled_filtered_count_release_hosts_from_saved_projects() {
     let root = PathBuf::from(
         std::env::var_os("FERRULE_FILTERED_COUNT_ARTIFACT_ROOT")
             .expect("explicit prepared root required"),
-    )
-    .canonicalize()
-    .unwrap();
+    );
+    run_release_hosts(&root, &["xml", "bool", "edi", "xml-output"]);
+}
+
+pub(super) fn run_release_hosts(prepared: &Path, cohorts: &[&str]) {
+    let root = prepared.canonicalize().unwrap();
     let outer = PathBuf::from(
         std::env::var_os("FERRULE_FILTERED_COUNT_OUTER_TARGET")
             .expect("exact outer --target-dir identity required"),
@@ -380,10 +385,11 @@ fn compiled_filtered_count_release_hosts_from_saved_projects() {
     let dotnet_identity = hash_file(&dotnet);
     json(&root.join("dotnet-executable.json"), &dotnet_identity);
     fence(&root);
-    for cohort in ["xml", "bool", "edi", "xml-output"] {
+    for cohort in cohorts {
         let case = root.join(cohort);
         let admission: serde_json::Value =
             serde_json::from_slice(&std::fs::read(case.join("admission.json")).unwrap()).unwrap();
+        assert_eq!(admission["cohort"], *cohort);
         for key in ["project_execution_contract", "program_execution_contract"] {
             assert!(admission.get(key).is_some_and(serde_json::Value::is_null));
         }

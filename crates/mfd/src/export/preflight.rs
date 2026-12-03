@@ -184,29 +184,23 @@ pub(super) fn validate_text_selection_operations(project: &Project) -> Result<()
             .map(|function| &function.body),
     ) {
         for (node, value) in &graph.nodes {
-            if matches!(
-                value,
-                mapping::Node::Aggregate {
-                    function: mapping::AggregateOp::ArrayCount
-                        | mapping::AggregateOp::LastPresentText
-                        | mapping::AggregateOp::LastDistinctText,
-                    ..
-                } | mapping::Node::SequenceAggregate {
-                    function: mapping::AggregateOp::ArrayCount
-                        | mapping::AggregateOp::LastPresentText
-                        | mapping::AggregateOp::LastDistinctText,
-                    ..
-                } | mapping::Node::JoinAggregate {
-                    function: mapping::AggregateOp::ArrayCount
-                        | mapping::AggregateOp::LastPresentText
-                        | mapping::AggregateOp::LastDistinctText,
-                    ..
+            let function = match value {
+                mapping::Node::Aggregate { function, .. }
+                | mapping::Node::SequenceAggregate { function, .. }
+                | mapping::Node::JoinAggregate { function, .. } => function,
+                _ => continue,
+            };
+            let operation = match function {
+                mapping::AggregateOp::ArrayCount => "array occurrence count",
+                mapping::AggregateOp::LastPresentText | mapping::AggregateOp::LastDistinctText => {
+                    "ordered text selection"
                 }
-            ) {
-                return Err(MfdError::Unsupported(format!(
-                    "ordered text selection at node {node} has no admitted .mfd export profile"
-                )));
-            }
+                mapping::AggregateOp::CountDistinctText => "distinct text count",
+                _ => continue,
+            };
+            return Err(MfdError::Unsupported(format!(
+                "{operation} at node {node} has no admitted .mfd export profile"
+            )));
         }
     }
     Ok(())

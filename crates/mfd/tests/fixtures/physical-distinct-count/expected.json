@@ -1,0 +1,14 @@
+{
+  "control": {"Total": 4, "Batch": [{"Total": 3}, {"Total": 2}, {"Total": 0}, {"Total": 0}]},
+  "filtered": {"Total": 1, "Batch": [{"Total": 1}, {"Total": 1}, {"Total": 0}, {"Total": 0}]},
+  "nil": {"Total": 4, "Batch": [{"Total": 3}, {"Total": 2}, {"Total": 0}, {"Total": 0}]},
+  "current-item": {
+    "Total": 4,
+    "Batch": [
+      {"Total": 3, "Row": [{"Total": 1}, {"Total": 1}, {"Total": 1}, {"Total": 0}, {"Total": 1}, {"Total": 0}]},
+      {"Total": 2, "Row": [{"Total": 1}, {"Total": 1}]},
+      {"Total": 0, "Row": []},
+      {"Total": 0, "Row": [{"Total": 0}, {"Total": 0}]}
+    ]
+  }
+}

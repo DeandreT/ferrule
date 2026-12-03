@@ -42,11 +42,12 @@ struct Candidate {
     plan: Result<Plan, String>,
 }
 struct Plan {
+    distinct: bool,
     owner: Vec<String>,
     suffix: Vec<String>,
     repeated_scalar: bool,
     exclude: bool,
-    predicate: Predicate,
+    predicate: Option<Predicate>,
 }
 enum Predicate {
     Field(ScalarType),
@@ -444,20 +445,34 @@ impl Compiler<'_, '_, '_> {
             self.function(key)?;
         }
         let sequence = self.input(count, 1)?;
-        let filter = self.function(sequence)?;
-        if !function::is_filter(filter) || !filter.raw_filtered_count_pins_valid {
-            return Err("requires exact direct filter".into());
-        }
-        let position = filter
-            .output_pins
-            .iter()
-            .position(|k| *k == Some(sequence))
-            .filter(|i| *i < 2)
-            .ok_or("unproved filter output")?;
-        let selected = self.input(filter, 0)?;
+        let head = self.function(sequence)?;
+        let distinct = function::is_distinct_values(head);
+        let (selected, predicate_feed, exclude) = if distinct {
+            if !head.raw_filtered_count_pins_valid || !head.raw_single_output_valid {
+                return Err("malformed distinct-values signature".into());
+            }
+            let input = self.input(head, 0)?;
+            match self.producer(input)? {
+                CountProducer::Source(_, _) => (input, None, false),
+                CountProducer::Function(_) => self.filter_inputs(self.function(input)?, input)?,
+            }
+        } else {
+            self.filter_inputs(head, sequence)?
+        };
         let path = self.source(selected)?;
         let source = self.n.sources[0];
         let leaf = exact_node(&source.schema, &path, self.budget)?;
+        if distinct
+            && (source.format != ComponentFormat::Xml
+                || !matches!(
+                    leaf.kind,
+                    SchemaKind::Scalar {
+                        ty: ScalarType::String
+                    }
+                ))
+        {
+            return Err("distinct count requires a direct XML string sequence".into());
+        }
         if !matches!(
             leaf.kind,
             SchemaKind::Scalar {
@@ -478,23 +493,43 @@ impl Compiler<'_, '_, '_> {
         let owner = copy_path(&path[..split], self.budget)?;
         let suffix = copy_path(&path[split..], self.budget)?;
         let mut visited = 0;
-        let predicate = self.predicate(
-            self.input(filter, 1)?,
-            &path,
-            0,
-            &mut BTreeSet::new(),
-            &mut visited,
-        )?;
-        if predicate.ty() != ScalarType::Bool {
+        let predicate = predicate_feed
+            .map(|feed| self.predicate(feed, &path, 0, &mut BTreeSet::new(), &mut visited))
+            .transpose()?;
+        if predicate
+            .as_ref()
+            .is_some_and(|p| p.ty() != ScalarType::Bool)
+        {
             return Err("filter predicate is not Bool".into());
         }
         Ok(Plan {
+            distinct,
             owner,
             suffix,
             repeated_scalar: leaf.repeating,
-            exclude: position == 1,
+            exclude,
             predicate,
         })
+    }
+    fn filter_inputs(
+        &self,
+        filter: &FnComponent,
+        output: u32,
+    ) -> Result<(u32, Option<u32>, bool), String> {
+        if !function::is_filter(filter) || !filter.raw_filtered_count_pins_valid {
+            return Err("requires exact direct filter".into());
+        }
+        let position = filter
+            .output_pins
+            .iter()
+            .position(|pin| *pin == Some(output))
+            .filter(|i| *i < 2)
+            .ok_or("unproved filter output")?;
+        Ok((
+            self.input(filter, 0)?,
+            Some(self.input(filter, 1)?),
+            position == 1,
+        ))
     }
     fn predicate(
         &self,
@@ -848,7 +883,10 @@ impl GraphBuilder<'_> {
                     Ok(super::AggregateRoute::Existing(None)) => {
                         return Err("unresolved candidate sequence".into());
                     }
-                    Ok(super::AggregateRoute::Physical { .. }) => {}
+                    Ok(
+                        super::AggregateRoute::PhysicalCount
+                        | super::AggregateRoute::Physical { .. },
+                    ) => {}
                 }
             }
             let budget = table.budget.as_ref().ok_or("missing Count budget")?;
@@ -975,14 +1013,88 @@ fn lower(
         };
         Ok(builder.alloc(node))
     }
-    let mut condition = predicate(builder, plan, &plan.predicate, budget, 0)?;
     budget.claim(8, 32, 0)?;
-    if plan.exclude {
-        condition = builder.alloc(Node::Call {
-            function: "not".into(),
-            args: vec![condition],
+    let condition = plan
+        .predicate
+        .as_ref()
+        .map(|p| {
+            let node = predicate(builder, plan, p, budget, 0)?;
+            Ok::<_, String>(if plan.exclude {
+                builder.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![node],
+                })
+            } else {
+                node
+            })
+        })
+        .transpose()?;
+    if plan.distinct {
+        let field = builder.alloc(Node::SourceField {
+            frame: Some(copy_path(&plan.owner, budget)?),
+            path: copy_path(&plan.suffix, budget)?,
+        });
+        let selected = if let Some(condition) = condition {
+            let null = builder.alloc(Node::Const { value: Value::Null });
+            let selected = builder.alloc(Node::If {
+                condition,
+                then: field,
+                else_: null,
+            });
+            if plan.repeated_scalar {
+                selected
+            } else {
+                // A row may have no scalar. Its predicate must not be evaluated.
+                budget.claim(2, "exists".len(), 0)?;
+                let present = builder.alloc(Node::Call {
+                    function: "exists".into(),
+                    args: vec![field],
+                });
+                builder.alloc(Node::If {
+                    condition: present,
+                    then: selected,
+                    else_: null,
+                })
+            }
+        } else {
+            field
+        };
+        return Ok(match mode {
+            Mode::Sum(driver) => Node::Aggregate {
+                function: AggregateOp::CountDistinctText,
+                collection: copy_path(driver, budget)?,
+                value: vec![],
+                expression: Some(selected),
+                arg: None,
+            },
+            Mode::CurrentItem => {
+                // CountDistinctText skips XML nil, but exists alone tests node
+                // presence. Normalize nil to the same Null as an excluded item.
+                budget.claim(2, "substitute_missing".len(), 0)?;
+                let null = builder.alloc(Node::Const { value: Value::Null });
+                let text = builder.alloc(Node::Call {
+                    function: "substitute_missing".into(),
+                    args: vec![selected, null],
+                });
+                let present = builder.alloc(Node::Call {
+                    function: "exists".into(),
+                    args: vec![text],
+                });
+                let one = builder.alloc(Node::Const {
+                    value: Value::Int(1),
+                });
+                let zero = builder.alloc(Node::Const {
+                    value: Value::Int(0),
+                });
+                Node::If {
+                    condition: present,
+                    then: one,
+                    else_: zero,
+                }
+            }
         });
     }
+    let condition = condition.ok_or("ordinary filtered Count has no predicate")?;
     let one = builder.alloc(Node::Const {
         value: Value::Int(1),
     });

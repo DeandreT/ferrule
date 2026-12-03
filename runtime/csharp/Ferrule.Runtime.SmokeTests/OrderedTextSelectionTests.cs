@@ -4,6 +4,55 @@ namespace Ferrule.Runtime.SmokeTests;
 
 internal static partial class Program
 {
+    private static void DistinctTextCount()
+    {
+        static FerruleValue Text(string value) => FerruleValue.FromString(value);
+        var count = FerruleAggregateOperation.CountDistinctText;
+        Equal(
+            FerruleValue.FromInt64(3),
+            FerruleAggregates.Apply(
+                count,
+                new[]
+                {
+                    FerruleValue.Null,
+                    FerruleValue.XmlNil,
+                    Text(""),
+                    Text("A"),
+                    Text("a"),
+                    Text("A"),
+                }
+            )
+        );
+        var invalidCount = Error(FerruleRuntimeError.AggregateUnsupportedScalar, () =>
+            FerruleAggregates.Apply(count, new[] { Text("A"), FerruleValue.FromBoolean(true) })
+        );
+        Equal(count, invalidCount.AggregateOperation!.Value);
+        Equal(FerruleValueKind.Bool, invalidCount.FoundKind!.Value);
+        var keys = Enumerable
+            .Range(0, 4096)
+            .Select(i => Text(i.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            .ToList();
+        keys.Add(keys[0]);
+        Equal(FerruleValue.FromInt64(4096), FerruleAggregates.Apply(count, keys));
+        keys.Add(Text("new"));
+        Equal(
+            "count_distinct_text",
+            Error(FerruleRuntimeError.FunctionInvalidArgument, () =>
+                FerruleAggregates.Apply(count, keys)
+            ).Function!
+        );
+        Equal(
+            FerruleValue.FromInt64(0),
+            FerruleAggregates.Apply(count, Array.Empty<FerruleValue>())
+        );
+        Equal(
+            "count_distinct_text",
+            Error(FerruleRuntimeError.FunctionInvalidArgument, () =>
+                FerruleAggregates.Apply(count, Array.Empty<FerruleValue>(), FerruleValue.Null)
+            ).Function!
+        );
+    }
+
     private static void OrderedTextSelection()
     {
         static FerruleValue Text(string value) => FerruleValue.FromString(value);

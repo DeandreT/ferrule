@@ -1,0 +1,1 @@
+<Input xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Batch><Row><Value>x</Value></Row><Row><Value>x</Value></Row><Row><Value>X</Value></Row><Row/><Row><Value/></Row><Row><Value xsi:nil="true"/></Row></Batch><Batch><Row><Value>x</Value></Row><Row><Value>y</Value></Row></Batch><Batch/><Batch><Row/><Row><Value xsi:nil="true"/></Row></Batch></Input>
