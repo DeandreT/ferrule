@@ -695,6 +695,9 @@ pub struct XmlMixedContentReplacement {
 #[serde(rename_all = "snake_case")]
 pub enum AggregateOp {
     Count,
+    /// Counts present repeated containers (`Instance::Repeated`) at `collection`,
+    /// returning 1 for an empty or non-empty array and 0 for missing or null containers.
+    ArrayCount,
     Sum,
     Avg,
     Min,

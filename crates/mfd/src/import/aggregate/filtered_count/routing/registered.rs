@@ -63,19 +63,6 @@ impl Event<'_> {
         }
         Ok(())
     }
-    pub fn group(&mut self, key: u32) -> Result<(), String> {
-        if !self.replay {
-            self.state.groups.push(
-                GroupClaim {
-                    slot: self.slot,
-                    key,
-                    raw: self.raw(),
-                },
-                &mut self.state.ledger,
-            )?;
-        }
-        Ok(())
-    }
 }
 
 impl Fact for FnComponent {
@@ -111,11 +98,6 @@ impl Fact for SchemaComponent {
         for query in &self.db_queries {
             for key in query.certificate_computed_outputs() {
                 event.pin(key, true)?;
-            }
-        }
-        if self.format == ComponentFormat::Json || self.is_variable {
-            for key in self.ports.keys() {
-                event.group(*key)?;
             }
         }
         Ok(())

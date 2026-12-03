@@ -831,7 +831,8 @@ impl GraphBuilder<'_> {
                         "candidate Count is not the unchanged selected aggregate route".into(),
                     );
                 }
-                match self.aggregate_earlier(AggregateOp::Count, index) {
+                let anchor = scopes.enclosing_anchor(path);
+                match self.aggregate_earlier(AggregateOp::Count, index, Some(&anchor)) {
                     Err(_) => {
                         // The unchanged earlier recognizer owns this failure;
                         // retain its ordinary cached refusal and warning once.

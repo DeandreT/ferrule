@@ -17,7 +17,7 @@ use crate::resolve::{
     scalar_in_active_collection, scalar_in_frame, source_document_path,
 };
 use crate::sequence::{eval_sequence_aggregate, eval_sequence_exists, eval_sequence_item_at};
-use crate::source_iteration::{PositionFrame, WalkExtension, walk};
+use crate::source_iteration::{PositionFrame, WalkExtension, walk_aggregate};
 use crate::trace::{TraceSink, record_node_input_value, record_node_value};
 use crate::user_function;
 use crate::{DebugHook, EngineError, ExecutionPurpose};
@@ -945,50 +945,63 @@ fn eval_expr_inner(
             expression,
             arg,
         } => {
-            // Absent repeating data aggregates as an empty collection.
-            let items = aggregate_items(context, collection);
-            let mut values = Vec::with_capacity(items.len());
-            for item in &items {
-                let terminal = item.instances.last().copied();
-                let item_value = if let Some(expression) = expression {
-                    let mut item_context = context.to_vec();
-                    let mut item_positions = positions.to_vec();
-                    item.append_to(&mut item_context, &mut item_positions);
-                    eval_node_input(
+            if *function == mapping::AggregateOp::ArrayCount {
+                if !value.is_empty() || expression.is_some() || arg.is_some() {
+                    return Err(functions::FunctionError::InvalidArgument {
+                        function: "array_count",
+                        message: "does not accept a value path, expression, or argument",
+                    }
+                    .into());
+                }
+                Ok(Value::Int(count_present_arrays(
+                    context, positions, collection,
+                )))
+            } else {
+                // Absent repeating data aggregates as an empty collection.
+                let items = aggregate_items(context, collection);
+                let mut values = Vec::with_capacity(items.len());
+                for item in &items {
+                    let terminal = item.instances.last().copied();
+                    let item_value = if let Some(expression) = expression {
+                        let mut item_context = context.to_vec();
+                        let mut item_positions = positions.to_vec();
+                        item.append_to(&mut item_context, &mut item_positions);
+                        eval_node_input(
+                            program,
+                            node_id,
+                            *expression,
+                            0,
+                            &item_context,
+                            &item_positions,
+                            in_progress,
+                        )?
+                    } else if value.is_empty() {
+                        terminal
+                            .and_then(Instance::as_scalar)
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    } else {
+                        terminal
+                            .and_then(|item| field_scalar(item, value))
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    };
+                    crate::aggregate::collect_value(*function, &mut values, item_value)?;
+                }
+                let arg_value = match arg {
+                    Some(id) => Some(eval_node_input(
                         program,
                         node_id,
-                        *expression,
-                        0,
-                        &item_context,
-                        &item_positions,
+                        *id,
+                        usize::from(expression.is_some()),
+                        context,
+                        positions,
                         in_progress,
-                    )?
-                } else if value.is_empty() {
-                    terminal
-                        .and_then(Instance::as_scalar)
-                        .cloned()
-                        .unwrap_or(Value::Null)
-                } else {
-                    terminal
-                        .and_then(|item| field_scalar(item, value))
-                        .cloned()
-                        .unwrap_or(Value::Null)
+                    )?),
+                    None => None,
                 };
-                crate::aggregate::collect_value(*function, &mut values, item_value)?;
+                aggregate(*function, items.len(), &values, arg_value)
             }
-            let arg_value = match arg {
-                Some(id) => Some(eval_node_input(
-                    program,
-                    node_id,
-                    *id,
-                    usize::from(expression.is_some()),
-                    context,
-                    positions,
-                    in_progress,
-                )?),
-                None => None,
-            };
-            aggregate(*function, items.len(), &values, arg_value)
         }
         Node::JoinAggregate {
             function,
@@ -1167,7 +1180,90 @@ fn collection_items<'a>(
             .copied()
             .find(|item| matches!(item, Instance::Repeated(_) | Instance::DocumentSet(_)))
     };
-    base.map(|base| walk(base, collection, &[], &[], &[]))
+    base.map(|base| walk_aggregate(base, collection, &[], &[], &[]))
+}
+
+fn count_present_arrays(
+    context: &[&Instance],
+    positions: &[PositionFrame],
+    collection: &[String],
+) -> i64 {
+    if collection.is_empty() {
+        return i64::from(
+            context
+                .iter()
+                .rev()
+                .any(|item| matches!(item, Instance::Repeated(_))),
+        );
+    }
+    let mut cursor = 0usize;
+    let mut matched_frame = false;
+    let mut active_owner: Option<&Instance> = None;
+    for frame in positions {
+        if frame.collection.is_empty() || frame.collection.len() >= collection.len() {
+            continue;
+        }
+        let owner = match frame.binding {
+            crate::source_iteration::InstanceBinding::ContextSlot(slot) => {
+                context.get(slot).copied()
+            }
+            crate::source_iteration::InstanceBinding::ExplicitUnbound
+            | crate::source_iteration::InstanceBinding::LegacyUnspecified => None,
+        };
+        if collection[cursor..].starts_with(&frame.collection)
+            && cursor + frame.collection.len() < collection.len()
+        {
+            cursor += frame.collection.len();
+            matched_frame = true;
+            active_owner = owner;
+        } else if collection.starts_with(&frame.collection)
+            && frame.collection.len() > cursor
+            && frame.collection.len() < collection.len()
+        {
+            cursor = frame.collection.len();
+            matched_frame = true;
+            active_owner = owner;
+        }
+    }
+    let (base, suffix) = if matched_frame {
+        let Some(owner) = active_owner else {
+            return 0;
+        };
+        (owner, &collection[cursor..])
+    } else {
+        let Some(base) = context
+            .iter()
+            .rev()
+            .copied()
+            .find(|item| item.field(&collection[0]).is_some())
+        else {
+            return 0;
+        };
+        (base, collection)
+    };
+    count_present_arrays_from(base, suffix)
+}
+
+fn count_present_arrays_from(current: &Instance, path: &[String]) -> i64 {
+    let Some((segment, rest)) = path.split_first() else {
+        return i64::from(matches!(current, Instance::Repeated(_)));
+    };
+    match current {
+        Instance::Repeated(items) => items
+            .iter()
+            .map(|item| count_present_arrays_from(item, path))
+            .sum(),
+        Instance::DocumentSet(documents) => documents
+            .iter()
+            .map(|doc| count_present_arrays_from(doc.value(), path))
+            .sum(),
+        Instance::Group(_) => match current.field(segment) {
+            Some(next) if rest.is_empty() => i64::from(matches!(next, Instance::Repeated(_))),
+            Some(next) => count_present_arrays_from(next, rest),
+            None => 0,
+        },
+        Instance::Scalar(_) | Instance::MappedSequence(_) => 0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

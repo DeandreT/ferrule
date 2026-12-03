@@ -115,6 +115,7 @@ pub(crate) fn node_label(node: &Node) -> String {
 pub(super) fn aggregate_label(function: AggregateOp) -> &'static str {
     match function {
         AggregateOp::Count => "Count",
+        AggregateOp::ArrayCount => "Array count",
         AggregateOp::Sum => "Sum",
         AggregateOp::DecimalSum => "Decimal sum",
         AggregateOp::Avg => "Average",

@@ -1726,6 +1726,43 @@ mod tests {
     }
 
     #[test]
+    fn array_count_and_null_containers_distinguish_empty_absent_null_and_items() {
+        let catalog = group([field(
+            "Rows",
+            repeated([
+                group([field("Bags", repeated([group([]), group([])]))]),
+                group([field("Bags", repeated([]))]),
+                group([field("Bags", scalar(Value::json_null()))]),
+                group([field("Bags", scalar(Value::Null))]),
+                scalar(Value::json_null()),
+            ]),
+        )]);
+        let primary = group([field("Bags", repeated([group([])]))]);
+        let named = [NamedInput {
+            name: "Catalog",
+            instance: &catalog,
+        }];
+        let root = ScopeContext::with_named_inputs(&primary, &named);
+
+        assert_eq!(root.count_present_arrays(&["Catalog", "Rows", "Bags"]), 2);
+        let rows = root.aggregate_items(&["Catalog", "Rows"]);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.count_present_arrays(&["Catalog", "Rows", "Bags"]))
+                .collect::<Vec<_>>(),
+            [1, 1, 0, 0, 0]
+        );
+        assert_eq!(
+            rows[..4]
+                .iter()
+                .map(|row| row.aggregate_items(&["Bags"]).len())
+                .collect::<Vec<_>>(),
+            [2, 0, 0, 0]
+        );
+    }
+
+    #[test]
     fn lookup_is_strict_first_match_outward_and_flattens_repeated_ancestors() {
         let row = |key: Value, value: Option<Value>| {
             let mut fields = vec![field("Key", scalar(key))];

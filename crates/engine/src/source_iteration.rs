@@ -86,6 +86,27 @@ pub(super) fn walk<'a>(
     acc: &[&'a Instance],
     positions: &[PositionFrame],
 ) -> Vec<WalkExtension<'a>> {
+    walk_with_null_policy(base, path, prefix, acc, positions, false)
+}
+
+pub(super) fn walk_aggregate<'a>(
+    base: &'a Instance,
+    path: &[String],
+    prefix: &[String],
+    acc: &[&'a Instance],
+    positions: &[PositionFrame],
+) -> Vec<WalkExtension<'a>> {
+    walk_with_null_policy(base, path, prefix, acc, positions, true)
+}
+
+fn walk_with_null_policy<'a>(
+    base: &'a Instance,
+    path: &[String],
+    prefix: &[String],
+    acc: &[&'a Instance],
+    positions: &[PositionFrame],
+    skip_null_containers: bool,
+) -> Vec<WalkExtension<'a>> {
     if !path.is_empty()
         && let Instance::Repeated(items) = base
     {
@@ -106,7 +127,14 @@ pub(super) fn walk<'a>(
                     join_position: None,
                     document_path: None,
                 });
-                walk(item, path, prefix, &next_instances, &next_positions)
+                walk_with_null_policy(
+                    item,
+                    path,
+                    prefix,
+                    &next_instances,
+                    &next_positions,
+                    skip_null_containers,
+                )
             })
             .collect();
     }
@@ -194,12 +222,13 @@ pub(super) fn walk<'a>(
                             join_position: None,
                             document_path: Some(document.source_path().to_string()),
                         });
-                        walk(
+                        walk_with_null_policy(
                             document.value(),
                             path,
                             prefix,
                             &next_instances,
                             &next_positions,
+                            skip_null_containers,
                         )
                     })
                     .collect();
@@ -208,6 +237,11 @@ pub(super) fn walk<'a>(
             collection_path.push(segment.clone());
             match base.field(segment) {
                 None => Vec::new(),
+                Some(Instance::Scalar(ir::Value::Null | ir::Value::JsonNull(_)))
+                    if skip_null_containers =>
+                {
+                    Vec::new()
+                }
                 Some(Instance::Repeated(items)) => items
                     .iter()
                     .enumerate()
@@ -231,17 +265,25 @@ pub(super) fn walk<'a>(
                                 positions: next_positions,
                             }]
                         } else {
-                            walk(
+                            walk_with_null_policy(
                                 item,
                                 rest,
                                 &collection_path,
                                 &next_instances,
                                 &next_positions,
+                                skip_null_containers,
                             )
                         }
                     })
                     .collect(),
-                Some(other) => walk(other, rest, &collection_path, acc, positions),
+                Some(other) => walk_with_null_policy(
+                    other,
+                    rest,
+                    &collection_path,
+                    acc,
+                    positions,
+                    skip_null_containers,
+                ),
             }
         }
     }

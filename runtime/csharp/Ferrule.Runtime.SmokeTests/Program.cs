@@ -1341,6 +1341,41 @@ internal static partial class Program
             .AggregateItems();
         Equal(2, documents.Count);
         Equal(Text("second"), documents[1].AggregateCurrentScalar("Value"));
+
+        var catalog = Group(
+            Field(
+                "Rows",
+                new FerruleRepeated(
+                    new FerruleInstance[]
+                    {
+                        Group(
+                            Field(
+                                "Bags",
+                                new FerruleRepeated(new FerruleInstance[] { Group(), Group() })
+                            )
+                        ),
+                        Group(Field("Bags", new FerruleRepeated(Array.Empty<FerruleInstance>()))),
+                        Group(Field("Bags", Scalar(FerruleValue.JsonNull))),
+                        Group(Field("Bags", Scalar(FerruleValue.Null))),
+                        Scalar(FerruleValue.JsonNull),
+                    }
+                )
+            )
+        );
+        var primary = Group(Field("Bags", new FerruleRepeated(new FerruleInstance[] { Group() })));
+        var namedRoot = ScopeContext.FromSources(primary, new[] { Field("Catalog", catalog) });
+        Equal(2L, namedRoot.CountPresentArrays("Catalog", "Rows", "Bags"));
+        var catalogRows = namedRoot.AggregateItems("Catalog", "Rows");
+        Equal(5, catalogRows.Count);
+        Equal(1L, catalogRows[0].CountPresentArrays("Catalog", "Rows", "Bags"));
+        Equal(1L, catalogRows[1].CountPresentArrays("Catalog", "Rows", "Bags"));
+        Equal(0L, catalogRows[2].CountPresentArrays("Catalog", "Rows", "Bags"));
+        Equal(0L, catalogRows[3].CountPresentArrays("Catalog", "Rows", "Bags"));
+        Equal(0L, catalogRows[4].CountPresentArrays("Catalog", "Rows", "Bags"));
+        Equal(2, catalogRows[0].AggregateItems("Bags").Count);
+        Equal(0, catalogRows[1].AggregateItems("Bags").Count);
+        Equal(0, catalogRows[2].AggregateItems("Bags").Count);
+        Equal(0, catalogRows[3].AggregateItems("Bags").Count);
     }
 
     private static void AggregateReductions()

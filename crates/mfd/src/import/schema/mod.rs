@@ -49,6 +49,7 @@ pub(super) use json::read_json_component;
 pub(super) use json::{
     collect_json_ports_with_declarations, json_entry_value_schema, read_json_component_in_package,
 };
+pub(super) use port_declarations::JsonArrayRole;
 use xml_entry::typed_xml_entry_tree_schema;
 pub(super) use xml_entry::{entry_tree_schema, normalize_xml_entry_name};
 
@@ -346,6 +347,14 @@ impl SchemaComponent {
         self.port_declarations
             .as_ref()
             .is_some_and(|facts| facts.json_array_object_frame(key))
+    }
+
+    pub(super) fn json_array_role(&self, key: u32) -> Option<JsonArrayRole> {
+        self.unambiguous_declared_output(key).then(|| {
+            self.port_declarations
+                .as_ref()
+                .and_then(|facts| facts.json_array_role(key))
+        })?
     }
 }
 

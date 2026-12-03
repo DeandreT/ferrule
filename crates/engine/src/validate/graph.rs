@@ -372,12 +372,21 @@ pub(super) fn validate_graph(
                 }
             }
             Node::Aggregate {
+                function,
                 collection,
                 value,
                 expression,
-                ..
+                arg,
             } => {
                 validate_collection_path(project, &location, collection, "aggregate", issues);
+                if *function == mapping::AggregateOp::ArrayCount
+                    && (!value.is_empty() || expression.is_some() || arg.is_some())
+                {
+                    issues.push(ValidationIssue::new(
+                        &location,
+                        "array_count aggregate does not accept a value path, expression, or argument",
+                    ));
+                }
                 if expression.is_none() && !value.is_empty() {
                     validate_collection_value(
                         project,
@@ -389,7 +398,18 @@ pub(super) fn validate_graph(
                     );
                 }
             }
-            Node::JoinAggregate { join, plan, .. } => {
+            Node::JoinAggregate {
+                function,
+                join,
+                plan,
+                ..
+            } => {
+                if *function == mapping::AggregateOp::ArrayCount {
+                    issues.push(ValidationIssue::new(
+                        &location,
+                        "array_count is not supported on join aggregates",
+                    ));
+                }
                 super::join::validate_plan(project, *join, plan, &location, issues)
             }
             _ => {}

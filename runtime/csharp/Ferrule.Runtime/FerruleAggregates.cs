@@ -6,6 +6,7 @@ namespace Ferrule.Runtime;
 public enum FerruleAggregateOperation
 {
     Count,
+    ArrayCount,
     Sum,
     Avg,
     Min,
@@ -58,6 +59,11 @@ public static class FerruleAggregates
             ),
             FerruleAggregateOperation.DecimalSum => DecimalSum(values, argument),
             FerruleAggregateOperation.Count => FerruleValue.FromInt64(values.Count),
+            FerruleAggregateOperation.ArrayCount => throw new FerruleRuntimeException(
+                FerruleRuntimeError.FunctionInvalidArgument,
+                "`array_count` is only supported on direct collection aggregates.",
+                function: "array_count"
+            ),
             FerruleAggregateOperation.Sum => Sum(values),
             FerruleAggregateOperation.Avg => Average(values),
             FerruleAggregateOperation.Min => Extreme(operation, values),

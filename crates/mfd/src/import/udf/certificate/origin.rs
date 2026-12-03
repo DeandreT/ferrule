@@ -29,6 +29,18 @@ impl RawOwner {
             component: (range.start, range.end),
         }
     }
+    pub(in crate::import) fn in_structure(
+        node: roxmltree::Node<'_, '_>,
+        structure: roxmltree::Node<'_, '_>,
+    ) -> Self {
+        let range = node.range();
+        let scope = structure.range();
+        Self {
+            document: std::ptr::from_ref(node.document()) as usize,
+            structure: (scope.start, scope.end),
+            component: (range.start, range.end),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

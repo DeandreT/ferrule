@@ -377,6 +377,8 @@ impl GraphBuilder<'_> {
             return Some(self.context_prefix(source, &[]));
         };
         let mut suffix_start = 0;
+        let root_frame = self.context_prefix(source, &[]);
+        let mut has_frame = source > 0 && active_anchor.starts_with(&root_frame);
         for index in 0..prefix.len() {
             let Some(child) = schema_node_at(schema, &prefix[..=index]) else {
                 break;
@@ -384,9 +386,14 @@ impl GraphBuilder<'_> {
             let frame = self.context_prefix(source, &prefix[..=index]);
             if child.repeating && active_anchor.starts_with(&frame) {
                 suffix_start = index + 1;
+                has_frame = true;
             }
         }
-        let mut relative = collection[suffix_start..prefix.len()].to_vec();
+        let mut relative = if has_frame {
+            collection[suffix_start..prefix.len()].to_vec()
+        } else {
+            self.context_prefix(source, prefix)
+        };
         relative.push(last.clone());
         Some(relative)
     }

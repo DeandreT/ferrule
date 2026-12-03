@@ -8,6 +8,14 @@ pub(super) fn metadata(
     node: roxmltree::Node<'_, '_>,
     budget: &CountConstruction,
 ) -> Result<(), String> {
+    metadata_at_depth(node, 0, budget)
+}
+
+fn metadata_at_depth(
+    node: roxmltree::Node<'_, '_>,
+    depth: usize,
+    budget: &CountConstruction,
+) -> Result<(), String> {
     let mut bytes = node.tag_name().name().len();
     bytes = bytes
         .checked_add(node.tag_name().namespace().map_or(0, str::len))
@@ -23,7 +31,7 @@ pub(super) fn metadata(
                 .ok_or("Count metadata text overflow")?;
         }
     }
-    budget.claim(1 + node.attributes().len(), bytes, 0)
+    budget.claim(1 + node.attributes().len(), bytes, depth)
 }
 
 #[derive(Clone, Copy)]
@@ -34,8 +42,14 @@ pub(super) struct Pin<'a, 'xml> {
 }
 pub(super) struct Raw<'a, 'xml> {
     pins: BTreeMap<u32, Vec<Pin<'a, 'xml>>>,
-    pub outgoing: BTreeMap<u32, Vec<u32>>,
+    pub outgoing: BTreeMap<u32, BTreeSet<u32>>,
     pub counts: BTreeMap<usize, (RawOwner, Vec<u32>)>,
+}
+
+struct Cursor<'a, 'xml> {
+    next: Option<roxmltree::Node<'a, 'xml>>,
+    owner: Option<roxmltree::Node<'a, 'xml>>,
+    in_root_structure: bool,
 }
 
 impl<'a, 'xml> Raw<'a, 'xml> {
@@ -50,49 +64,94 @@ impl<'a, 'xml> Raw<'a, 'xml> {
             outgoing: BTreeMap::new(),
             counts: BTreeMap::new(),
         };
-        for node in structure.descendants().filter(roxmltree::Node::is_element) {
-            metadata(node, budget)?;
-            count_visit(Counter::RawElement);
-            let (owner, nearest_structure) = ownership(node, budget)?;
-            if nearest_structure != Some(structure) {
-                continue;
-            }
-            let Some(owner) = owner else {
+        metadata_at_depth(structure, 0, budget)?;
+        count_visit(Counter::RawElement);
+        let mut stack: Vec<Cursor<'a, 'xml>> = Vec::new();
+        if let Some(first) = structure.first_element_child() {
+            budget.claim(0, std::mem::size_of::<Cursor<'a, 'xml>>(), 1)?;
+            stack
+                .try_reserve(1)
+                .map_err(|_| "Count traversal stack allocation failed")?;
+            stack.push(Cursor {
+                next: Some(first),
+                owner: None,
+                in_root_structure: true,
+            });
+        }
+        while let Some(top) = stack.last_mut() {
+            let Some(node) = top.next else {
+                stack.pop();
                 continue;
             };
-            if owner
-                .parent()
-                .is_none_or(|p| !p.has_tag_name("children") || p.parent() != Some(structure))
-            {
-                continue;
-            }
-            for (attribute, output) in [("outkey", true), ("inpkey", false)] {
-                if let Some(key) = parse_u32(node.attribute(attribute)) {
+            top.next = node.next_sibling_element();
+            let parent_owner = top.owner;
+            let parent_in_root = top.in_root_structure;
+            let depth = stack.len();
+            metadata_at_depth(node, depth, budget)?;
+            count_visit(Counter::RawElement);
+            let (owner, in_root_structure) = if node.has_tag_name("structure") || !parent_in_root {
+                (None, false)
+            } else if node.has_tag_name("component") {
+                let direct_main = node
+                    .parent()
+                    .is_some_and(|p| p.has_tag_name("children") && p.parent() == Some(structure));
+                (direct_main.then_some(node), true)
+            } else {
+                (parent_owner, true)
+            };
+            if let Some(owner) = owner {
+                for (attribute, output) in [("outkey", true), ("inpkey", false)] {
+                    if let Some(key) = parse_u32(node.attribute(attribute)) {
+                        raw.add(
+                            key,
+                            Pin {
+                                owner,
+                                node,
+                                output,
+                            },
+                            structure,
+                            budget,
+                        )?;
+                    }
+                }
+                if node.has_tag_name("datapoint")
+                    && let Some(container) = node.parent()
+                    && (container.has_tag_name("sources") || container.has_tag_name("targets"))
+                    && let Some(key) = parse_u32(node.attribute("key"))
+                {
                     raw.add(
                         key,
                         Pin {
                             owner,
                             node,
-                            output,
+                            output: container.has_tag_name("targets"),
                         },
+                        structure,
                         budget,
                     )?;
                 }
             }
-            if node.has_tag_name("datapoint")
-                && let Some(container) = node.parent()
-                && (container.has_tag_name("sources") || container.has_tag_name("targets"))
-                && let Some(key) = parse_u32(node.attribute("key"))
-            {
-                raw.add(
-                    key,
-                    Pin {
-                        owner,
-                        node,
-                        output: container.has_tag_name("targets"),
-                    },
-                    budget,
-                )?;
+            if let Some(first_child) = node.first_element_child() {
+                let next_depth = depth + 1;
+                let extra_bytes = if stack.len() == stack.capacity() {
+                    let next_cap = stack.capacity().saturating_mul(2).max(4);
+                    (next_cap - stack.capacity())
+                        .checked_mul(std::mem::size_of::<Cursor<'a, 'xml>>())
+                        .ok_or("Count traversal stack overflow")?
+                } else {
+                    0
+                };
+                budget.claim(0, extra_bytes, next_depth)?;
+                if extra_bytes > 0 {
+                    stack
+                        .try_reserve(1)
+                        .map_err(|_| "Count traversal stack allocation failed")?;
+                }
+                stack.push(Cursor {
+                    next: Some(first_child),
+                    owner,
+                    in_root_structure,
+                });
             }
         }
         // Audit every saved container against the already-selected feeds. This
@@ -153,18 +212,19 @@ impl<'a, 'xml> Raw<'a, 'xml> {
         &mut self,
         key: u32,
         pin: Pin<'a, 'xml>,
+        structure: roxmltree::Node<'a, 'xml>,
         budget: &CountConstruction,
     ) -> Result<(), String> {
-        budget.claim(2, 0, 0)?;
+        budget.claim(2, std::mem::size_of::<Pin<'a, 'xml>>(), 0)?;
         count_visit(Counter::RawPin);
         if pin.output
             && pin.owner.attribute("name") == Some("count")
             && !non_count_header(pin.owner)
         {
-            budget.claim(2, 0, 0)?;
+            budget.claim(2, std::mem::size_of::<u32>(), 0)?;
             self.counts
                 .entry(pin.owner.range().start)
-                .or_insert_with(|| (RawOwner::of(pin.owner), Vec::new()))
+                .or_insert_with(|| (RawOwner::in_structure(pin.owner, structure), Vec::new()))
                 .1
                 .push(key);
         }
@@ -178,17 +238,22 @@ impl<'a, 'xml> Raw<'a, 'xml> {
         edges: &crate::import::graph::EdgeInputs,
         budget: &CountConstruction,
     ) -> Result<(), String> {
-        budget.claim(2, 0, 0)?;
+        let existing_len = self.outgoing.get(&from).map_or(0, BTreeSet::len);
+        let lookup = (usize::BITS - (existing_len + 1).leading_zeros()) as usize;
+        let bytes = std::mem::size_of::<u32>()
+            + if existing_len == 0 {
+                std::mem::size_of::<(u32, BTreeSet<u32>)>()
+            } else {
+                0
+            };
+        budget.claim(2 + lookup, bytes, 0)?;
         count_visit(Counter::Edge);
         if edges.feeds.get(&to) != Some(&from) {
             return Err("alternate edge disagrees with selected feed".into());
         }
-        let uses = self.outgoing.entry(from).or_default();
-        budget.claim(uses.len(), 0, 0)?;
-        if uses.contains(&to) {
+        if !self.outgoing.entry(from).or_default().insert(to) {
             return Err("duplicate saved edge".into());
         }
-        uses.push(to);
         Ok(())
     }
     pub fn pin(
@@ -230,29 +295,6 @@ impl<'a, 'xml> Raw<'a, 'xml> {
         }
         Ok(())
     }
-}
-
-fn ownership<'a, 'xml>(
-    node: roxmltree::Node<'a, 'xml>,
-    budget: &CountConstruction,
-) -> Result<
-    (
-        Option<roxmltree::Node<'a, 'xml>>,
-        Option<roxmltree::Node<'a, 'xml>>,
-    ),
-    String,
-> {
-    let mut owner = None;
-    for (depth, ancestor) in node.ancestors().enumerate() {
-        budget.claim(1, 0, depth)?;
-        if owner.is_none() && ancestor.has_tag_name("component") {
-            owner = Some(ancestor);
-        }
-        if ancestor.has_tag_name("structure") {
-            return Ok((owner, Some(ancestor)));
-        }
-    }
-    Ok((owner, None))
 }
 
 pub(super) fn path(

@@ -25,6 +25,7 @@ impl From<mapping::RuntimeValue> for RuntimeValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AggregateFunction {
     Count,
+    ArrayCount,
     Sum,
     Avg,
     Min,
@@ -39,6 +40,7 @@ pub enum AggregateFunction {
 impl AggregateFunction {
     pub const ALL: &'static [Self] = &[
         Self::Count,
+        Self::ArrayCount,
         Self::Sum,
         Self::Avg,
         Self::Min,
@@ -53,6 +55,7 @@ impl AggregateFunction {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Count => "count",
+            Self::ArrayCount => "array_count",
             Self::Sum => "sum",
             Self::Avg => "avg",
             Self::Min => "min",
@@ -70,6 +73,7 @@ impl From<AggregateOp> for AggregateFunction {
     fn from(function: AggregateOp) -> Self {
         match function {
             AggregateOp::Count => Self::Count,
+            AggregateOp::ArrayCount => Self::ArrayCount,
             AggregateOp::Sum => Self::Sum,
             AggregateOp::Avg => Self::Avg,
             AggregateOp::Min => Self::Min,

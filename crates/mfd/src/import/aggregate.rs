@@ -9,6 +9,7 @@ use super::schema::{ComponentFormat, schema_node_at};
 use super::source::SourcePath;
 
 pub(super) mod filtered_count;
+mod json_count;
 
 // This short-lived route transfers the existing Node without a new heap box.
 #[allow(clippy::large_enum_variant)]
@@ -29,7 +30,9 @@ impl GraphBuilder<'_> {
         ));
         Node::Const {
             value: match aggregate_op(name) {
-                Some(AggregateOp::Count | AggregateOp::Sum) => ir::Value::Int(0),
+                Some(AggregateOp::Count | AggregateOp::ArrayCount | AggregateOp::Sum) => {
+                    ir::Value::Int(0)
+                }
                 Some(AggregateOp::DecimalSum) => ir::Value::decimal(ir::Decimal96::ZERO),
                 Some(
                     AggregateOp::Avg
@@ -61,7 +64,7 @@ impl GraphBuilder<'_> {
         idx: usize,
         active_anchor: Option<&[String]>,
     ) -> Result<Option<Node>, String> {
-        let earlier = match self.aggregate_earlier(op, idx) {
+        let earlier = match self.aggregate_earlier(op, idx, active_anchor) {
             Ok(route) => route,
             Err(reason) if op == AggregateOp::Count && self.filtered_counts.owns_index(idx) => {
                 let node = self.unsupported_aggregate_call(
@@ -130,6 +133,7 @@ impl GraphBuilder<'_> {
         &mut self,
         op: AggregateOp,
         idx: usize,
+        active_anchor: Option<&[String]>,
     ) -> Result<AggregateRoute, String> {
         let input_count = self.fn_components[idx].inputs.len();
         let two_pin_item_at = op == AggregateOp::ItemAt
@@ -197,6 +201,17 @@ impl GraphBuilder<'_> {
                 expression,
                 arg,
             })));
+        }
+        if op == AggregateOp::Count
+            && let Some(node) = self.filtered_json_group_count(
+                idx,
+                active_anchor,
+                sequence_feed,
+                input_count,
+                arg_feed,
+            )
+        {
+            return Ok(AggregateRoute::Existing(Some(node)));
         }
         Ok(AggregateRoute::Physical {
             input_count,
@@ -308,6 +323,54 @@ impl GraphBuilder<'_> {
                 expression: None,
                 arg: None,
             }));
+        }
+
+        if op == AggregateOp::Count {
+            let connected = active_anchor.is_some()
+                || self.fn_components[idx]
+                    .outputs
+                    .iter()
+                    .any(|output| self.edge_from.values().any(|from| from == output));
+            if connected && self.sequence_crosses_filter(sequence_feed) {
+                return Err("filtered Count requires a proved owner and predicate".into());
+            }
+            if let Some(node) =
+                self.json_array_occurrence_count(idx, sequence_feed, input_count, arg_feed)?
+            {
+                return Ok(Some(node));
+            }
+            if let Some(source_path) = self.source_abs_path(sequence_feed)
+                && let Some(source) = self.sources.get(source_path.source)
+                && source.format == ComponentFormat::Json
+                && source.is_source
+                && !source.is_variable
+                && self.input_feed(idx, 0).is_some()
+            {
+                let ctx = self.validate_json_count_context(idx, &source_path)?;
+                if ctx
+                    .as_ref()
+                    .is_some_and(|ctx| ctx.source != source_path.source)
+                {
+                    let is_group = schema_node_at(&source.schema, &source_path.path)
+                        .is_some_and(|node| matches!(node.kind, ir::SchemaKind::Group { .. }));
+                    let (collection_abs, value) = if is_group {
+                        (source_path.path.clone(), Vec::new())
+                    } else {
+                        split_at_innermost_repeating(&source.schema, &source_path.path)
+                    };
+                    let collection = self.context_path(&SourcePath {
+                        source: source_path.source,
+                        path: collection_abs,
+                    });
+                    return Ok(Some(Node::Aggregate {
+                        function: op,
+                        collection,
+                        value,
+                        expression: None,
+                        arg,
+                    }));
+                }
+            }
         }
 
         let ordinary = (|| {

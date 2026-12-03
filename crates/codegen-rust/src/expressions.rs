@@ -744,46 +744,50 @@ pub(super) fn render_expression_in_context_with_scalar_item_at(
                     .map(|segment| rust_string(segment))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let mut body = format!(
-                    "{{\n        let item_contexts = context.aggregate_items(&[{collection}]);\n        let mut values = Vec::with_capacity(item_contexts.len());\n        for item_context in item_contexts {{\n"
-                );
-                match value {
-                    AggregateValue::Path(path) => {
-                        let path = path
-                            .iter()
-                            .map(|segment| rust_string(segment))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        body.push_str(&format!(
+                if *function == AggregateFunction::ArrayCount {
+                    format!("Ok(Value::Int(context.count_present_arrays(&[{collection}])))")
+                } else {
+                    let mut body = format!(
+                        "{{\n        let item_contexts = context.aggregate_items(&[{collection}]);\n        let mut values = Vec::with_capacity(item_contexts.len());\n        for item_context in item_contexts {{\n"
+                    );
+                    match value {
+                        AggregateValue::Path(path) => {
+                            let path = path
+                                .iter()
+                                .map(|segment| rust_string(segment))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            body.push_str(&format!(
+                                "            {}\n",
+                                aggregate_collect(
+                                    *function,
+                                    "values",
+                                    &format!("item_context.aggregate_current_scalar(&[{path}])")
+                                )
+                            ));
+                        }
+                        AggregateValue::Expression(expression) => body.push_str(&format!(
                             "            {}\n",
                             aggregate_collect(
                                 *function,
                                 "values",
-                                &format!("item_context.aggregate_current_scalar(&[{path}])")
+                                &format!("expression_{expression}(&item_context)?")
                             )
-                        ));
+                        )),
                     }
-                    AggregateValue::Expression(expression) => body.push_str(&format!(
-                        "            {}\n",
-                        aggregate_collect(
-                            *function,
-                            "values",
-                            &format!("expression_{expression}(&item_context)?")
-                        )
-                    )),
+                    body.push_str("        }\n");
+                    match arg {
+                        Some(arg) => body.push_str(&format!(
+                            "        let arg = Some(expression_{arg}(context)?);\n"
+                        )),
+                        None => body.push_str("        let arg = None;\n"),
+                    }
+                    body.push_str(&format!(
+                        "        aggregate(AggregateFunction::{}, &values, arg)\n    }}",
+                        aggregate_function_name(*function)
+                    ));
+                    body
                 }
-                body.push_str("        }\n");
-                match arg {
-                    Some(arg) => body.push_str(&format!(
-                        "        let arg = Some(expression_{arg}(context)?);\n"
-                    )),
-                    None => body.push_str("        let arg = None;\n"),
-                }
-                body.push_str(&format!(
-                    "        aggregate(AggregateFunction::{}, &values, arg)\n    }}",
-                    aggregate_function_name(*function)
-                ));
-                body
             }
             Expression::JoinAggregate {
                 function,

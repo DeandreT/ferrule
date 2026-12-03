@@ -4,6 +4,7 @@ use crate::{RuntimeError, Value, iteration::compare_int_float};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AggregateFunction {
     Count,
+    ArrayCount,
     Sum,
     Avg,
     Min,
@@ -95,6 +96,11 @@ pub fn aggregate(
             Ok(Value::decimal(total))
         }
         AggregateFunction::Count => Ok(Value::Int(values.len() as i64)),
+        AggregateFunction::ArrayCount => Err(crate::FunctionError::InvalidArgument {
+            function: "array_count",
+            message: "is only supported on direct collection aggregates",
+        }
+        .into()),
         AggregateFunction::Sum => {
             let numbers = numeric_values(function, values)?;
             if numbers.iter().all(|number| number.is_int()) {
