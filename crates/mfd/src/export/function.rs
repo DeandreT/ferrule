@@ -4,6 +4,7 @@ use mapping::AggregateOp;
 pub(super) fn aggregate_component_name(op: AggregateOp) -> &'static str {
     match op {
         AggregateOp::Count => "count",
+        AggregateOp::ArrayCount => "array-count",
         AggregateOp::Sum => "sum",
         AggregateOp::DecimalSum => "decimal-sum",
         AggregateOp::LastPresentText => "last-present-text",

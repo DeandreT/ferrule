@@ -170,12 +170,6 @@ pub(super) struct FilterRegistration {
     raw: Option<RawOwner>,
     slot: usize,
 }
-#[derive(Clone, Copy, Debug)]
-pub(super) struct GroupClaim {
-    slot: usize,
-    key: u32,
-    raw: Option<RawOwner>,
-}
 
 #[derive(Debug)]
 pub(in crate::import) struct Routing {
@@ -184,7 +178,6 @@ pub(in crate::import) struct Routing {
     links: Buffer<(Key, Key)>,
     counts: Buffer<CountRegistration>,
     filters: Buffer<FilterRegistration>,
-    groups: Buffer<GroupClaim>,
     uncertain_ports: Buffer<u32>,
     unknown_edge: bool,
     frozen: bool,
@@ -322,7 +315,6 @@ impl Routing {
             links: Buffer::new(),
             counts: Buffer::new(),
             filters: Buffer::new(),
-            groups: Buffer::new(),
             uncertain_ports: Buffer::new(),
             unknown_edge: false,
             frozen: false,
@@ -700,9 +692,7 @@ pub(in crate::import) fn finish(
     let mut safe = Buffer::new();
     for i in 0..state.filters.0.len() {
         let filter = state.filters.0[i];
-        if state.ordinary_group_filter(filter.slot, n)?
-            || state.variable_input_filter(filter.slot, n)?
-        {
+        if state.variable_input_filter(filter.slot, n)? {
             safe.push(filter.slot, &mut state.ledger)?;
         } else {
             starts.push(Key::Registered(1, filter.slot), &mut state.ledger)?;
@@ -787,8 +777,6 @@ pub(in crate::import) fn finish(
     state.counts.0.shrink_to_fit();
     state.filters.0.clear();
     state.filters.0.shrink_to_fit();
-    state.groups.0.clear();
-    state.groups.0.shrink_to_fit();
     state.uncertain_ports.0.clear();
     state.uncertain_ports.0.shrink_to_fit();
     state.publish();
@@ -873,98 +861,6 @@ impl Routing {
             }
         }
         Ok(consumed)
-    }
-    fn ordinary_group_filter(&mut self, slot: usize, n: &Normalized<'_>) -> Result<bool, String> {
-        self.ledger.work(4)?;
-        let Some(function) = n.functions.get(slot) else {
-            return Ok(false);
-        };
-        let Some(input) = function.inputs.first().copied().flatten() else {
-            return Ok(false);
-        };
-        let mut feed = None;
-        for &(from, to) in &self.links.0 {
-            self.ledger.work(1)?;
-            if to == Key::Port(input)
-                && let Key::Port(from) = from
-            {
-                if feed.is_some_and(|feed| feed != from) {
-                    return Ok(false);
-                }
-                feed = Some(from);
-            }
-        }
-        let Some(feed) = feed else {
-            return Ok(false);
-        };
-        for i in 0..self.groups.0.len() {
-            self.ledger.work(1)?;
-            let group = self.groups.0[i];
-            if group.key != feed {
-                continue;
-            }
-            self.ledger.lookup(self.owners.0.len())?;
-            let Some(raw) = group
-                .raw
-                .and_then(|owner| self.owners.0.binary_search_by_key(&owner, |o| o.raw).ok())
-            else {
-                continue;
-            };
-            let source = &n.schemas[group.slot];
-            self.ledger
-                .lookup(self.ledger.dimensions.pins + self.ledger.dimensions.registered)?;
-            self.ledger
-                .lookup(self.ledger.dimensions.pins + self.ledger.dimensions.registered)?;
-            if !(source.format == ComponentFormat::Json || source.is_variable)
-                || !source.unambiguous_declared_output(feed)
-            {
-                continue;
-            }
-            self.ledger.lookup(source.ports.len())?;
-            let Some(path) = source.ports.get(&feed) else {
-                continue;
-            };
-            let mut node = &source.schema;
-            let mut valid = true;
-            for segment in path {
-                let SchemaKind::Group { children, .. } = &node.kind else {
-                    valid = false;
-                    break;
-                };
-                let mut selected = None;
-                for child in children {
-                    self.ledger
-                        .extend_registered(1, child.name.len() + segment.len())?;
-                    self.ledger.text(child.name.len() + segment.len())?;
-                    if child.name == *segment {
-                        if selected.is_some() {
-                            valid = false;
-                        }
-                        selected = Some(child);
-                    }
-                }
-                let Some(child) = selected else {
-                    valid = false;
-                    break;
-                };
-                node = child;
-            }
-            if !valid || !matches!(node.kind, SchemaKind::Group { .. }) {
-                continue;
-            }
-            for &(from, to) in &self.links.0 {
-                self.ledger.work(1)?;
-                if to == Key::Port(feed)
-                    && matches!(from, Key::Raw(_) | Key::Registered(_, _))
-                    && from != Key::Raw(raw)
-                    && from != Key::Registered(0, group.slot)
-                {
-                    return Ok(false);
-                }
-            }
-            return Ok(true);
-        }
-        Ok(false)
     }
 }
 
@@ -1117,7 +1013,6 @@ fn publish_routing(state: &Routing) {
                 + state.owners.0.capacity()
                 + state.counts.0.capacity()
                 + state.filters.0.capacity()
-                + state.groups.0.capacity()
                 + state.uncertain_ports.0.capacity(),
         })
     });

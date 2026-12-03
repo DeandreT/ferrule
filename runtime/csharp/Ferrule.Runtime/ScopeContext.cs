@@ -445,9 +445,126 @@ public sealed partial class ScopeContext
             new List<string>(),
             new List<FerruleInstance>(),
             new List<CollectionIdentity>(),
-            output
+            output,
+            skipNullContainers: true
         );
         return new ReadOnlyCollection<ScopeContext>(output);
+    }
+
+    /// <summary>
+    /// Counts present repeated containers (<see cref="FerruleRepeated"/>) at <paramref name="path"/>.
+    /// An empty or non-empty array contributes 1; missing or null containers contribute 0.
+    /// </summary>
+    public long CountPresentArrays(params string[] path) =>
+        CountPresentArrays((IReadOnlyList<string>)path);
+
+    public long CountPresentArrays(IReadOnlyList<string> path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ValidatePath(path);
+        if (path.Count == 0)
+        {
+            for (var index = _frames.Count - 1; index >= 0; index--)
+            {
+                if (_frames[index] is FerruleRepeated)
+                {
+                    return 1L;
+                }
+            }
+            return 0L;
+        }
+
+        var cursor = 0;
+        var matchedFrame = false;
+        FerruleInstance? activeOwner = null;
+        for (var index = 0; index < _collections.Count; index++)
+        {
+            var identity = _collections[index];
+            var collection = identity.Path;
+            if (collection.Count == 0 || collection.Count >= path.Count)
+            {
+                continue;
+            }
+            if (MatchesCollectionAt(path, cursor, collection))
+            {
+                cursor += collection.Count;
+                matchedFrame = true;
+                activeOwner = identity.Item;
+            }
+            else if (collection.Count > cursor && MatchesCollectionAt(path, 0, collection))
+            {
+                cursor = collection.Count;
+                matchedFrame = true;
+                activeOwner = identity.Item;
+            }
+        }
+
+        if (matchedFrame)
+        {
+            return activeOwner is null ? 0L : CountPresentArraysFrom(activeOwner, path, cursor);
+        }
+
+        var baseInstance = FindAggregateBase(path);
+        return baseInstance is null ? 0L : CountPresentArraysFrom(baseInstance, path, 0);
+    }
+
+    private static bool MatchesCollectionAt(
+        IReadOnlyList<string> path,
+        int offset,
+        IReadOnlyList<string> collection
+    )
+    {
+        if (offset + collection.Count >= path.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < collection.Count; i++)
+        {
+            if (!string.Equals(path[offset + i], collection[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static long CountPresentArraysFrom(
+        FerruleInstance current,
+        IReadOnlyList<string> path,
+        int pathIndex
+    )
+    {
+        if (pathIndex == path.Count)
+        {
+            return current is FerruleRepeated ? 1L : 0L;
+        }
+        if (current is FerruleRepeated repeated)
+        {
+            var total = 0L;
+            for (var i = 0; i < repeated.Items.Count; i++)
+            {
+                total += CountPresentArraysFrom(repeated.Items[i], path, pathIndex);
+            }
+            return total;
+        }
+        if (current is FerruleDocumentSet documents)
+        {
+            var total = 0L;
+            for (var i = 0; i < documents.Documents.Count; i++)
+            {
+                total += CountPresentArraysFrom(documents.Documents[i].Value, path, pathIndex);
+            }
+            return total;
+        }
+        if (current is FerruleGroup && TryGetField(current, path[pathIndex], out var next))
+        {
+            if (pathIndex + 1 == path.Count)
+            {
+                return next is FerruleRepeated ? 1L : 0L;
+            }
+            return CountPresentArraysFrom(next, path, pathIndex + 1);
+        }
+        return 0L;
     }
 
     /// <summary>
@@ -1023,7 +1140,8 @@ public sealed partial class ScopeContext
         List<FerruleInstance> frames,
         List<CollectionIdentity> collections,
         ICollection<ScopeContext> output,
-        BasicWalkObserver? observed = null
+        BasicWalkObserver? observed = null,
+        bool skipNullContainers = false
     )
     {
         observed?.Enter(current, pathIndex, prefix, frames.Count, collections.Count);
@@ -1042,7 +1160,17 @@ public sealed partial class ScopeContext
                         collections,
                         observed: observed
                     );
-                    Walk(item, path, pathIndex, prefix, frames, collections, output, observed);
+                    Walk(
+                        item,
+                        path,
+                        pathIndex,
+                        prefix,
+                        frames,
+                        collections,
+                        output,
+                        observed,
+                        skipNullContainers
+                    );
                     PopCollection(frames, collections, observed);
                 }
                 return;
@@ -1120,7 +1248,8 @@ public sealed partial class ScopeContext
                         frames,
                         collections,
                         output,
-                        observed
+                        observed,
+                        skipNullContainers
                     );
                     PopCollection(frames, collections, observed);
                 }
@@ -1147,6 +1276,15 @@ public sealed partial class ScopeContext
                 }
 
                 observed?.ConsumedField(path[pathIndex], next);
+
+                if (
+                    skipNullContainers
+                    && next is FerruleScalar scalarNext
+                    && scalarNext.Value.Kind is FerruleValueKind.Null or FerruleValueKind.JsonNull
+                )
+                {
+                    return;
+                }
 
                 if (next is FerruleRepeated repeatedField)
                 {
@@ -1175,7 +1313,8 @@ public sealed partial class ScopeContext
                                 frames,
                                 collections,
                                 output,
-                                observed
+                                observed,
+                                skipNullContainers
                             );
                         }
                         PopCollection(frames, collections, observed);
@@ -1183,7 +1322,17 @@ public sealed partial class ScopeContext
                     return;
                 }
 
-                Walk(next, path, pathIndex + 1, nextPrefix, frames, collections, output, observed);
+                Walk(
+                    next,
+                    path,
+                    pathIndex + 1,
+                    nextPrefix,
+                    frames,
+                    collections,
+                    output,
+                    observed,
+                    skipNullContainers
+                );
             }
             finally
             {

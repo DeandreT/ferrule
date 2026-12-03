@@ -520,7 +520,8 @@ mod tests {
                 AGGREGATE.permits(&expression),
                 !matches!(
                     function,
-                    crate::AggregateFunction::LastPresentText
+                    crate::AggregateFunction::ArrayCount
+                        | crate::AggregateFunction::LastPresentText
                         | crate::AggregateFunction::LastDistinctText
                 )
             );

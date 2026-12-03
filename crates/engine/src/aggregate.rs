@@ -84,6 +84,11 @@ pub(crate) fn aggregate(
             Ok(Value::decimal(total))
         }
         AggregateOp::Count => Ok(Value::Int(item_count as i64)),
+        AggregateOp::ArrayCount => Err(functions::FunctionError::InvalidArgument {
+            function: "array_count",
+            message: "is only supported on direct collection aggregates",
+        }
+        .into()),
         AggregateOp::Sum => {
             let numbers = numeric_values(function, values)?;
             if numbers.iter().all(|number| number.is_int()) {

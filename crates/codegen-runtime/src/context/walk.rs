@@ -122,11 +122,11 @@ impl<'a> ScopeContext<'a> {
             } else {
                 &[]
             };
-            walk_source_frames(base.instance, path, prefix, &[])
+            walk_source_frames_with_null_policy(base.instance, path, prefix, &[], true)
         } else if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            walk_source_frames(input, rest, &[(*name).to_string()], &[])
+            walk_source_frames_with_null_policy(input, rest, &[(*name).to_string()], &[], true)
         } else {
             Vec::new()
         };
@@ -135,6 +135,66 @@ impl<'a> ScopeContext<'a> {
             .into_iter()
             .map(|extension| self.extend(extension))
             .collect()
+    }
+
+    /// Counts present repeated containers (`Instance::Repeated`) at `path`.
+    /// An empty or non-empty array contributes 1; missing or null containers contribute 0.
+    pub fn count_present_arrays(&self, path: &[&str]) -> i64 {
+        if path.is_empty() {
+            return i64::from(
+                self.frames
+                    .iter()
+                    .rev()
+                    .any(|frame| matches!(frame.instance, Instance::Repeated(_))),
+            );
+        }
+        let mut cursor = 0usize;
+        let mut matched_frame = false;
+        let mut active_owner: Option<&Instance> = None;
+        for frame in &self.frames {
+            let Some(collection) = frame.collection.as_ref().map(CollectionIdentity::path) else {
+                continue;
+            };
+            if collection.is_empty() || collection.len() >= path.len() {
+                continue;
+            }
+            let matches_at = |offset: usize| {
+                offset + collection.len() < path.len()
+                    && collection
+                        .iter()
+                        .zip(&path[offset..])
+                        .all(|(left, right)| left == right)
+            };
+            if matches_at(cursor) {
+                cursor += collection.len();
+                matched_frame = true;
+                active_owner = Some(frame.instance);
+            } else if collection.len() > cursor && matches_at(0) {
+                cursor = collection.len();
+                matched_frame = true;
+                active_owner = Some(frame.instance);
+            }
+        }
+        let (base, suffix) = if matched_frame {
+            let Some(owner) = active_owner else {
+                return 0;
+            };
+            (owner, &path[cursor..])
+        } else if let Some(frame) = self
+            .frames
+            .iter()
+            .rev()
+            .find(|frame| frame.instance.field(path[0]).is_some())
+        {
+            (frame.instance, path)
+        } else if let Some((name, rest)) = path.split_first()
+            && let Some(input) = self.named_input(name)
+        {
+            return count_present_arrays_from(input, rest);
+        } else {
+            return 0;
+        };
+        count_present_arrays_from(base, suffix)
     }
 
     /// Enumerates collection-find candidates with the interpreter's strict
@@ -271,11 +331,43 @@ fn visit_lookup_items<'a>(current: &'a Instance, path: &[&str], output: &mut Vec
     }
 }
 
+fn count_present_arrays_from(current: &Instance, path: &[&str]) -> i64 {
+    let Some((segment, rest)) = path.split_first() else {
+        return i64::from(matches!(current, Instance::Repeated(_)));
+    };
+    match current {
+        Instance::Repeated(items) => items
+            .iter()
+            .map(|item| count_present_arrays_from(item, path))
+            .sum(),
+        Instance::DocumentSet(documents) => documents
+            .iter()
+            .map(|doc| count_present_arrays_from(doc.value(), path))
+            .sum(),
+        Instance::Group(_) => match current.field(segment) {
+            Some(next) if rest.is_empty() => i64::from(matches!(next, Instance::Repeated(_))),
+            Some(next) => count_present_arrays_from(next, rest),
+            None => 0,
+        },
+        Instance::Scalar(_) | Instance::MappedSequence(_) => 0,
+    }
+}
+
 fn walk_source_frames<'a>(
     base: &'a Instance,
     path: &[&str],
     prefix: &[String],
     acc: &[ScopeFrame<'a>],
+) -> Vec<Vec<ScopeFrame<'a>>> {
+    walk_source_frames_with_null_policy(base, path, prefix, acc, false)
+}
+
+fn walk_source_frames_with_null_policy<'a>(
+    base: &'a Instance,
+    path: &[&str],
+    prefix: &[String],
+    acc: &[ScopeFrame<'a>],
+    skip_null_containers: bool,
 ) -> Vec<Vec<ScopeFrame<'a>>> {
     if !path.is_empty()
         && let Instance::Repeated(items) = base
@@ -292,7 +384,7 @@ fn walk_source_frames<'a>(
                         index: index + 1,
                     },
                 ));
-                walk_source_frames(item, path, prefix, &next)
+                walk_source_frames_with_null_policy(item, path, prefix, &next, skip_null_containers)
             })
             .collect();
     }
@@ -357,7 +449,13 @@ fn walk_source_frames<'a>(
                             },
                             document.source_path(),
                         ));
-                        walk_source_frames(document.value(), path, prefix, &next)
+                        walk_source_frames_with_null_policy(
+                            document.value(),
+                            path,
+                            prefix,
+                            &next,
+                            skip_null_containers,
+                        )
                     })
                     .collect();
             }
@@ -366,6 +464,11 @@ fn walk_source_frames<'a>(
             collection_path.push((*segment).to_string());
             match base.field(segment) {
                 None => Vec::new(),
+                Some(Instance::Scalar(Value::Null | Value::JsonNull(_)))
+                    if skip_null_containers =>
+                {
+                    Vec::new()
+                }
                 Some(Instance::Repeated(items)) => items
                     .iter()
                     .enumerate()
@@ -381,11 +484,23 @@ fn walk_source_frames<'a>(
                         if rest.is_empty() {
                             vec![next]
                         } else {
-                            walk_source_frames(item, rest, &collection_path, &next)
+                            walk_source_frames_with_null_policy(
+                                item,
+                                rest,
+                                &collection_path,
+                                &next,
+                                skip_null_containers,
+                            )
                         }
                     })
                     .collect(),
-                Some(other) => walk_source_frames(other, rest, &collection_path, acc),
+                Some(other) => walk_source_frames_with_null_policy(
+                    other,
+                    rest,
+                    &collection_path,
+                    acc,
+                    skip_null_containers,
+                ),
             }
         }
     }

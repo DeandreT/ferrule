@@ -187,15 +187,18 @@ pub(super) fn validate_text_selection_operations(project: &Project) -> Result<()
             if matches!(
                 value,
                 mapping::Node::Aggregate {
-                    function: mapping::AggregateOp::LastPresentText
+                    function: mapping::AggregateOp::ArrayCount
+                        | mapping::AggregateOp::LastPresentText
                         | mapping::AggregateOp::LastDistinctText,
                     ..
                 } | mapping::Node::SequenceAggregate {
-                    function: mapping::AggregateOp::LastPresentText
+                    function: mapping::AggregateOp::ArrayCount
+                        | mapping::AggregateOp::LastPresentText
                         | mapping::AggregateOp::LastDistinctText,
                     ..
                 } | mapping::Node::JoinAggregate {
-                    function: mapping::AggregateOp::LastPresentText
+                    function: mapping::AggregateOp::ArrayCount
+                        | mapping::AggregateOp::LastPresentText
                         | mapping::AggregateOp::LastDistinctText,
                     ..
                 }

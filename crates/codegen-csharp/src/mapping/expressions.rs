@@ -809,40 +809,48 @@ pub(super) fn render_expression(
             value,
             arg,
         } => {
-            let collect = aggregate_collect_prefix(*function, &format!("values_{node}"));
-            output.push_str("\n    {\n");
-            output.push_str(&format!(
-                "        var items_{node} = context.AggregateItems("
-            ));
-            render_path(collection, output);
-            output.push_str(&format!(
-                ");\n        var values_{node} = new global::System.Collections.Generic.List<global::Ferrule.Runtime.FerruleValue>(items_{node}.Count);\n        foreach (var item_context_{node} in items_{node})\n        {{\n"
-            ));
-            match value {
-                AggregateValue::Path(path) => {
-                    output.push_str(&format!(
-                        "            {collect}item_context_{node}.AggregateCurrentScalar("
-                    ));
-                    render_path(path, output);
-                    output.push_str("));\n");
+            if *function == AggregateFunction::ArrayCount {
+                output.push_str(
+                    "\n    {\n        return global::Ferrule.Runtime.FerruleValue.FromInt64(context.CountPresentArrays(",
+                );
+                render_path(collection, output);
+                output.push_str("));\n    }\n");
+            } else {
+                let collect = aggregate_collect_prefix(*function, &format!("values_{node}"));
+                output.push_str("\n    {\n");
+                output.push_str(&format!(
+                    "        var items_{node} = context.AggregateItems("
+                ));
+                render_path(collection, output);
+                output.push_str(&format!(
+                    ");\n        var values_{node} = new global::System.Collections.Generic.List<global::Ferrule.Runtime.FerruleValue>(items_{node}.Count);\n        foreach (var item_context_{node} in items_{node})\n        {{\n"
+                ));
+                match value {
+                    AggregateValue::Path(path) => {
+                        output.push_str(&format!(
+                            "            {collect}item_context_{node}.AggregateCurrentScalar("
+                        ));
+                        render_path(path, output);
+                        output.push_str("));\n");
+                    }
+                    AggregateValue::Expression(expression) => output.push_str(&format!(
+                        "            {collect}Node_{expression}(item_context_{node}));\n"
+                    )),
                 }
-                AggregateValue::Expression(expression) => output.push_str(&format!(
-                    "            {collect}Node_{expression}(item_context_{node}));\n"
-                )),
+                output.push_str("        }\n");
+                match arg {
+                    Some(arg) => output.push_str(&format!(
+                        "        global::Ferrule.Runtime.FerruleValue? argument_{node} = Node_{arg}(context);\n"
+                    )),
+                    None => output.push_str(&format!(
+                        "        global::Ferrule.Runtime.FerruleValue? argument_{node} = null;\n"
+                    )),
+                }
+                output.push_str(&format!(
+                    "        return global::Ferrule.Runtime.FerruleAggregates.Apply(\n            global::Ferrule.Runtime.FerruleAggregateOperation.{}, values_{node}, argument_{node});\n    }}\n",
+                    aggregate_function_name(*function)
+                ));
             }
-            output.push_str("        }\n");
-            match arg {
-                Some(arg) => output.push_str(&format!(
-                    "        global::Ferrule.Runtime.FerruleValue? argument_{node} = Node_{arg}(context);\n"
-                )),
-                None => output.push_str(&format!(
-                    "        global::Ferrule.Runtime.FerruleValue? argument_{node} = null;\n"
-                )),
-            }
-            output.push_str(&format!(
-                "        return global::Ferrule.Runtime.FerruleAggregates.Apply(\n            global::Ferrule.Runtime.FerruleAggregateOperation.{}, values_{node}, argument_{node});\n    }}\n",
-                aggregate_function_name(*function)
-            ));
         }
         Expression::JoinAggregate {
             function,

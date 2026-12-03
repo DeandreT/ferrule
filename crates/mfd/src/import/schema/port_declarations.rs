@@ -8,6 +8,13 @@ enum JsonPortRole {
     ArrayObjectFrame,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::import) enum JsonArrayRole {
+    Array,
+    Item,
+    ItemObject,
+}
+
 /// Declaration facts for bounded proofs. Ordinary port normalization is unchanged.
 #[derive(Default)]
 pub(in crate::import) struct PortDeclarations {
@@ -17,6 +24,7 @@ pub(in crate::import) struct PortDeclarations {
     ambiguous_paths: BTreeMap<u32, Vec<Vec<String>>>,
     unlowered: BTreeSet<u32>,
     json_roles: BTreeMap<u32, Option<JsonPortRole>>,
+    json_array_roles: BTreeMap<u32, Option<JsonArrayRole>>,
     terminal_json_item: bool,
     complete_x12_config: bool,
     occurrence: Option<super::occurrence_provenance::RawOccurrenceOwner>,
@@ -39,6 +47,10 @@ impl PortDeclarations {
 
     pub(in crate::import) fn json_array_object_frame(&self, key: u32) -> bool {
         self.json_roles.get(&key) == Some(&Some(JsonPortRole::ArrayObjectFrame))
+    }
+
+    pub(in crate::import) fn json_array_role(&self, key: u32) -> Option<JsonArrayRole> {
+        self.json_array_roles.get(&key).copied().flatten()
     }
 
     pub(in crate::import) fn terminal_json_item(&self) -> bool {
@@ -129,6 +141,16 @@ impl<'doc, 'input> PortDeclarationCensus<'doc, 'input> {
                     }
                 })
                 .or_insert(role);
+            let array_role = json_array_role(entry);
+            self.facts
+                .json_array_roles
+                .entry(key)
+                .and_modify(|previous| {
+                    if *previous != array_role {
+                        *previous = None;
+                    }
+                })
+                .or_insert(array_role);
             match direction {
                 Direction::Input => self.facts.inputs.insert(key),
                 Direction::Output => self.facts.outputs.insert(key),
@@ -271,6 +293,46 @@ fn json_port_role(entry: roxmltree::Node<'_, '_>) -> Option<JsonPortRole> {
     };
     (ordinary_json_object_item(object) && entry_children(object.parent()?).len() == 1)
         .then_some(JsonPortRole::ArrayObjectFrame)
+}
+
+fn json_array_role(entry: roxmltree::Node<'_, '_>) -> Option<JsonArrayRole> {
+    if entry
+        .ancestors()
+        .any(|node| node.attribute("type") == Some("json-subtype"))
+    {
+        return None;
+    }
+    let parent = entry.parent()?;
+    if entry.attribute("name") == Some("array")
+        && entry.attribute("type").is_none()
+        && parent.has_tag_name("entry")
+        && (parent.attribute("type") == Some("json-property")
+            || parent.attribute("name") == Some("root") && parent.attribute("type").is_none())
+    {
+        return Some(JsonArrayRole::Array);
+    }
+    if entry.attribute("name") == Some("item")
+        && entry.attribute("type") == Some("json-item")
+        && parent.has_tag_name("entry")
+        && parent.attribute("name") == Some("array")
+        && parent.attribute("type").is_none()
+    {
+        return Some(JsonArrayRole::Item);
+    }
+    if entry.attribute("name") == Some("object")
+        && entry.attribute("type").is_none()
+        && parent.has_tag_name("entry")
+        && parent.attribute("name") == Some("item")
+        && parent.attribute("type") == Some("json-item")
+        && parent.parent().is_some_and(|grandparent| {
+            grandparent.has_tag_name("entry")
+                && grandparent.attribute("name") == Some("array")
+                && grandparent.attribute("type").is_none()
+        })
+    {
+        return Some(JsonArrayRole::ItemObject);
+    }
+    None
 }
 
 fn same_raw_role(

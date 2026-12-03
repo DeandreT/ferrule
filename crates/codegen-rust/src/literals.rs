@@ -26,6 +26,7 @@ pub(super) fn aggregate_collect(
 pub(super) const fn aggregate_function_name(function: AggregateFunction) -> &'static str {
     match function {
         AggregateFunction::Count => "Count",
+        AggregateFunction::ArrayCount => "ArrayCount",
         AggregateFunction::Sum => "Sum",
         AggregateFunction::DecimalSum => "DecimalSum",
         AggregateFunction::LastPresentText => "LastPresentText",
