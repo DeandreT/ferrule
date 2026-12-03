@@ -1,9 +1,11 @@
 use ir::Value;
 
+#[cfg(feature = "flextext-projections")]
+use super::flextext;
 use super::{
     FunctionError, casing,
     catalog::{BuiltinDefinition, BuiltinId},
-    datetime, datetime_add, decimal, filepath, flextext, format_number, json,
+    datetime, datetime_add, decimal, filepath, format_number, json,
     scalar::text as scalar_text,
 };
 
@@ -119,11 +121,29 @@ pub(super) fn call_builtin(
         BuiltinId::IsXmlNil => is_xml_nil(args),
         BuiltinId::Isbn10ToIsbn13 => isbn::isbn10_to_isbn13(args),
         BuiltinId::JsonSerializeObject => json::serialize_object(args),
+        #[cfg(feature = "json-projections")]
         BuiltinId::JsonParseField => json::parse_field(args),
+        #[cfg(feature = "json-projections")]
         BuiltinId::JsonParseObjectExists => json::object_exists(args),
+        #[cfg(feature = "json-projections")]
         BuiltinId::JsonParseArrayLength => json::array_length(args),
+        #[cfg(feature = "json-projections")]
         BuiltinId::JsonParseArrayField => json::array_field(args),
+        #[cfg(not(feature = "json-projections"))]
+        BuiltinId::JsonParseField
+        | BuiltinId::JsonParseObjectExists
+        | BuiltinId::JsonParseArrayLength
+        | BuiltinId::JsonParseArrayField => Err(FunctionError::InvalidArgument {
+            function: builtin.native_name,
+            message: "JSON projection builtins require the `json-projections` feature",
+        }),
+        #[cfg(feature = "flextext-projections")]
         BuiltinId::FlextextParseField => flextext::parse_field(args),
+        #[cfg(not(feature = "flextext-projections"))]
+        BuiltinId::FlextextParseField => Err(FunctionError::InvalidArgument {
+            function: builtin.native_name,
+            message: "FlexText projection builtins require the `flextext-projections` feature",
+        }),
     }
 }
 

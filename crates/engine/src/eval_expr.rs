@@ -20,16 +20,18 @@ use crate::sequence::{eval_sequence_aggregate, eval_sequence_exists, eval_sequen
 use crate::source_iteration::{PositionFrame, WalkExtension, walk_aggregate};
 use crate::trace::{TraceSink, record_node_input_value, record_node_value};
 use crate::user_function;
-use crate::{DebugHook, EngineError, ExecutionPurpose};
+use crate::{DebugHook, EngineError, ExecutionPurpose, XmlSerializeOptions, XmlSerializer};
 
 #[derive(Clone, Copy)]
 pub(crate) struct EvalProgram<'a> {
+    #[cfg(any(feature = "json-projections", test))]
     json_projections: Option<&'a RefCell<functions::JsonArrayProjections>>,
     pub(crate) invocation_counters: Option<&'a RefCell<functions::InvocationCounters>>,
     pub(crate) graph: &'a Graph,
     pub(crate) user_functions: &'a BTreeMap<FunctionId, UserFunction>,
     pub(crate) trace_sink: Option<&'a dyn TraceSink>,
     pub(crate) debug_hook: Option<&'a dyn DebugHook>,
+    xml_serializer: Option<&'a dyn XmlSerializer>,
     pub(crate) first_failure_reported: &'a Cell<bool>,
     purpose: ExecutionPurpose,
     primary_source: Option<&'a Instance>,
@@ -53,12 +55,14 @@ impl<'a> EvalProgram<'a> {
         first_failure_reported: &'a Cell<bool>,
     ) -> Self {
         Self {
+            #[cfg(any(feature = "json-projections", test))]
             json_projections: None,
             invocation_counters: None,
             graph,
             user_functions,
             trace_sink,
             debug_hook: None,
+            xml_serializer: None,
             first_failure_reported,
             purpose: ExecutionPurpose::Run,
             primary_source: None,
@@ -91,6 +95,7 @@ impl<'a> EvalProgram<'a> {
         self
     }
 
+    #[cfg(any(feature = "json-projections", test))]
     pub(crate) fn with_json_projections(
         mut self,
         projections: &'a RefCell<functions::JsonArrayProjections>,
@@ -101,6 +106,11 @@ impl<'a> EvalProgram<'a> {
 
     pub(crate) fn with_debug_hook(mut self, hook: Option<&'a dyn DebugHook>) -> Self {
         self.debug_hook = hook;
+        self
+    }
+
+    pub(crate) fn with_xml_serializer(mut self, serializer: Option<&'a dyn XmlSerializer>) -> Self {
+        self.xml_serializer = serializer;
         self
     }
 
@@ -217,8 +227,9 @@ pub(crate) fn eval_expr(
     result
 }
 
-/// Legacy and owned serializers share one writer and its failure category.
+/// Legacy and owned serializers share one host-injected writer and its failure category.
 fn serialize_xml(
+    program: EvalProgram<'_>,
     node: NodeId,
     schema: &ir::SchemaNode,
     instance: &Instance,
@@ -226,19 +237,18 @@ fn serialize_xml(
     indent: bool,
     namespace: Option<&str>,
 ) -> Result<Value, EngineError> {
-    let options = format_xml::XmlWriteOptions {
-        scalar_output: None,
+    let serializer = program
+        .xml_serializer
+        .ok_or(EngineError::MissingXmlSerializer { node })?;
+    let options = XmlSerializeOptions {
         declaration,
         indent,
-        default_namespace: namespace.map(str::to_owned),
-        schema_hints: None,
+        default_namespace: namespace,
     };
-    format_xml::to_string_with_options(schema, instance, &options)
+    serializer
+        .serialize_xml(schema, instance, options)
         .map(Value::String)
-        .map_err(|error| EngineError::XmlSerialization {
-            node,
-            message: error.to_string(),
-        })
+        .map_err(|message| EngineError::XmlSerialization { node, message })
 }
 
 /// Owned element reads report the same typed categories as owned fields.
@@ -614,6 +624,7 @@ fn eval_expr_inner(
                     in_progress,
                 )?);
             }
+            #[cfg(any(feature = "json-projections", test))]
             if let Some(projections) = program.json_projections
                 && matches!(
                     function.as_str(),
@@ -624,17 +635,16 @@ fn eval_expr_inner(
                 )
                 && let [source, ..] = args.as_slice()
             {
-                projections
+                return projections
                     .borrow_mut()
                     .call(
                         functions::JsonProjectionOwner { source: *source },
                         function,
                         &values,
                     )
-                    .map_err(EngineError::from)
-            } else {
-                functions::call(function, &values).map_err(EngineError::from)
+                    .map_err(EngineError::from);
             }
+            functions::call(function, &values).map_err(EngineError::from)
         }
         Node::UserFunctionCall { function, args } => {
             let mut values = Vec::with_capacity(args.len());
@@ -839,6 +849,7 @@ fn eval_expr_inner(
                 EngineError::MissingSourceField(display.join("/"))
             })?;
             serialize_xml(
+                program,
                 node_id,
                 schema,
                 instance,
@@ -871,6 +882,7 @@ fn eval_expr_inner(
                         })
                     })?;
                 serialize_xml(
+                    program,
                     node_id,
                     &serializer.schema,
                     instance,

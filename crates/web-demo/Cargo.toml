@@ -9,7 +9,7 @@ description = "Browser playground for ferrule: the real mapping engine compiled 
 [dependencies]
 ir = { workspace = true }
 mapping = { workspace = true }
-engine = { workspace = true }
+engine = { workspace = true, features = ["json-projections"] }
 format-xml = { workspace = true }
 format-json = { workspace = true }
 format-csv = { workspace = true }

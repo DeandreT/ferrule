@@ -235,7 +235,7 @@ fn import_pipeline_resolved(
         main_mapping_path: Some(mapping_identity),
         stages,
     };
-    let issues = engine::validate_pipeline(&pipeline);
+    let issues = engine::validate_pipeline_with(&pipeline, crate::format_validators());
     if !issues.is_empty() {
         return Err(MfdError::UnsupportedImport(format!(
             "chained design does not form an executable pipeline: {}",

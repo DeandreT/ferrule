@@ -108,7 +108,16 @@ const MAX_PIPELINE_STAGES: usize = 1_024;
 
 /// Validate every mapping and input edge before executing any stage.
 pub fn validate_pipeline(pipeline: &Pipeline) -> Vec<PipelineValidationIssue> {
-    match plan_pipeline(pipeline) {
+    validate_pipeline_with(pipeline, crate::FormatValidationRegistry::empty())
+}
+
+/// Like [`validate_pipeline`], running host-supplied format validators on every
+/// stage project.
+pub fn validate_pipeline_with(
+    pipeline: &Pipeline,
+    validators: crate::FormatValidationRegistry<'_>,
+) -> Vec<PipelineValidationIssue> {
+    match plan_pipeline_with(pipeline, validators) {
         Ok(_) => Vec::new(),
         Err(issues) => issues,
     }
@@ -404,6 +413,13 @@ pub fn run_pipeline(
 }
 
 fn plan_pipeline(pipeline: &Pipeline) -> Result<Plan, Vec<PipelineValidationIssue>> {
+    plan_pipeline_with(pipeline, crate::FormatValidationRegistry::empty())
+}
+
+fn plan_pipeline_with(
+    pipeline: &Pipeline,
+    validators: crate::FormatValidationRegistry<'_>,
+) -> Result<Plan, Vec<PipelineValidationIssue>> {
     let mut issues = Vec::new();
     if let Some(path) = &pipeline.main_mapping_path
         && (path.is_empty() || path.contains('\0') || path.len() > 4096)
@@ -448,12 +464,16 @@ fn plan_pipeline(pipeline: &Pipeline) -> Result<Plan, Vec<PipelineValidationIssu
                 "mapping path must be nonempty, at most 4096 bytes, and contain no NUL",
             ));
         }
-        issues.extend(crate::validate(&stage.project).into_iter().map(|finding| {
-            issue(
-                Some(stage.id.clone()),
-                format!("{}: {}", finding.location, finding.message),
-            )
-        }));
+        issues.extend(
+            crate::validate_with(&stage.project, validators)
+                .into_iter()
+                .map(|finding| {
+                    issue(
+                        Some(stage.id.clone()),
+                        format!("{}: {}", finding.location, finding.message),
+                    )
+                }),
+        );
     }
 
     let mut builder = PlanBuilder {

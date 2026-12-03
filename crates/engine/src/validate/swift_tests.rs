@@ -1,11 +1,37 @@
 use super::tests::valid_project;
-use super::validate;
+use super::{
+    BoundarySide, BoundaryValidationContext, FormatValidationRegistry, FormatValidator,
+    ValidationIssue, validate_with,
+};
 use ir::{ScalarType, SchemaNode};
 use mapping::{
     Binding, EdiImpliedDecimal, FormatOptions, NamedTarget, Project, Scope, ScopeConstruction,
     SwiftCharset, SwiftFieldLayout, SwiftMessageLayout, SwiftMtDirection, SwiftMtLayout,
     SwiftMtMessageHeaders, SwiftMtOutputOptions, SwiftValueExpr,
 };
+
+struct TestEdiValidator;
+
+impl FormatValidator for TestEdiValidator {
+    fn validate_boundary(
+        &self,
+        context: &BoundaryValidationContext<'_>,
+        issues: &mut Vec<ValidationIssue>,
+    ) {
+        if let BoundarySide::Target(root) = context.side {
+            for message in
+                format_edi::swift::validate_target_options(context.schema, context.options, root)
+            {
+                issues.push(ValidationIssue::new(context.location, message));
+            }
+        }
+    }
+}
+
+pub(super) fn validate(project: &Project) -> Vec<ValidationIssue> {
+    static VALIDATORS: &[&dyn FormatValidator] = &[&TestEdiValidator];
+    validate_with(project, FormatValidationRegistry::new(VALIDATORS))
+}
 
 const BASIC: &str = "F01BANKBEBBAXXX0000000001";
 const INPUT_TAIL: &str = "BANKDEFFXXXXN";
@@ -322,6 +348,33 @@ fn swift_targets_refuse_json_tuple_frames() {
     let issues = issues_at(&project, "target format options");
     assert!(
         issues.iter().any(|message| message.contains("tuple frame")),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn format_validation_registry_delegates_adapter_checks_to_host_validators() {
+    let mut missing_headers = swift_project();
+    missing_headers.target_options.swift_mt_output = None;
+    // Without a host format validator, engine::validate stays format-adapter free.
+    assert!(
+        super::validate(&missing_headers).is_empty(),
+        "{:?}",
+        super::validate(&missing_headers)
+    );
+    // With the host EDI validator registered, format-edi checks run and inherit endpoint ownership.
+    let issues = validate(&missing_headers);
+    assert!(
+        issues.iter().any(|issue| {
+            issue.location == "target format options"
+                && issue
+                    .message
+                    .contains("no `swift_mt_output` message headers")
+                && issue.owner
+                    == Some(super::ValidationOwner::Endpoint(
+                        super::ValidationEndpoint::Target,
+                    ))
+        }),
         "{issues:?}"
     );
 }

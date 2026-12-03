@@ -127,6 +127,63 @@ pub fn validate_filled_fields(
     Ok(())
 }
 
+/// Validates a SWIFT MT target endpoint's layout, headers, schema, and filled
+/// field tags against the target scope tree, returning every refusal message.
+pub fn validate_target_options(
+    schema: &SchemaNode,
+    options: &FormatOptions,
+    root: &mapping::Scope,
+) -> Vec<String> {
+    let Some(layout) = &options.swift_mt else {
+        return Vec::new();
+    };
+    let mut issues = Vec::new();
+    if let Err(error) = validate_output(schema, options) {
+        issues.push(error.to_string());
+    }
+    let filled = FilledPaths::of(root);
+    if let Err(error) = validate_filled_fields(layout, |path| filled.fills(path)) {
+        issues.push(error.to_string());
+    }
+    issues
+}
+
+/// Target paths below `Message` that bindings and child scopes construct,
+/// used to decide which layout fields the mapping fills.
+struct FilledPaths(BTreeSet<Vec<String>>);
+
+impl FilledPaths {
+    fn of(root: &mapping::Scope) -> Self {
+        let mut filled = Self(BTreeSet::new());
+        for message in root
+            .children
+            .iter()
+            .filter(|scope| scope.target_field == MESSAGE)
+        {
+            filled.visit(message, &mut Vec::new());
+        }
+        filled
+    }
+
+    fn visit(&mut self, scope: &mapping::Scope, path: &mut Vec<String>) {
+        for binding in &scope.bindings {
+            path.push(binding.target_field.clone());
+            self.0.insert(path.clone());
+            path.pop();
+        }
+        for child in &scope.children {
+            path.push(child.target_field.clone());
+            self.0.insert(path.clone());
+            self.visit(child, path);
+            path.pop();
+        }
+    }
+
+    fn fills(&self, field: &[String]) -> bool {
+        self.0.iter().any(|path| path.starts_with(field))
+    }
+}
+
 fn configured(
     options: &FormatOptions,
 ) -> Result<(&SwiftMtLayout, &SwiftMtOutputOptions), EdiFormatError> {

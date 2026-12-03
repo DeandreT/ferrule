@@ -59,7 +59,9 @@ fn generated_xml_text_preserves_carriage_returns_and_matches_interpreter() -> Te
         })
         .to_string();
         let source = format_json::from_str(&input, &project.source)?;
-        let output = engine::run(&project, &source)?;
+        let execution =
+            engine::ExecutionContext::bare().with_xml_serializer(&cli::FormatXmlSerializer);
+        let output = engine::run_with_context(&project, &source, &execution)?;
         let Instance::Group(outputs) = &output else {
             panic!("expected XML string outputs");
         };
@@ -114,10 +116,12 @@ fn generated_xml_text_preserves_carriage_returns_and_matches_interpreter() -> Te
         })
         .to_string();
         let source = format_json::from_str(&input, &project.source)?;
+        let execution =
+            engine::ExecutionContext::bare().with_xml_serializer(&cli::FormatXmlSerializer);
         let Err(engine::EngineError::XmlSerialization {
             node: failed,
             message,
-        }) = engine::run(&project, &source)
+        }) = engine::run_with_context(&project, &source, &execution)
         else {
             panic!("expected an XML serialization failure for {input}");
         };

@@ -469,10 +469,18 @@ fn assert_creation(app: &FerruleApp, document: MappingDocument, mut expected: Pr
     assert!(app.diagnostics.is_empty());
 }
 
+fn run_outputs_with_xml(
+    project: &Project,
+    input: &Instance,
+) -> Result<engine::ExecutionOutputs, engine::EngineError> {
+    let context = engine::ExecutionContext::bare().with_xml_serializer(&cli::FormatXmlSerializer);
+    engine::run_outputs_with_sources_and_context(project, input, Vec::new(), &context)
+}
+
 fn assert_outputs(app: &FerruleApp, document: MappingDocument, expected: &str) {
     let input = input();
     let issues = engine::validate(&app.project);
-    let outputs = engine::run_outputs(&app.project, &input);
+    let outputs = run_outputs_with_xml(&app.project, &input);
     eprintln!(
         "XML serializer full original input={input:#?}, validation={issues:?}, outputs={outputs:#?}"
     );
@@ -826,7 +834,7 @@ fn xml_serializer_real_menu_refusals_and_created_node_keep_missing_lazy_and_writ
             group(vec![("Detail", group(vec![("Name", scalar("second"))]))]),
         ]),
     )]);
-    let repeated_result = engine::run_outputs(&nested.project, &repeated_input);
+    let repeated_result = run_outputs_with_xml(&nested.project, &repeated_input);
     eprintln!(
         "XML serializer full repeated descendants input={repeated_input:#?}, result={repeated_result:#?}"
     );
@@ -853,7 +861,7 @@ fn xml_serializer_real_menu_refusals_and_created_node_keep_missing_lazy_and_writ
     open_editor(&mut app, &context, MappingDocument::Main);
     choose_source(&mut app, &context, "Payload");
     scope_mut(&mut app.project, MappingDocument::Main).bindings[0].node = 1;
-    let missing = engine::run_outputs(&app.project, &group(Vec::new()));
+    let missing = run_outputs_with_xml(&app.project, &group(Vec::new()));
     eprintln!("XML serializer complete original absent element result={missing:#?}");
     assert!(
         matches!(missing, Err(engine::EngineError::MissingSourceField(ref path)) if path == "Payload")
@@ -866,7 +874,7 @@ fn xml_serializer_real_menu_refusals_and_created_node_keep_missing_lazy_and_writ
             ("Tag", Instance::Repeated(Vec::new())),
         ]),
     )]);
-    let error = engine::run_outputs(&app.project, &bad);
+    let error = run_outputs_with_xml(&app.project, &bad);
     eprintln!(
         "XML serializer complete original illegal XML character result={error:#?}, input={bad:#?}"
     );
@@ -890,7 +898,7 @@ fn xml_serializer_real_menu_refusals_and_created_node_keep_missing_lazy_and_writ
         },
     );
     lazy.root.bindings[0].node = 3;
-    let outcomes = engine::run_outputs(&lazy, &bad);
+    let outcomes = run_outputs_with_xml(&lazy, &bad);
     eprintln!("XML serializer full original unselected serialization branch={outcomes:#?}");
     let outputs = outcomes.unwrap();
     assert_eq!(outputs.primary, group(vec![("Value", scalar(PRESERVED))]));

@@ -8,19 +8,24 @@ description = "Built-in function library (string/math/date/aggregate/node-set) p
 
 [features]
 default = ["runtime"]
-runtime = ["dep:uuid", "dep:rand"]
-json-projection-instrumentation = ["runtime", "format-json/document-dom-instrumentation"]
+runtime = ["dep:uuid", "dep:rand", "dep:regex", "dep:serde_json"]
+json-projections = ["runtime", "dep:format-json"]
+flextext-projections = ["runtime", "dep:format-flextext", "dep:mapping"]
+format-projections = ["json-projections", "flextext-projections"]
+json-projection-instrumentation = ["json-projections", "format-json/document-dom-instrumentation"]
 
 [dependencies]
 ir = { workspace = true }
-format-json = { workspace = true }
-format-flextext = { workspace = true }
-mapping = { workspace = true }
-regex = { workspace = true }
-serde_json = { workspace = true }
+format-json = { workspace = true, optional = true }
+format-flextext = { workspace = true, optional = true }
+mapping = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 
 [dev-dependencies]
 format-json = { workspace = true, features = ["document-dom-instrumentation"] }
+format-flextext = { workspace = true }
+mapping = { workspace = true }

@@ -204,20 +204,46 @@ fn rows(values: &[(&str, Option<&str>)]) -> Instance {
     )
 }
 
+struct TestXmlSerializer;
+
+impl crate::XmlSerializer for TestXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &SchemaNode,
+        instance: &Instance,
+        options: crate::XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn run_with_xml(project: &Project, source: &Instance) -> Result<Instance, EngineError> {
+    let context = crate::ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    crate::run_with_context(project, source, &context)
+}
+
 fn run_ok(project: &Project, source: &Instance) -> Instance {
     assert!(validate(project).is_empty(), "{:?}", validate(project));
-    run(project, source).expect("owned XML fixture runs")
+    run_with_xml(project, source).expect("owned XML fixture runs")
 }
 
 fn assert_missing(project: &Project, source: &Instance, display: &str) {
     assert!(validate(project).is_empty(), "{:?}", validate(project));
     assert!(
         matches!(
-            run(project, source),
+            run_with_xml(project, source),
             Err(EngineError::MissingSourceField(ref missing)) if missing == display
         ),
         "{:?}",
-        run(project, source)
+        run_with_xml(project, source)
     );
 }
 

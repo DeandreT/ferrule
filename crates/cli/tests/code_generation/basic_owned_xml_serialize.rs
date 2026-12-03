@@ -157,7 +157,8 @@ fn native(project: &Project, case: &Json, selection: &str) -> Json {
             )
         })
         .collect::<Vec<_>>();
-    let execution = engine::ExecutionContext::new(Path::new("xml-serialize469.mapping"));
+    let execution = engine::ExecutionContext::new(Path::new("xml-serialize469.mapping"))
+        .with_xml_serializer(&cli::FormatXmlSerializer);
     if selection == "All" {
         return match engine::run_outputs_with_sources_and_context(
             project, &source, inputs, &execution,

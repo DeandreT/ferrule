@@ -5,9 +5,14 @@ use std::fmt;
 
 use mapping::{Binding, FunctionId, Graph, Node, NodeId, Scope};
 
-use crate::{
-    ProjectPart, ProjectParts, ScopeFields, ScopeSetting, ScopeSettingValue, TargetId, WireSink,
-};
+use crate::{ProjectPart, ProjectParts, ScopeFields, ScopeSetting, ScopeSettingValue, WireSink};
+
+/// Identifies one output boundary without relying on its list position.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TargetId {
+    Primary,
+    Named(String),
+}
 
 /// The graph and target scope tree that one mapping canvas edits.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

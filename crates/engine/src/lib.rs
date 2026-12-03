@@ -39,7 +39,7 @@ mod owned_xml_mixed_content;
 mod path_hierarchy;
 mod pipeline;
 mod policy;
-mod primary_csv;
+mod primary_document;
 mod primary_filename;
 mod recursive_collect_owned;
 mod recursive_filter;
@@ -83,15 +83,14 @@ pub use pipeline::{
     PipelineTargetRef, PipelineValidationIssue, check_pipeline_source_ownership_capability,
     check_pipeline_source_ownership_capability_with_observers, run_pipeline,
     run_pipeline_retaining, run_pipeline_with_context, run_pipeline_with_stage_contexts,
-    validate_pipeline,
+    validate_pipeline, validate_pipeline_with,
 };
 pub use policy::{
     DynamicSourceLoadError, ExecutionBudgetKind, ExecutionBudgets, ExecutionPolicy, PathAccess,
     PolicyConfigError, PolicyRefusal, RestrictedCapability, RestrictedPolicy, RootAccess,
 };
-pub use primary_csv::{
-    PrimaryDocumentRunError, acquire_primary_csv, primary_csv_parser, run_primary_csv_document,
-    run_primary_document,
+pub use primary_document::{
+    PrimaryDocumentRunError, admit_primary_document_source_contract, run_primary_document,
 };
 pub use primary_filename::{
     PrimaryFilenameEvaluationError, evaluate_output_filename, evaluate_primary_filename,
@@ -106,9 +105,10 @@ pub use trace::{
     TraceSourceRow, TraceSourceTree, TraceTarget, TraceTargetFieldBinding, TraceValue, TraceWindow,
 };
 pub use validate::{
+    BoundarySide, BoundaryValidationContext, FormatValidationRegistry, FormatValidator,
     ValidationEndpoint, ValidationIssue, ValidationOwner, ValidationSchemaLocation,
     ValidationSchemaStep, ValidationScopeLocation, ValidationScopeStep, validate,
-    validate_primary_document,
+    validate_primary_document, validate_primary_document_with, validate_with,
 };
 
 /// One additional named target value produced by a project run.
@@ -457,6 +457,8 @@ pub enum EngineError {
         #[source]
         source: ir::PrimaryRootError,
     },
+    #[error("node {node}: XML serialization requires a host XML serializer")]
+    MissingXmlSerializer { node: NodeId },
     #[error("node {node}: XML serialization failed: {message}")]
     XmlSerialization { node: NodeId, message: String },
     #[error("node {node}: expected a bool, got {found}")]
@@ -695,15 +697,37 @@ pub enum ExecutionPurpose {
     Preview,
 }
 
+/// Options forwarded to a host XML serializer when evaluating
+/// `Node::XmlSerialize` or `Node::OwnedXmlSerialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XmlSerializeOptions<'a> {
+    pub declaration: bool,
+    pub indent: bool,
+    pub default_namespace: Option<&'a str>,
+}
+
+/// Host-supplied XML serializer used when a mapping graph evaluates
+/// `Node::XmlSerialize` or `Node::OwnedXmlSerialize`.
+pub trait XmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &ir::SchemaNode,
+        instance: &Instance,
+        options: XmlSerializeOptions<'_>,
+    ) -> Result<String, String>;
+}
+
 /// Host values and explicit purpose available to runtime graph nodes.
 #[derive(Clone, Copy)]
 pub struct ExecutionContext<'a> {
-    mapping_file_path: &'a Path,
-    main_mapping_file_path: &'a Path,
+    mapping_file_path: Option<&'a Path>,
+    main_mapping_file_path: Option<&'a Path>,
     current_datetime: Option<&'a str>,
     parameters: Option<&'a RuntimeParameters>,
     purpose: ExecutionPurpose,
     dynamic_source_loader: Option<&'a dyn DynamicSourceLoader>,
+    xml_serializer: Option<&'a dyn XmlSerializer>,
+    format_validators: FormatValidationRegistry<'a>,
     trace_sink: Option<&'a dyn TraceSink>,
     debug_hook: Option<&'a dyn DebugHook>,
     owned_source_limits: OwnedSourceLimits,
@@ -715,6 +739,28 @@ pub struct ExecutionContext<'a> {
 
 static TRUSTED: ExecutionPolicy = ExecutionPolicy::Trusted;
 impl<'a> ExecutionContext<'a> {
+    /// Context carrying no mapping file paths, useful for hosts that supply
+    /// callbacks (such as an XML serializer) without path runtime values.
+    pub fn bare() -> Self {
+        Self {
+            mapping_file_path: None,
+            main_mapping_file_path: None,
+            current_datetime: None,
+            parameters: None,
+            purpose: ExecutionPurpose::Run,
+            dynamic_source_loader: None,
+            xml_serializer: None,
+            format_validators: FormatValidationRegistry::empty(),
+            trace_sink: None,
+            debug_hook: None,
+            owned_source_limits: OwnedSourceLimits::default(),
+            filter_map_limits: FilterMapLimits::default(),
+            filter_map_cancellation: None,
+            policy: &TRUSTED,
+            invocation_counter_limits: None,
+        }
+    }
+
     /// Uses one path for both the active and top-level mapping.
     pub fn new(mapping_file_path: &'a Path) -> Self {
         Self::with_main_mapping_file_path(mapping_file_path, mapping_file_path)
@@ -726,19 +772,9 @@ impl<'a> ExecutionContext<'a> {
         main_mapping_file_path: &'a Path,
     ) -> Self {
         Self {
-            mapping_file_path,
-            main_mapping_file_path,
-            current_datetime: None,
-            parameters: None,
-            purpose: ExecutionPurpose::Run,
-            dynamic_source_loader: None,
-            trace_sink: None,
-            debug_hook: None,
-            owned_source_limits: OwnedSourceLimits::default(),
-            filter_map_limits: FilterMapLimits::default(),
-            filter_map_cancellation: None,
-            policy: &TRUSTED,
-            invocation_counter_limits: None,
+            mapping_file_path: Some(mapping_file_path),
+            main_mapping_file_path: Some(main_mapping_file_path),
+            ..Self::bare()
         }
     }
 
@@ -777,6 +813,18 @@ impl<'a> ExecutionContext<'a> {
     /// Supplies lazy typed-source loading for dynamic secondary inputs.
     pub fn with_dynamic_source_loader(mut self, loader: &'a dyn DynamicSourceLoader) -> Self {
         self.dynamic_source_loader = Some(loader);
+        self
+    }
+
+    /// Supplies the XML serializer used by `XmlSerialize` and `OwnedXmlSerialize` nodes.
+    pub fn with_xml_serializer(mut self, serializer: &'a dyn XmlSerializer) -> Self {
+        self.xml_serializer = Some(serializer);
+        self
+    }
+
+    /// Supplies host format validators checked before primary-document execution.
+    pub fn with_format_validators(mut self, validators: FormatValidationRegistry<'a>) -> Self {
+        self.format_validators = validators;
         self
     }
 
@@ -822,12 +870,12 @@ impl<'a> ExecutionContext<'a> {
 
     fn value(self, value: RuntimeValue) -> Option<Value> {
         match value {
-            RuntimeValue::MappingFilePath => Some(Value::String(
-                self.mapping_file_path.to_string_lossy().into_owned(),
-            )),
-            RuntimeValue::MainMappingFilePath => Some(Value::String(
-                self.main_mapping_file_path.to_string_lossy().into_owned(),
-            )),
+            RuntimeValue::MappingFilePath => self
+                .mapping_file_path
+                .map(|path| Value::String(path.to_string_lossy().into_owned())),
+            RuntimeValue::MainMappingFilePath => self
+                .main_mapping_file_path
+                .map(|path| Value::String(path.to_string_lossy().into_owned())),
             RuntimeValue::CurrentDateTime => self
                 .current_datetime
                 .map(|value| Value::String(value.to_string())),
@@ -1115,6 +1163,7 @@ fn evaluate_run<R>(
         .map(|roots| trace::TraceOwnedRegistry::new(project, roots));
     let first_failure_reported = Cell::new(false);
     // One state per execution, not per reusable project or host context.
+    #[cfg(any(feature = "json-projections", test))]
     let json_projections = RefCell::new(functions::JsonArrayProjections::default());
     let invocation_counters = execution
         .and_then(|execution| execution.invocation_counter_limits)
@@ -1134,12 +1183,14 @@ fn evaluate_run<R>(
         &first_failure_reported,
     )
     .with_filter_map_run_state(&filter_map_run_state)
-    .with_json_projections(&json_projections)
     .with_invocation_counters(invocation_counters.as_ref())
     .with_primary_source(source)
     .with_debug_hook(execution.and_then(|execution| execution.debug_hook))
+    .with_xml_serializer(execution.and_then(|execution| execution.xml_serializer))
     .with_purpose(execution.map_or(ExecutionPurpose::Run, ExecutionContext::purpose))
     .with_restricted_policy(restricted, budget.as_ref());
+    #[cfg(any(feature = "json-projections", test))]
+    let program = program.with_json_projections(&json_projections);
     let program = match owned.as_ref() {
         Some(owned) => program.with_owned_context(owned),
         None => program,

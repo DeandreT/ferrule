@@ -1,6 +1,27 @@
 use std::collections::VecDeque;
 
-use crate::HistoryLimit;
+/// Default number of project states retained in each history direction.
+const DEFAULT_HISTORY_LIMIT: usize = 100;
+
+/// A validated, non-zero bound for undo and redo history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryLimit(usize);
+
+impl HistoryLimit {
+    pub const fn new(value: usize) -> Option<Self> {
+        if value == 0 { None } else { Some(Self(value)) }
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for HistoryLimit {
+    fn default() -> Self {
+        Self(DEFAULT_HISTORY_LIMIT)
+    }
+}
 
 /// One reversible history step: a retained snapshot of the state it
 /// restores, or a typed command that knows how to invert itself.

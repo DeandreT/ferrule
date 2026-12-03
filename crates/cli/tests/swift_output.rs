@@ -212,7 +212,7 @@ fn saved_swift_targets_write_through_the_file_and_payload_paths() {
         mapping::project_file::decode_str(&std::fs::read_to_string(&project_path).unwrap())
             .unwrap();
     assert_eq!(project.target_options, target_options());
-    assert!(engine::validate(&project).is_empty());
+    assert!(cli::validate(&project).is_empty());
 
     let outcome = cli::run_project_with_paths(&project_path, None, None).unwrap();
     let file_bytes = std::fs::read(&outcome.output_path).unwrap();
@@ -267,7 +267,7 @@ fn missing_or_mismatched_headers_are_refused_before_publication() {
 
     let mut missing = project();
     missing.target_options.swift_mt_output = None;
-    assert!(engine::validate(&missing).iter().any(|issue| {
+    assert!(cli::validate(&missing).iter().any(|issue| {
         issue
             .message
             .contains("no `swift_mt_output` message headers")
@@ -317,7 +317,7 @@ fn missing_or_mismatched_headers_are_refused_before_publication() {
     // The mapping constructs only the Input group, which validation sees.
     const CONTRADICTION: &str = "constructs only the Input application header, but `swift_mt_output` writes Output messages";
     assert!(
-        engine::validate(&contradicting)
+        cli::validate(&contradicting)
             .iter()
             .any(|issue| issue.message.contains(CONTRADICTION))
     );
@@ -334,7 +334,7 @@ fn targets_producing_separate_documents_are_refused_on_every_route() {
     let mut documents = project();
     documents.root.construction = mapping::ScopeConstruction::CollectDocuments;
     assert!(
-        engine::validate(&documents)
+        cli::validate(&documents)
             .iter()
             .any(|issue| issue.message.contains(SHARED))
     );

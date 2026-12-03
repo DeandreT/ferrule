@@ -391,7 +391,7 @@ fn primary_mapped_csv_documents_native_contract() -> TestResult<()> {
                 let context = engine::ExecutionContext::new(Path::new("authored-map.ferrule"))
                     .with_parameters(&parameters)
                     .with_current_datetime(fixture::CLOCK);
-                let output = engine::run_primary_csv_document(
+                let output = cli::run_primary_csv_document(
                     &document,
                     &context,
                     &host,
@@ -436,7 +436,7 @@ fn primary_mapped_csv_documents_native_contract() -> TestResult<()> {
             }
         }
         // Separate parsing creates fresh origin identities even for equal paths/bytes.
-        let mut parser = engine::primary_csv_parser(
+        let mut parser = format_csv::primary_csv_parser(
             document.project(),
             format_csv::CsvByteDecodingPolicy::StrictUtf8,
         );
@@ -481,7 +481,7 @@ fn primary_mapped_csv_documents_native_contract() -> TestResult<()> {
             mapping::PrimaryFileSelection::Direct,
             &host,
             1,
-            engine::primary_csv_parser(
+            format_csv::primary_csv_parser(
                 document.project(),
                 format_csv::CsvByteDecodingPolicy::StrictUtf8,
             ),

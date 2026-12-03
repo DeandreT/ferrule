@@ -46,7 +46,7 @@ impl PipelineRunDraft {
         let bytes = read_pipeline(path)?;
         let pipeline = mapping::pipeline_file::decode_bytes(&bytes)
             .with_context(|| format!("parsing pipeline {}", path.display()))?;
-        let issues = engine::validate_pipeline(&pipeline)
+        let issues = cli::validate_pipeline(&pipeline)
             .into_iter()
             .map(|issue| issue.to_string())
             .collect();

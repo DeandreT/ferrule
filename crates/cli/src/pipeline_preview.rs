@@ -313,7 +313,7 @@ fn prepare_preview<'a, 'b>(
     if declared_targets > MAX_PAYLOAD_ARTIFACTS {
         bail!("pipeline preview exceeds the limit of {MAX_PAYLOAD_ARTIFACTS} stage targets");
     }
-    let issues = engine::validate_pipeline(pipeline);
+    let issues = crate::validate_pipeline(pipeline);
     if !issues.is_empty() {
         bail!("pipeline validation failed: {issues:?}");
     }
@@ -588,6 +588,7 @@ fn execute_preview(
             ExecutionContext::with_main_mapping_file_path(&mapping_paths[stage], &main_path)
                 .with_purpose(ExecutionPurpose::Preview)
                 .with_current_datetime(&current_datetime)
+                .with_xml_serializer(&crate::FormatXmlSerializer)
                 .with_policy(callbacks.policy());
         if let Some(debug) = &debug {
             debug.inner.stage.replace(stage.to_owned());

@@ -289,7 +289,28 @@ fn expected(output: &Instance, field_name: &str) -> String {
 fn generated_xml_serialization_matches_engine_and_retains_typed_errors() {
     let project = project();
     let input = source();
-    let engine_output = engine::run(&project, &input).expect("interpreter serializes XML");
+    struct TestXmlSerializer;
+    impl engine::XmlSerializer for TestXmlSerializer {
+        fn serialize_xml(
+            &self,
+            schema: &ir::SchemaNode,
+            instance: &ir::Instance,
+            options: engine::XmlSerializeOptions<'_>,
+        ) -> Result<String, String> {
+            let write_options = format_xml::XmlWriteOptions {
+                scalar_output: None,
+                declaration: options.declaration,
+                indent: options.indent,
+                default_namespace: options.default_namespace.map(str::to_owned),
+                schema_hints: None,
+            };
+            format_xml::to_string_with_options(schema, instance, &write_options)
+                .map_err(|error| error.to_string())
+        }
+    }
+    let context = engine::ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    let engine_output =
+        engine::run_with_context(&project, &input, &context).expect("interpreter serializes XML");
     let pretty = expected(&engine_output, "Pretty");
     let compact = expected(&engine_output, "Compact");
     assert!(pretty.contains("\n    <Code>D&lt;1</Code>"), "{pretty}");

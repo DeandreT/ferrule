@@ -589,12 +589,16 @@ fn validates_idoc_output_and_structured_edi_format_exclusivity() {
         mapping::SwiftMtLayout::new(vec![mapping::SwiftMessageLayout::new("MT950", Vec::new())])
             .unwrap(),
     );
-    assert!(validate(&swift_target).iter().any(|issue| {
-        issue.location == "target format options"
-            && issue
-                .message
-                .contains("no `swift_mt_output` message headers")
-    }));
+    assert!(
+        super::swift_tests::validate(&swift_target)
+            .iter()
+            .any(|issue| {
+                issue.location == "target format options"
+                    && issue
+                        .message
+                        .contains("no `swift_mt_output` message headers")
+            })
+    );
 }
 
 #[test]

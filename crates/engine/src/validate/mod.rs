@@ -50,7 +50,7 @@ pub struct ValidationIssue {
 }
 
 impl ValidationIssue {
-    pub(super) fn new(location: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn new(location: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             location: location.into(),
             message: message.into(),
@@ -156,17 +156,106 @@ pub(crate) fn validate_filter_map_contexts(project: &Project) -> Vec<ValidationI
     issues
 }
 
+/// Whether a boundary validated by a [`FormatValidator`] is a source or target.
+#[derive(Clone, Copy)]
+pub enum BoundarySide<'a> {
+    Source,
+    Target(&'a mapping::Scope),
+}
+
+/// Endpoint details passed to a host-supplied [`FormatValidator`].
+#[derive(Clone, Copy)]
+pub struct BoundaryValidationContext<'a> {
+    pub location: &'a str,
+    pub schema: &'a ir::SchemaNode,
+    pub options: &'a mapping::FormatOptions,
+    pub path: Option<&'a str>,
+    pub side: BoundarySide<'a>,
+}
+
+/// Host-supplied format validation hook invoked by [`validate_with`] and
+/// [`validate_primary_document_with`].
+pub trait FormatValidator: Sync {
+    fn validate_boundary(
+        &self,
+        _context: &BoundaryValidationContext<'_>,
+        _issues: &mut Vec<ValidationIssue>,
+    ) {
+    }
+
+    fn validate_primary_document(
+        &self,
+        _document: &mapping::DocumentProject,
+        _issues: &mut Vec<ValidationIssue>,
+    ) {
+    }
+}
+
+/// Host-supplied registry of format validators invoked during validation.
+#[derive(Clone, Copy, Default)]
+pub struct FormatValidationRegistry<'a> {
+    validators: &'a [&'a dyn FormatValidator],
+}
+
+impl<'a> FormatValidationRegistry<'a> {
+    pub const fn empty() -> Self {
+        Self { validators: &[] }
+    }
+
+    pub const fn new(validators: &'a [&'a dyn FormatValidator]) -> Self {
+        Self { validators }
+    }
+
+    fn validate_boundary(
+        self,
+        context: &BoundaryValidationContext<'_>,
+        issues: &mut Vec<ValidationIssue>,
+    ) {
+        for validator in self.validators {
+            validator.validate_boundary(context, issues);
+        }
+    }
+
+    fn validate_primary_document(
+        self,
+        document: &mapping::DocumentProject,
+        issues: &mut Vec<ValidationIssue>,
+    ) {
+        for validator in self.validators {
+            validator.validate_primary_document(document, issues);
+        }
+    }
+}
+
 /// Checks owned endpoint schema identities without opening execution capability.
 /// Checks graph integrity, source/target paths, scope references, builtin
 /// names and arities, and cycles without reading input data or evaluating
 /// expressions.
 pub fn validate(project: &Project) -> Vec<ValidationIssue> {
-    validate_in_document_context(project, false)
+    validate_with(project, FormatValidationRegistry::empty())
+}
+
+/// Like [`validate`], additionally running every host-supplied format validator
+/// in `validators` against each source and target boundary.
+pub fn validate_with(
+    project: &Project,
+    validators: FormatValidationRegistry<'_>,
+) -> Vec<ValidationIssue> {
+    validate_in_document_context(project, false, validators)
 }
 
 /// Validate a filename plan's mapping with its explicitly selected document-set
 /// context. Ordinary projects keep their existing source-path admission rules.
 pub fn validate_primary_document(document: &mapping::DocumentProject) -> Vec<ValidationIssue> {
+    validate_primary_document_with(document, FormatValidationRegistry::empty())
+}
+
+/// Like [`validate_primary_document`], additionally running every host-supplied
+/// format validator in `validators`.
+pub fn validate_primary_document_with(
+    document: &mapping::DocumentProject,
+    validators: FormatValidationRegistry<'_>,
+) -> Vec<ValidationIssue> {
     if document.project().execution_contract.is_some()
         && document
             .primary_route()
@@ -187,47 +276,21 @@ pub fn validate_primary_document(document: &mapping::DocumentProject) -> Vec<Val
             mapping::PrimaryDocumentFormat::Json | mapping::PrimaryDocumentFormat::Edi(_)
         ) && route.shape == mapping::PrimaryDocumentShape::DocumentSet
     });
-    // Bound EDI schemas before the ordinary recursive mapping validation.
+    // Bound format-specific document schemas before recursive mapping validation.
     let mut issues = Vec::new();
-    if let Ok(mapping::PrimaryDocumentRoute {
-        format: mapping::PrimaryDocumentFormat::Edi(kind),
-        ..
-    }) = document.primary_route()
-    {
-        let project = document.project();
-        for (side, schema, options) in [
-            (
-                "source EDI boundary",
-                &project.source,
-                &project.source_options,
-            ),
-            (
-                "target EDI boundary",
-                &project.target,
-                &project.target_options,
-            ),
-        ] {
-            if side == "target EDI boundary" && document.output_filename().is_some() {
-                continue;
-            }
-            let result = if side == "source EDI boundary" {
-                format_edi::document::validate_input(schema, options, kind)
-            } else {
-                format_edi::document::validate(schema, options, kind)
-            };
-            if let Err(error) = result {
-                issues.push(ValidationIssue::new(side, error.to_string()));
-            }
-        }
-    }
+    validators.validate_primary_document(document, &mut issues);
     if issues.is_empty() {
-        validate_in_document_context(document.project(), document_set)
+        validate_in_document_context(document.project(), document_set, validators)
     } else {
         issues
     }
 }
 
-fn validate_in_document_context(project: &Project, document_set: bool) -> Vec<ValidationIssue> {
+fn validate_in_document_context(
+    project: &Project,
+    document_set: bool,
+    validators: FormatValidationRegistry<'_>,
+) -> Vec<ValidationIssue> {
     if let Err(error) = project.validate_execution_contract() {
         return vec![ValidationIssue::new(
             "execution contract",
@@ -298,8 +361,17 @@ fn validate_in_document_context(project: &Project, document_set: bool) -> Vec<Va
     validate_swift_options(
         "source format options",
         &project.source_options,
-        &project.source,
         SwiftSide::Source,
+        &mut issues,
+    );
+    validators.validate_boundary(
+        &BoundaryValidationContext {
+            location: "source format options",
+            schema: &project.source,
+            options: &project.source_options,
+            path: project.source_path.as_deref(),
+            side: BoundarySide::Source,
+        },
         &mut issues,
     );
     validate_xlsx_options(
@@ -347,8 +419,17 @@ fn validate_in_document_context(project: &Project, document_set: bool) -> Vec<Va
     validate_swift_options(
         "target format options",
         &project.target_options,
-        &project.target,
         SwiftSide::Target(&project.root),
+        &mut issues,
+    );
+    validators.validate_boundary(
+        &BoundaryValidationContext {
+            location: "target format options",
+            schema: &project.target,
+            options: &project.target_options,
+            path: project.target_path.as_deref(),
+            side: BoundarySide::Target(&project.root),
+        },
         &mut issues,
     );
     validate_xlsx_options(
@@ -436,11 +517,21 @@ fn validate_in_document_context(project: &Project, document_set: bool) -> Vec<Va
             &target.schema,
             &mut issues,
         );
+        let target_options_location = format!("extra target `{name}` format options");
         validate_swift_options(
-            &format!("extra target `{name}` format options"),
+            &target_options_location,
             &target.options,
-            &target.schema,
             SwiftSide::Target(&target.root),
+            &mut issues,
+        );
+        validators.validate_boundary(
+            &BoundaryValidationContext {
+                location: &target_options_location,
+                schema: &target.schema,
+                options: &target.options,
+                path: target.path.as_deref(),
+                side: BoundarySide::Target(&target.root),
+            },
             &mut issues,
         );
         validate_xlsx_options(
@@ -538,11 +629,21 @@ fn validate_in_document_context(project: &Project, document_set: bool) -> Vec<Va
             &source.schema,
             &mut issues,
         );
+        let source_options_location = format!("{location} format options");
         validate_swift_options(
-            &format!("{location} format options"),
+            &source_options_location,
             &source.options,
-            &source.schema,
             SwiftSide::Source,
+            &mut issues,
+        );
+        validators.validate_boundary(
+            &BoundaryValidationContext {
+                location: &source_options_location,
+                schema: &source.schema,
+                options: &source.options,
+                path: Some(&source.path),
+                side: BoundarySide::Source,
+            },
             &mut issues,
         );
         validate_xlsx_options(

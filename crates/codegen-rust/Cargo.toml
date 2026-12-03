@@ -17,5 +17,6 @@ sha2 = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-engine = { workspace = true }
+engine = { workspace = true, features = ["format-projections"] }
+format-xml = { workspace = true }
 test-support = { workspace = true }

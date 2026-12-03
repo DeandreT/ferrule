@@ -27,7 +27,7 @@ mod decimal;
 mod decimal_value;
 #[cfg(feature = "runtime")]
 mod filepath;
-#[cfg(feature = "runtime")]
+#[cfg(feature = "flextext-projections")]
 mod flextext;
 #[cfg(feature = "runtime")]
 mod format_number;
@@ -49,7 +49,7 @@ pub use catalog::{
 pub use invocation_counters::{
     InvocationCounterError, InvocationCounterLimits, InvocationCounters,
 };
-#[cfg(feature = "runtime")]
+#[cfg(feature = "json-projections")]
 pub use json::projection::{JsonArrayProjections, JsonProjectionOwner};
 #[cfg(feature = "json-projection-instrumentation")]
 pub use json::projection::{
@@ -111,4 +111,38 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, FunctionError> {
         });
     }
     builtins::call_builtin(definition, args)
+}
+
+#[cfg(all(test, feature = "runtime", not(feature = "json-projections")))]
+#[test]
+fn json_projections_require_feature_when_disabled() {
+    let args = [
+        Value::String("{}".into()),
+        Value::String("{}".into()),
+        Value::String("[]".into()),
+    ];
+    assert_eq!(
+        call("json_parse_field", &args),
+        Err(FunctionError::InvalidArgument {
+            function: "json_parse_field",
+            message: "JSON projection builtins require the `json-projections` feature",
+        })
+    );
+}
+
+#[cfg(all(test, feature = "runtime", not(feature = "flextext-projections")))]
+#[test]
+fn flextext_projections_require_feature_when_disabled() {
+    let args = [
+        Value::String("".into()),
+        Value::String("{}".into()),
+        Value::String("[]".into()),
+    ];
+    assert_eq!(
+        call("flextext_parse_field", &args),
+        Err(FunctionError::InvalidArgument {
+            function: "flextext_parse_field",
+            message: "FlexText projection builtins require the `flextext-projections` feature",
+        })
+    );
 }

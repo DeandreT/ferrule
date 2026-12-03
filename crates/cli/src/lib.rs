@@ -125,8 +125,9 @@ pub use preview_inputs::{ProjectPreviewInputs, preview_project_value};
 pub use primary_document::{
     DEFAULT_MAX_PRIMARY_DOCUMENTS, DocumentFormatError, MAX_PRIMARY_DOCUMENT_OUTPUT_BYTES,
     PrimaryDocumentError, PrimaryDocumentOutput, PrimaryDocumentPolicy, PrimaryInputError,
-    check_primary_document, execute_primary_document, execute_primary_document_with_host,
-    load_document_project, run_primary_document_file,
+    acquire_primary_csv, check_primary_document, execute_primary_document,
+    execute_primary_document_with_host, load_document_project, run_primary_csv_document,
+    run_primary_document_file,
 };
 pub use project_paths::{
     mapping_identity_relative_to as pipeline_mapping_identity, rebase as rebase_project_paths,
@@ -231,9 +232,76 @@ fn project_directory(project_path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
+/// Host XML serializer bridging `engine::XmlSerializer` to `format-xml`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FormatXmlSerializer;
+
+impl engine::XmlSerializer for FormatXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &ir::SchemaNode,
+        instance: &ir::Instance,
+        options: engine::XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Host format-option validator bridging `engine::FormatValidator` to `format-edi`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EdiFormatValidator;
+
+impl engine::FormatValidator for EdiFormatValidator {
+    fn validate_boundary(
+        &self,
+        context: &engine::BoundaryValidationContext<'_>,
+        issues: &mut Vec<engine::ValidationIssue>,
+    ) {
+        if let engine::BoundarySide::Target(root) = context.side {
+            for message in
+                format_edi::swift::validate_target_options(context.schema, context.options, root)
+            {
+                issues.push(engine::ValidationIssue::new(context.location, message));
+            }
+        }
+    }
+
+    fn validate_primary_document(
+        &self,
+        document: &mapping::DocumentProject,
+        issues: &mut Vec<engine::ValidationIssue>,
+    ) {
+        for (location, message) in
+            format_edi::document::validate_primary_document_boundaries(document)
+        {
+            issues.push(engine::ValidationIssue::new(location, message));
+        }
+    }
+}
+
+static HOST_FORMAT_VALIDATORS: &[&dyn engine::FormatValidator] = &[&EdiFormatValidator];
+
+/// Host-supplied format validation registry for CLI and GUI callers.
+pub const fn format_validators() -> engine::FormatValidationRegistry<'static> {
+    engine::FormatValidationRegistry::new(HOST_FORMAT_VALIDATORS)
+}
+
 /// Validates a loaded project without reading any instance data.
 pub fn validate(project: &mapping::Project) -> Vec<engine::ValidationIssue> {
-    engine::validate(project)
+    engine::validate_with(project, format_validators())
+}
+
+/// Validates a loaded pipeline with host format validators.
+pub fn validate_pipeline(pipeline: &mapping::Pipeline) -> Vec<engine::PipelineValidationIssue> {
+    engine::validate_pipeline_with(pipeline, format_validators())
 }
 
 /// Loads and validates a project file, returning every issue found.
@@ -481,7 +549,7 @@ pub fn import_mfd_pipeline_with_exception_order(
         rebase_project_paths(&mut stage.project, &imported.mapping_path, out_path)?;
         stage.mapping_path = Some(active_mapping_path.clone());
     }
-    let issues = engine::validate_pipeline(&imported.pipeline);
+    let issues = validate_pipeline(&imported.pipeline);
     if !issues.is_empty() {
         anyhow::bail!(
             "imported pipeline failed validation: {}",

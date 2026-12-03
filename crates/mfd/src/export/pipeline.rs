@@ -158,7 +158,7 @@ fn validate_serial_shape(pipeline: &Pipeline) -> Result<(), MfdError> {
             "serial XML pipeline export needs 2 to {MAX_STAGES} stages"
         )));
     }
-    let issues = engine::validate_pipeline(pipeline);
+    let issues = engine::validate_pipeline_with(pipeline, crate::format_validators());
     if !issues.is_empty() {
         return Err(MfdError::Unsupported(format!(
             "pipeline validation failed: {}",

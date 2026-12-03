@@ -18,7 +18,7 @@ mod output_tests;
 
 pub use configured::{
     header_refusals, to_bytes_with_options, validate_filled_fields, validate_output,
-    write_with_options,
+    validate_target_options, write_with_options,
 };
 pub use output::{SwiftWriteError, to_bytes, write};
 

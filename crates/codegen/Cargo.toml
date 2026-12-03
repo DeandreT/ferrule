@@ -10,7 +10,7 @@ description = "Backend-neutral lowering and generated artifact IR for ferrule ma
 codegen-schema = { workspace = true }
 engine = { workspace = true }
 format-edi = { workspace = true }
-functions = { workspace = true }
+functions = { workspace = true, default-features = false }
 ir = { workspace = true }
 mapping = { workspace = true }
 serde = { workspace = true }

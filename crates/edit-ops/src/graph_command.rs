@@ -11,8 +11,8 @@ use crate::project_command::{self, NamedEdit};
 use crate::project_edit::SameNode;
 use crate::scope_command::{self, ListEdit};
 use crate::{
-    EditorCommand, EditorTransaction, GraphDocument, GraphEditError, GraphPatch, ScopeLocation,
-    ScopeSetting, ScopeSettingValue, TargetId,
+    GraphDocument, GraphEditError, GraphPatch, ScopeLocation, ScopeSetting, ScopeSettingValue,
+    TargetId,
 };
 
 /// The receiving end of one wire.
@@ -698,18 +698,6 @@ impl GraphCommand {
             .exchange_graph(graph, scope, target, same_node.unwrap_or(&|_, _| true))?;
         parts.write(project, target);
         Ok(())
-    }
-}
-
-impl EditorCommand for GraphCommand {
-    type Error = GraphEditError;
-
-    fn label(&self) -> &str {
-        Self::label(self)
-    }
-
-    fn apply(self, transaction: &mut EditorTransaction<'_>) -> Result<(), Self::Error> {
-        self.apply_to(transaction.project_mut())
     }
 }
 

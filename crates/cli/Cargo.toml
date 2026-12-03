@@ -23,7 +23,7 @@ required-features = ["codegen-tests"]
 ir = { workspace = true }
 mapping = { workspace = true }
 document-source = { workspace = true }
-engine = { workspace = true }
+engine = { workspace = true, features = ["format-projections"] }
 codegen = { workspace = true }
 codegen-schema = { workspace = true }
 codegen-rust = { workspace = true }
