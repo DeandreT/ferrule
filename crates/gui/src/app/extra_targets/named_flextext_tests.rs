@@ -147,7 +147,10 @@ fn named_flextext_target_keeps_compatible_codec_and_requires_explicit_incompatib
     app.stage_extra_target_schema(config.clone());
     let schema = target_flextext(&app).schema()?;
     let options = target_flextext(&app).options()?;
-    assert_eq!(crate::new_mapping::import_schema(&matching)?, schema);
+    assert_eq!(
+        crate::new_mapping::import_schema(&matching)?,
+        crate::new_mapping::from_plain_xsd(&schema)
+    );
     let staged = format!("{:?}", app.extra_target_draft);
     app.stage_extra_target_schema(different.clone());
     assert_eq!(app.status, "failed to load target schema");

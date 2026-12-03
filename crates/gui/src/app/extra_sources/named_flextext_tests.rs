@@ -373,7 +373,10 @@ fn named_flextext_source_preserves_codec_until_explicit_schema_format_change() -
     app.stage_extra_source_schema(config.clone());
     let options = source_flextext(&app).options()?;
     let schema = source_flextext(&app).schema()?;
-    assert_eq!(crate::new_mapping::import_schema(&matching)?, schema);
+    assert_eq!(
+        crate::new_mapping::import_schema(&matching)?,
+        crate::new_mapping::from_plain_xsd(&schema)
+    );
     app.stage_extra_source_schema(different.clone());
     assert_eq!(app.status, "failed to load extra source schema");
     assert_eq!(source_flextext(&app).options()?, options);

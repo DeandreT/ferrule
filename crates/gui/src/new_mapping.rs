@@ -19,6 +19,8 @@ pub(crate) use format_options::{
     uses_csv_format, uses_path_format,
 };
 pub(super) use protobuf::ProtobufBoundaryDraft;
+#[cfg(test)]
+pub(crate) use protobuf::from_plain_xsd;
 pub(crate) use protobuf::{
     is_protobuf_schema, show_protobuf_root_message, validate_schema_replacement,
 };

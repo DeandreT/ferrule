@@ -160,23 +160,57 @@ pub(crate) fn show_protobuf_root_message(
     }
 }
 
+/// Embedded non-XML codecs carry no XML namespace; strip only the default
+/// unqualified marker that a plain XSD adds so structural equivalence still holds.
+fn without_unqualified_xml(node: &ir::SchemaNode) -> ir::SchemaNode {
+    fn strip(node: &mut ir::SchemaNode) {
+        if node.xml_namespace == Some(ir::XmlNamespace::Unqualified) {
+            node.xml_namespace = None;
+        }
+        if let ir::SchemaKind::Group { children, .. } = &mut node.kind {
+            children.iter_mut().for_each(strip);
+        }
+    }
+    let mut normalized = node.clone();
+    strip(&mut normalized);
+    normalized
+}
+
+#[cfg(test)]
+pub(crate) fn from_plain_xsd(authored: &ir::SchemaNode) -> ir::SchemaNode {
+    fn mark(node: &mut ir::SchemaNode) {
+        if !node.attribute && !node.text && node.xml_namespace.is_none() {
+            node.xml_namespace = Some(ir::XmlNamespace::Unqualified);
+        }
+        if let ir::SchemaKind::Group { children, .. } = &mut node.kind {
+            children.iter_mut().for_each(mark);
+        }
+    }
+    let mut expected = authored.clone();
+    mark(&mut expected);
+    expected
+}
+
 /// A schema chooser edits the mapping boundary without selecting a new codec.
 /// Embedded codec metadata remains valid only for its exact root projection.
 pub(crate) fn validate_schema_replacement(
     options: &FormatOptions,
     schema: &ir::SchemaNode,
-) -> anyhow::Result<()> {
-    if let Some(layout) = &options.flextext
-        && *schema != layout.schema()
-    {
-        bail!(
-            "selected schema does not match the embedded FlexText root `{}`; \
-             choose a matching schema to keep structured text, or explicitly change the format first",
-            layout.root_name()
-        );
+) -> anyhow::Result<Option<ir::SchemaNode>> {
+    let mut canonical = None;
+    if let Some(layout) = &options.flextext {
+        let expected = layout.schema();
+        if *schema != expected && without_unqualified_xml(schema) != expected {
+            bail!(
+                "selected schema does not match the embedded FlexText root `{}`; \
+                 choose a matching schema to keep structured text, or explicitly change the format first",
+                layout.root_name()
+            );
+        }
+        canonical = Some(expected);
     }
     let Some(protobuf) = &options.protobuf else {
-        return Ok(());
+        return Ok(canonical);
     };
     let layout = format_protobuf::Layout::parse_files(
         protobuf.schema_path.as_deref().unwrap_or("root.proto"),
@@ -189,14 +223,14 @@ pub(crate) fn validate_schema_replacement(
     .context("the existing Protocol Buffers schema cannot be read")?;
     let expected = format_protobuf::to_ir_schema(&layout, &protobuf.root_message)
         .context("the existing Protocol Buffers root cannot be mapped")?;
-    if *schema != expected {
+    if *schema != expected && without_unqualified_xml(schema) != expected {
         bail!(
             "selected schema does not match the embedded Protocol Buffers root `{}`; \
              choose a matching schema to keep binary data, or explicitly change the format first",
             protobuf.root_message
         );
     }
-    Ok(())
+    Ok(Some(expected))
 }
 
 #[cfg(test)]
@@ -326,6 +360,30 @@ message Recursive { Recursive next = 1; }"#,
             Err(error) => error,
         };
         assert!(format!("{error:#}").contains("path"));
+        Ok(())
+    }
+
+    #[test]
+    fn schema_replacement_accepts_plain_xsd_unqualified_names_and_rejects_uri_namespaces()
+    -> anyhow::Result<()> {
+        let directory = TestDirectory::new()?;
+        let schema_path = directory.0.join("messages.proto");
+        std::fs::write(
+            &schema_path,
+            r#"syntax = "proto3"; message Person { string name = 1; }"#,
+        )?;
+        let mut draft = ProtobufBoundaryDraft::from_schema(schema_path)?;
+        draft.set_root_message("Person".to_owned());
+        let expected = draft.schema()?;
+        let options = draft.options()?;
+        let plain_xsd = from_plain_xsd(&expected);
+        assert_eq!(
+            validate_schema_replacement(&options, &plain_xsd)?,
+            Some(expected.clone())
+        );
+        let mut namespaced = expected;
+        namespaced.xml_namespace = ir::XmlNamespace::qualified("urn:example");
+        assert!(validate_schema_replacement(&options, &namespaced).is_err());
         Ok(())
     }
 }
