@@ -1005,7 +1005,8 @@ fn execute(cli: Cli) -> anyhow::Result<ExitCode> {
             json_schema_catalog_roots,
         } => {
             let warnings = if filename_document {
-                cli::import_mfd_filename_document(
+                let mut transport_diagnostic = None;
+                let result = cli::import_mfd_filename_document_with_diagnostic(
                     &mfd,
                     &out,
                     package_root.as_deref(),
@@ -1013,7 +1014,24 @@ fn execute(cli: Cli) -> anyhow::Result<ExitCode> {
                     &edi_catalog_roots,
                     &json_schema_catalog_roots,
                     item_ordered_exceptions,
-                )?
+                    matches!(diagnostics, DiagnosticFormat::Json)
+                        .then_some(&mut transport_diagnostic),
+                );
+                if let (Err(error), Some(endpoint)) = (&result, transport_diagnostic) {
+                    eprintln!(
+                        "{}",
+                        json!({
+                            "schema_version": 1,
+                            "command": "import-mfd",
+                            "severity": "error",
+                            "message": format!("{error:#}"),
+                            "feature": "unsupported_filename_endpoint_transport",
+                            "endpoint": endpoint,
+                        })
+                    );
+                    return Ok(ExitCode::FAILURE);
+                }
+                result?
             } else if require_executable && !item_ordered_exceptions {
                 cli::import_mfd_with_profile(
                     &mfd,

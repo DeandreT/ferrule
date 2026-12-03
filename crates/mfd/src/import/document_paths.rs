@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::schema::parse_u32;
 use super::{
@@ -7,7 +8,9 @@ use super::{
     schema::{ComponentFormat, SchemaComponent},
 };
 use crate::MfdError;
-use std::path::Path;
+
+mod transport_diagnostic;
+pub use transport_diagnostic::FilenameTransportDiagnostic;
 
 /// Import the bounded, explicit one-EDI-document to one-JSON-document route.
 /// Connected filenames remain graph roots; no instance or output file is opened.
@@ -19,14 +22,37 @@ pub fn import_filename_document_with_options(
     path: &Path,
     options: &ImportOptions,
 ) -> Result<ImportedDocument, MfdError> {
+    import_filename_document_inner(path, options, None)
+}
+
+/// Like `import_filename_document_with_options`, with structured detail if the
+/// raw endpoint transport gate produced the returned error.
+pub fn import_filename_document_with_diagnostic(
+    path: &Path,
+    options: &ImportOptions,
+    diagnostic: &mut Option<FilenameTransportDiagnostic>,
+) -> Result<ImportedDocument, MfdError> {
+    *diagnostic = None;
+    import_filename_document_inner(path, options, Some(diagnostic))
+}
+
+fn import_filename_document_inner(
+    path: &Path,
+    options: &ImportOptions,
+    diagnostic: Option<&mut Option<FilenameTransportDiagnostic>>,
+) -> Result<ImportedDocument, MfdError> {
     let resources = super::resolved_resources(path, options)?;
+    let mut refusal = None;
     let result = super::import_resolved(
         &resources,
         StageSelection::Ordinary,
         options.item_ordered_exceptions,
-        FilenameImport::Endpoints,
+        FilenameImport::Endpoints(diagnostic.is_some().then_some(&mut refusal)),
     );
     resources.finish_bindings()?;
+    if let Some(diagnostic) = diagnostic {
+        *diagnostic = refusal;
+    }
     let lowered = result?;
     let report = super::assess_import(&lowered.imported);
     if !report.executable {
@@ -302,6 +328,16 @@ fn unqualified_transport_element(node: roxmltree::Node<'_, '_>) -> bool {
     }
 }
 
+fn allowed_transport_attribute(attribute: roxmltree::Attribute<'_, '_>, is_edi: bool) -> bool {
+    attribute.namespace().is_none()
+        && match attribute.name() {
+            "inputinstance" | "outputinstance" => true,
+            "type" | "kind" | "config" => is_edi,
+            "schema" => !is_edi,
+            _ => false,
+        }
+}
+
 impl Endpoints {
     pub(super) fn inputs(&self) -> BTreeSet<u32> {
         [self.input, self.output].into()
@@ -310,6 +346,7 @@ impl Endpoints {
     pub(super) fn read(
         structure: roxmltree::Node<'_, '_>,
         feeds: &BTreeMap<u32, u32>,
+        diagnostic: Option<&mut Option<FilenameTransportDiagnostic>>,
     ) -> Result<Self, MfdError> {
         let children = structure
             .children()
@@ -377,20 +414,9 @@ impl Endpoints {
             };
             if !unqualified_transport_element(*format)
                 || transport_text(*format)
-                || format.attributes().any(|attribute| {
-                    attribute.namespace().is_some()
-                        || !(if is_edi {
-                            matches!(
-                                attribute.name(),
-                                "type" | "kind" | "config" | "inputinstance" | "outputinstance"
-                            )
-                        } else {
-                            matches!(
-                                attribute.name(),
-                                "schema" | "inputinstance" | "outputinstance"
-                            )
-                        })
-                })
+                || format
+                    .attributes()
+                    .any(|attribute| !allowed_transport_attribute(attribute, is_edi))
                 || format
                     .children()
                     .any(|node| node.is_element() || node.is_pi())
@@ -398,6 +424,11 @@ impl Endpoints {
                     .children()
                     .any(|node| node.is_element() && node != *format && !node.has_tag_name("root"))
             {
+                if let Some(diagnostic) = diagnostic {
+                    *diagnostic = Some(FilenameTransportDiagnostic::read(
+                        children, component, *data, *format, is_edi, feeds,
+                    ));
+                }
                 return Err(unsupported("unsupported endpoint transport settings"));
             }
             let roots = data

@@ -544,6 +544,272 @@ fn reader_and_cast_metadata_without_a_preserved_policy_still_refuse() -> Result 
 }
 
 #[test]
+fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
+    use serde_json::json;
+
+    let fixture = Fixture::new()?;
+    let design = fixture.0.join("design.mfd");
+    let plan = fixture.0.join("plan.json");
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ferrule"));
+        cmd.current_dir(&fixture.0).args([
+            "import-mfd",
+            "--filename-document",
+            "--mfd",
+            "design.mfd",
+            "--out",
+            "plan.json",
+        ]);
+        cmd
+    };
+    let baseline = metadata(31);
+    std::fs::write(&design, &baseline)?;
+    let admitted = command().args(["--diagnostics", "json"]).output()?;
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert!(admitted.stderr.is_empty(), "{admitted:?}");
+    let document = cli::load_document_project(&plan)?;
+    assert_eq!(
+        mapping::document_project_file::encode_pretty(&document)?,
+        std::fs::read_to_string(&plan)?
+    );
+    std::fs::remove_file(&plan)?;
+
+    let reader = baseline.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+    // The only body edge goes to an ordinary JSON property named FileInstance.
+    // Keep its schema valid and prove this exact design imports without the
+    // transport declaration, so the edge cannot be mistaken for a filename.
+    std::fs::write(
+        fixture.0.join("file-property.schema.json"),
+        r#"{"type":"object","properties":{"FileInstance":{"type":"string"}},"required":["FileInstance"],"additionalProperties":false}"#,
+    )?;
+    let file_property = baseline
+        .replace(
+            "name=\"reading\" type=\"json-property\"",
+            "name=\"FileInstance\" type=\"json-property\"",
+        )
+        .replace(
+            "<entry name=\"count\" type=\"json-property\" inpkey=\"122\"/>",
+            "",
+        )
+        .replace(
+            "<vertex vertexkey=\"112\"><edges><edge vertexkey=\"122\"/></edges></vertex>",
+            "",
+        )
+        .replace("report.schema.json", "file-property.schema.json");
+    std::fs::write(&design, &file_property)?;
+    let admitted = command().args(["--diagnostics", "json"]).output()?;
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert!(admitted.stderr.is_empty(), "{admitted:?}");
+    std::fs::remove_file(&plan)?;
+    let file_property =
+        file_property.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+
+    // With no namespace table, the first document's ns slot cannot resolve.
+    // The transport check still comes first when both faults are present.
+    let unresolved_namespace = baseline.replacen(
+        "<entry name=\"document\">",
+        "<entry name=\"document\" ns=\"0\">",
+        1,
+    );
+    std::fs::write(&design, &unresolved_namespace)?;
+    let refused = command().args(["--diagnostics", "json"]).output()?;
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(!plan.exists());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&refused.stderr)?,
+        json!({
+            "schema_version": 1,
+            "command": "import-mfd",
+            "severity": "error",
+            "message": "cannot import: filename endpoints: FileInstance namespace is not a protocol namespace",
+        })
+    );
+    let resolved_namespace = unresolved_namespace
+        .replacen(
+            "<root>",
+            r#"<root><header><namespaces><namespace/><namespace uid="http://www.altova.com/mapforce"/></namespaces></header>"#,
+            1,
+        )
+        .replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+    let unresolved_namespace =
+        unresolved_namespace.replace("<text type=\"edi\"", "<text encoding=\"1\" type=\"edi\"");
+
+    let unknown = reader
+        .replace("inpkey=\"110\"", "inpkey=\"110\" outkey=\"113\"")
+        .replace("vertexkey=\"111\"><edges>", "vertexkey=\"113\"><edges>")
+        .replace("<edge vertexkey=\"122\"/>", "<edge vertexkey=\"999\"/>");
+    let writer_start = "<component name=\"copy\" library=\"text\" kind=\"16\" uid=\"30\">";
+    let writer_transport = r#" encoding="1" byteorder="1" byteordermark="0"><settings terminatewithlinefeed="true"/><messages><message type="OBSERVATION"/></messages></text>"#;
+    let writer = baseline
+        .replace(
+            "</children><graph>",
+            &format!(
+                r#"  {writer_start}<data>
+    <root><entry name="FileInstance" inpkey="220"><entry name="document"><entry name="OBSERVATION"><entry name="ZRD"><entry name="Reading" inpkey="210"/></entry></entry></entry></entry></root>
+    <text type="edi" kind="EDIHL7" config="readings.Config" outputinstance="decoy.edi"{writer_transport}
+  </data></component>
+</children><graph>"#
+            ),
+        )
+        .replace(
+            "<edge vertexkey=\"120\"/>",
+            "<edge vertexkey=\"120\"/><edge vertexkey=\"220\"/>",
+        )
+        .replace(
+            "<edge vertexkey=\"121\"/>",
+            "<edge vertexkey=\"121\"/><edge vertexkey=\"210\"/>",
+        );
+    std::fs::write(&design, writer.replace(writer_transport, "/>"))?;
+    let topology = command().args(["--diagnostics", "json"]).output()?;
+    assert_eq!(topology.status.code(), Some(1), "{topology:?}");
+    assert!(!plan.exists());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&topology.stderr)?,
+        json!({
+            "schema_version": 1,
+            "command": "import-mfd",
+            "severity": "error",
+            "message": "cannot import: filename endpoints: requires one EDI source and one JSON target",
+        })
+    );
+    let mixed = writer
+        .replace("inpkey=\"210\"", "inpkey=\"210\" outkey=\"211\"")
+        .replace(
+            "<edge vertexkey=\"121\"/><edge vertexkey=\"210\"/>",
+            "<edge vertexkey=\"210\"/>",
+        )
+        .replace(
+            "</vertices>",
+            "<vertex vertexkey=\"211\"><edges><edge vertexkey=\"121\"/></edges></vertex></vertices>",
+        );
+    let json_writer = baseline.replace(
+        "<json schema=",
+        "<json extra=\"decoy-value-never-reported\" schema=",
+    );
+    let reader_start = "<component name=\"readings\"";
+    let writer_declarations = [
+        "encoding",
+        "byte_order",
+        "byte_order_mark",
+        "settings",
+        "messages",
+    ];
+    for (text, start, uid, format, direction, declarations) in [
+        (
+            &reader,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+        ),
+        (
+            &file_property,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+        ),
+        (
+            &unresolved_namespace,
+            reader_start,
+            None,
+            "hl7",
+            "unknown",
+            &["encoding"][..],
+        ),
+        (
+            &resolved_namespace,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+        ),
+        (
+            &writer,
+            writer_start,
+            Some(30),
+            "hl7",
+            "writer",
+            &writer_declarations[..],
+        ),
+        (
+            &mixed,
+            writer_start,
+            Some(30),
+            "hl7",
+            "mixed",
+            &writer_declarations[..],
+        ),
+        (
+            &unknown,
+            reader_start,
+            None,
+            "hl7",
+            "unknown",
+            &["encoding"][..],
+        ),
+        (
+            &json_writer,
+            "<component name=\"report\"",
+            None,
+            "json",
+            "writer",
+            &["other_attribute"][..],
+        ),
+    ] {
+        let at = text.find(start).expect("endpoint component");
+        let prefix = &text[..at];
+        let line = prefix.lines().count();
+        let column = prefix.lines().last().unwrap().len() + 1;
+        let message = "cannot import: filename endpoints: unsupported endpoint transport settings";
+        let mut expected = json!({
+            "schema_version": 1,
+            "command": "import-mfd",
+            "severity": "error",
+            "message": message,
+            "feature": "unsupported_filename_endpoint_transport",
+            "endpoint": {
+                "line": line,
+                "column": column,
+                "format": format,
+                "direction": direction,
+                "unsupported_declarations": declarations,
+            },
+        });
+        if let Some(uid) = uid {
+            expected["endpoint"]["component_uid"] = json!(uid);
+        }
+        std::fs::write(&design, text)?;
+        for existing in [false, true] {
+            if existing {
+                std::fs::write(&plan, b"existing destination")?;
+            }
+            let before = files(&fixture.0)?;
+            let refused = command().args(["--diagnostics", "json"]).output()?;
+            assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+            assert!(refused.stdout.is_empty(), "{refused:?}");
+            assert_eq!(files(&fixture.0)?, before);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&refused.stderr)?,
+                expected
+            );
+        }
+        let refused = command().output()?;
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert_eq!(
+            std::str::from_utf8(&refused.stderr)?.trim_end(),
+            format!("Error: {message}")
+        );
+        assert_eq!(std::fs::read(&plan)?, b"existing destination");
+        std::fs::remove_file(&plan)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn cli_uses_runtime_paths_and_publishes_only_after_complete_success() -> Result {
     let fixture = Fixture::new()?;
     let text = metadata(31);

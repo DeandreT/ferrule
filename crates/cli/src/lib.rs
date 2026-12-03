@@ -382,6 +382,33 @@ pub fn import_mfd_filename_document(
     json_schema_catalog_roots: &[PathBuf],
     item_ordered_exceptions: bool,
 ) -> anyhow::Result<Vec<String>> {
+    import_mfd_filename_document_with_diagnostic(
+        mfd_path,
+        out_path,
+        package_root,
+        package_manifest,
+        edi_catalog_roots,
+        json_schema_catalog_roots,
+        item_ordered_exceptions,
+        None,
+    )
+}
+
+/// Imports a filename document with optional structured refusal detail.
+#[allow(clippy::too_many_arguments)]
+pub fn import_mfd_filename_document_with_diagnostic(
+    mfd_path: &Path,
+    out_path: &Path,
+    package_root: Option<&Path>,
+    package_manifest: Option<&Path>,
+    edi_catalog_roots: &[PathBuf],
+    json_schema_catalog_roots: &[PathBuf],
+    item_ordered_exceptions: bool,
+    mut diagnostic: Option<&mut Option<mfd::FilenameTransportDiagnostic>>,
+) -> anyhow::Result<Vec<String>> {
+    if let Some(diagnostic) = &mut diagnostic {
+        **diagnostic = None;
+    }
     let mut options = mfd_import_options(
         package_root,
         package_manifest,
@@ -391,7 +418,12 @@ pub fn import_mfd_filename_document(
     if item_ordered_exceptions {
         options = options.with_item_ordered_exceptions();
     }
-    let imported = mfd::import_filename_document_with_options(mfd_path, &options)?;
+    let imported = match diagnostic {
+        Some(diagnostic) => {
+            mfd::import_filename_document_with_diagnostic(mfd_path, &options, diagnostic)?
+        }
+        None => mfd::import_filename_document_with_options(mfd_path, &options)?,
+    };
     let json = mapping::document_project_file::encode_pretty(&imported.document)?;
     std::fs::write(out_path, json).with_context(|| format!("writing {}", out_path.display()))?;
     Ok(imported.warnings)
