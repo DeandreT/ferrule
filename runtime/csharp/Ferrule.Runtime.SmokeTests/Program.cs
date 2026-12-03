@@ -374,6 +374,7 @@ internal static partial class Program
             ("regex capture opening order", RegexCaptureOpeningOrder),
             ("regex braced Unicode escapes", RegexBracedUnicodeEscapes),
             ("regex brace validation", RegexBraceValidation),
+            ("regex program caching", RegexProgramCaching),
             ("regex binary membership and categories", RegexBinaryMembershipAndCategories),
             ("regex binary classes captures and folding", RegexBinaryClassesCapturesAndFolding),
             ("regex binary profile and errors", RegexBinaryProfileAndErrors),

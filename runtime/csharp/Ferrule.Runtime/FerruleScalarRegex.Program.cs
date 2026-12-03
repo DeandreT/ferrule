@@ -210,7 +210,52 @@ internal static partial class FerruleScalarRegex
         }
     }
 
+    private const int MaximumCachedPrograms = 256;
+    private const int MaximumCachedPatternBytes = 256 * 1024;
+    private static readonly object ProgramCacheLock = new();
+    private static readonly Dictionary<
+        (string Source, RegexOptions Options),
+        ScalarRegexProgram
+    > ProgramCache = new();
+    private static int CachedPatternBytes;
+
     internal static ScalarRegexProgram CompileProgram(string source, RegexOptions options)
+    {
+        var key = (source, options);
+        lock (ProgramCacheLock)
+        {
+            if (ProgramCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+        var compiled = CompileProgramUncached(source, options);
+        var patternBytes = Encoding.UTF8.GetByteCount(source);
+        if (patternBytes > MaximumCachedPatternBytes)
+        {
+            return compiled;
+        }
+        lock (ProgramCacheLock)
+        {
+            if (ProgramCache.TryGetValue(key, out var existing))
+            {
+                return existing;
+            }
+            if (
+                ProgramCache.Count >= MaximumCachedPrograms
+                || CachedPatternBytes + patternBytes > MaximumCachedPatternBytes
+            )
+            {
+                ProgramCache.Clear();
+                CachedPatternBytes = 0;
+            }
+            ProgramCache[key] = compiled;
+            CachedPatternBytes += patternBytes;
+            return compiled;
+        }
+    }
+
+    private static ScalarRegexProgram CompileProgramUncached(string source, RegexOptions options)
     {
         if (new Translator(source, options).ContainsExplicitScalarFlags())
         {

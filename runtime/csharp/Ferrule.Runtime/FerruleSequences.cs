@@ -212,7 +212,7 @@ public static class FerruleSequences
                 detail: error.Message
             );
         }
-        var work = new FerruleScalarRegex.BoundaryWork();
+        var work = regex.UsesBoundaryMachine ? new FerruleScalarRegex.BoundaryWork() : null;
         try
         {
             if (regex.IsMatch(string.Empty, work))

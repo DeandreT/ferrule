@@ -24,9 +24,7 @@ public static partial class FerruleFunctions
         var regex = CompileRegex("matches", pattern, flags);
         try
         {
-            return FerruleValue.FromBoolean(
-                regex.IsMatch(input, new FerruleScalarRegex.BoundaryWork())
-            );
+            return FerruleValue.FromBoolean(regex.IsMatch(input));
         }
         catch (FerruleScalarRegex.WorkLimitException error)
         {
@@ -48,15 +46,15 @@ public static partial class FerruleFunctions
         {
             throw InvalidArgument("replace", "replacement exceeds 64 KiB");
         }
-        var regex = CompileRegex("replace", pattern, flags, out var captureGroups);
-        var work = new FerruleScalarRegex.BoundaryWork();
+        var regex = CompileRegex("replace", pattern, flags);
+        var work = regex.UsesBoundaryMachine ? new FerruleScalarRegex.BoundaryWork() : null;
         try
         {
             if (regex.IsMatch(string.Empty, work))
             {
                 throw InvalidArgument("replace", "pattern matches a zero-length string");
             }
-            var tokens = ParseReplacement(replacement, captureGroups.Length - 1);
+            var tokens = ParseReplacement(replacement, regex.CaptureCount - 1);
             var output = new StringBuilder();
             var outputBytes = 0;
             var end = 0;
@@ -74,9 +72,9 @@ public static partial class FerruleFunctions
                         AppendBounded(output, token.Literal, ref outputBytes);
                         continue;
                     }
-                    if (token.Group < captureGroups.Length)
+                    if (token.Group < regex.CaptureCount)
                     {
-                        var group = match.Groups[captureGroups[token.Group]];
+                        var group = match.Groups[token.Group];
                         if (group.Success)
                         {
                             AppendBounded(output, group.Value, ref outputBytes);
@@ -99,13 +97,6 @@ public static partial class FerruleFunctions
         string function,
         string pattern,
         string flags
-    ) => CompileRegex(function, pattern, flags, out _);
-
-    private static FerruleScalarRegex.ScalarRegexProgram CompileRegex(
-        string function,
-        string pattern,
-        string flags,
-        out int[] captureGroups
     )
     {
         if (Encoding.UTF8.GetByteCount(pattern) > MaximumRegexPatternBytes)
@@ -126,9 +117,7 @@ public static partial class FerruleFunctions
         }
         try
         {
-            var program = FerruleScalarRegex.CompileProgram(pattern, options);
-            captureGroups = Enumerable.Range(0, program.CaptureCount).ToArray();
-            return program;
+            return FerruleScalarRegex.CompileProgram(pattern, options);
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException)
         {
