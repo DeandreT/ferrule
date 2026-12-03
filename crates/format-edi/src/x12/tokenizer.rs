@@ -20,9 +20,10 @@ pub(super) fn tokenize(
     let mut remaining = text.trim_start();
     let mut discovery_work = text.len().saturating_mul(2);
     let mut syntax = discover(remaining, configured, &mut discovery_work)?;
+    let estimated = (text.len() / 24).min(100_000);
     let mut result = Tokenized {
-        segments: Vec::new(),
-        component_joins: Vec::new(),
+        segments: Vec::with_capacity(estimated),
+        component_joins: Vec::with_capacity(estimated),
         first_component: syntax.component,
     };
     while !remaining.is_empty() {
@@ -41,31 +42,64 @@ pub(super) fn tokenize(
         if raw.is_empty() {
             continue;
         }
-        let mut parts = split_unescaped(raw, syntax.element, syntax.release)?.into_iter();
-        let id = parts.next().unwrap_or_default().to_string();
-        let is_isa = id == "ISA";
-        let elements = parts
-            .map(|element| {
-                // ISA11 and ISA16 declare delimiters rather than repetitions or
-                // components. Preserve their complete scalar values.
-                if is_isa {
-                    return Ok(vec![vec![element.to_string()]]);
+        let (id, elements) = if syntax.release.is_none() {
+            let mut parts = raw.split(syntax.element);
+            let id = parts.next().unwrap_or_default().to_string();
+            let is_isa = id == "ISA";
+            let mut elements = Vec::with_capacity(8);
+            for element in parts {
+                if is_isa
+                    || (!element.contains(syntax.component)
+                        && syntax.repetition.is_none_or(|r| !element.contains(r)))
+                {
+                    elements.push(vec![vec![element.to_string()]]);
+                } else {
+                    let repeats = match syntax.repetition {
+                        Some(repetition) => element
+                            .split(repetition)
+                            .map(|repeat| {
+                                repeat.split(syntax.component).map(str::to_string).collect()
+                            })
+                            .collect(),
+                        None => vec![
+                            element
+                                .split(syntax.component)
+                                .map(str::to_string)
+                                .collect(),
+                        ],
+                    };
+                    elements.push(repeats);
                 }
-                let repeats = match syntax.repetition {
-                    Some(repetition) => split_unescaped(element, repetition, syntax.release)?,
-                    None => vec![element],
-                };
-                repeats
-                    .into_iter()
-                    .map(|repeat| {
-                        split_unescaped(repeat, syntax.component, syntax.release)?
-                            .into_iter()
-                            .map(|part| decode_release(part, syntax.release))
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, EdiFormatError>>()?;
+            }
+            (id, elements)
+        } else {
+            let mut parts = split_unescaped(raw, syntax.element, syntax.release)?.into_iter();
+            let id = parts.next().unwrap_or_default().to_string();
+            let is_isa = id == "ISA";
+            let elements = parts
+                .map(|element| {
+                    // ISA11 and ISA16 declare delimiters rather than repetitions or
+                    // components. Preserve their complete scalar values.
+                    if is_isa {
+                        return Ok(vec![vec![element.to_string()]]);
+                    }
+                    let repeats = match syntax.repetition {
+                        Some(repetition) => split_unescaped(element, repetition, syntax.release)?,
+                        None => vec![element],
+                    };
+                    repeats
+                        .into_iter()
+                        .map(|repeat| {
+                            split_unescaped(repeat, syntax.component, syntax.release)?
+                                .into_iter()
+                                .map(|part| decode_release(part, syntax.release))
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, EdiFormatError>>()?;
+            (id, elements)
+        };
         result.segments.push(Segment { id, elements });
         result.component_joins.push(syntax.component);
     }
@@ -77,6 +111,12 @@ fn take_segment(
     terminator: char,
     release: Option<char>,
 ) -> Result<(&str, &str), EdiFormatError> {
+    if release.is_none() {
+        return match text.find(terminator) {
+            Some(index) => Ok((&text[..index], &text[index + terminator.len_utf8()..])),
+            None => Ok((text, "")),
+        };
+    }
     let mut characters = text.char_indices();
     while let Some((index, character)) = characters.next() {
         if Some(character) == release {

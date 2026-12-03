@@ -36,6 +36,7 @@ where
     // default materialization or eager native writer allocation.
     preflight(profile, document, limits)?;
     // Inspect before cloning or calling the eager native formatter/writer.
+    let mut path = Vec::with_capacity(16);
     let mut view = private_view(
         profile,
         SchemaCursor::root(&profile.schema),
@@ -43,7 +44,7 @@ where
         &mut Budget::default(),
         &mut 0,
         0,
-        &mut Vec::new(),
+        &mut path,
         false,
     )?;
     format_edi::apply_output_lexical_formats(&mut view, &profile.lexical)?;
@@ -109,14 +110,14 @@ fn native_write(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn private_view(
+fn private_view<'s>(
     profile: &Profile,
-    node: SchemaCursor<'_>,
+    node: SchemaCursor<'s>,
     instance: &Instance,
     budget: &mut Budget,
     text: &mut usize,
     depth: usize,
-    path: &mut Vec<String>,
+    path: &mut Vec<&'s str>,
     item: bool,
 ) -> Result<Instance, X12BoundaryError> {
     let schema = node.schema();
@@ -163,63 +164,72 @@ fn private_view(
             Ok(instance.clone())
         }
         (SchemaKind::Group { children, .. }, Instance::Group(fields)) => {
-            let mut names = std::collections::BTreeSet::new();
-            for (name, _) in fields.iter() {
-                if !names.insert(name) || !children.iter().any(|child| child.name == *name) {
-                    return Err(fail("undeclared or duplicate output field"));
+            if fields.len() <= 12 {
+                for (index, (name, _)) in fields.iter().enumerate() {
+                    if fields[..index].iter().any(|(prev, _)| prev == name)
+                        || !children.iter().any(|child| child.name == *name)
+                    {
+                        return Err(fail("undeclared or duplicate output field"));
+                    }
+                }
+            } else {
+                let mut names = std::collections::BTreeSet::new();
+                for (name, _) in fields.iter() {
+                    if !names.insert(name) || !children.iter().any(|child| child.name == *name) {
+                        return Err(fail("undeclared or duplicate output field"));
+                    }
                 }
             }
             let segment = node.segment_id().is_some();
-            let mut output = Vec::new();
+            let mut output = Vec::with_capacity(fields.len());
             for child_node in node.children() {
                 let child = child_node.schema();
-                path.push(child.name.clone());
+                path.push(child.name.as_str());
                 let value = instance.field(&child.name);
                 let id = child_node.segment_id();
                 let completion_trailer =
                     profile.autocomplete.is_some() && matches!(id, Some("SE" | "GE" | "IEA"));
-                match value {
-                    Some(value) => output.push((
-                        child.name.clone(),
-                        private_view(
-                            profile,
-                            child_node,
-                            value,
-                            budget,
-                            text,
-                            depth + 1,
-                            path,
-                            false,
-                        )?,
-                    )),
+                let step = match value {
+                    Some(value) => private_view(
+                        profile,
+                        child_node,
+                        value,
+                        budget,
+                        text,
+                        depth + 1,
+                        path,
+                        false,
+                    )
+                    .map(|mapped| {
+                        output.push((child.name.clone(), mapped));
+                    }),
                     None if child.repeating => {
                         if profile.envelope == EnvelopeProfile::RepeatingEnvelope
                             && matches!(id, Some("ISA" | "GS"))
                         {
-                            return Err(X12BoundaryError::Value {
+                            Err(X12BoundaryError::Value {
                                 path: path.join("/"),
                                 reason: "missing header for a repeating-interchange owner",
-                            });
+                            })
+                        } else if !completion_trailer {
+                            wire::cardinality(child, 0, path).and_then(|()| budget.node(depth + 1))
+                        } else {
+                            budget.node(depth + 1)
                         }
-                        if !completion_trailer {
-                            wire::cardinality(child, 0, path)?;
-                        }
-                        budget.node(depth + 1)?;
                     }
                     None if !segment
                         && matches!(child.kind, SchemaKind::Group { .. })
                         && !completion_trailer =>
                     {
-                        return Err(X12BoundaryError::Value {
+                        Err(X12BoundaryError::Value {
                             path: path.join("/"),
                             reason: "missing required output group",
-                        });
+                        })
                     }
-                    None => {
-                        budget.node(depth + 1)?;
-                    }
-                }
+                    None => budget.node(depth + 1),
+                };
                 path.pop();
+                step?;
             }
             Ok(Instance::Group(output.into()))
         }

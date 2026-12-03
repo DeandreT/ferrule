@@ -53,27 +53,40 @@ fn fields(name: &str, count: usize) -> SchemaNode {
     )
 }
 fn test_profile(note: SchemaNode) -> Profile {
+    let schema = SchemaNode::group(
+        "Envelope",
+        vec![
+            fields("ISA", 16),
+            fields("GS", 8),
+            fields("ST", 2),
+            note,
+            fields("SE", 2),
+            fields("GE", 2),
+            fields("IEA", 2),
+        ],
+    );
+    let declared_ids = SchemaCursor::root(&schema)
+        .segments()
+        .filter_map(SchemaCursor::segment_id)
+        .map(str::to_owned)
+        .collect();
+    let st_width = SchemaCursor::root(&schema)
+        .segments()
+        .find(|node| node.segment_id() == Some("ST"))
+        .map(|node| children(node.schema()).len());
     Profile {
         line_ending: mapping::X12SegmentLineEnding::Lf,
-        schema: SchemaNode::group(
-            "Envelope",
-            vec![
-                fields("ISA", 16),
-                fields("GS", 8),
-                fields("ST", 2),
-                note,
-                fields("SE", 2),
-                fields("GE", 2),
-                fields("IEA", 2),
-            ],
-        ),
+        schema,
         version: "00401",
         envelope: EnvelopeProfile::Single,
         syntax: None,
         lenient: false,
         implied: Vec::new(),
         lexical: Vec::new(),
-        constraints: BTreeMap::new(),
+        lexical_trie: PathTrie::default(),
+        constraints: PathTrie::default(),
+        declared_ids,
+        st_width,
         autocomplete: None,
     }
 }
@@ -736,4 +749,65 @@ fn empty_elements_read_as_null_without_lexical_constraint_checks() {
             })
         ));
     }
+}
+
+#[test]
+fn borrowed_path_constraints_lexical_reserve_and_lazy_error_paths_preserve_diagnostics() {
+    let mut nte = fields("NTE", 2).repeating();
+    if let SchemaKind::Group { children, .. } = &mut nte.kind {
+        children[1] = SchemaNode::scalar("E02", ScalarType::Int);
+    }
+    let profile = test_profile(nte);
+    let mut desc_val: serde_json::Value = serde_json::from_str(&descriptor_for(&profile)).unwrap();
+    let constraint =
+        EdiValueConstraint::new(vec!["NTE".into(), "E01".into()], 2, 4, vec!["one".into()])
+            .unwrap();
+    desc_val["constraints"] = serde_json::to_value([&constraint]).unwrap();
+    desc_val["lexical_formats"] = serde_json::json!([
+        { "path": ["NTE", "E02"], "kind": { "decimal": { "max_chars": 4 } } }
+    ]);
+    let desc = desc_val.to_string();
+
+    // Failing constraint on second repeating item reports occurrence-indexed owner path.
+    let bad_wire = WIRE
+        .replace("NTE*one~", "NTE*one*12~")
+        .replace("NTE*two~", "NTE*bad*34~");
+    let err = parse_x12(&desc, &bad_wire).unwrap_err();
+    assert!(matches!(
+        &err,
+        X12BoundaryError::Value {
+            path,
+            reason: "lexical length or code-list constraint failed"
+        } if path == "NTE[1]/E01"
+    ));
+
+    // Direct lexical scalar reservation rejects oversized integer with exact path.
+    let ok_wire = WIRE
+        .replace("NTE*one~", "NTE*one*12~")
+        .replace("NTE*two~", "NTE*one*34~");
+    let mut parsed = parse_x12(&desc, &ok_wire).unwrap();
+    assert_eq!(serialize_x12(&desc, &parsed, None).unwrap(), ok_wire);
+    if let Instance::Group(root) = &mut parsed
+        && let Some((_, Instance::Repeated(items))) = root.iter_mut().find(|(n, _)| n == "NTE")
+        && let Instance::Group(second) = &mut items[1]
+    {
+        second[1].1 = Instance::Scalar(Value::Int(12345));
+    }
+    let lex_err = serialize_x12(&desc, &parsed, None).unwrap_err();
+    assert!(matches!(
+        &lex_err,
+        X12BoundaryError::Native(format_edi::EdiFormatError::LexicalFormatValue { path, .. })
+            if path == "NTE/E02"
+    ));
+
+    // Lazy error path construction in ScopeContext::resolve_source_field_in_frame preserves exact frame/path.
+    let scope = crate::ScopeContext::new(&parsed);
+    let miss = scope
+        .resolve_source_field_in_frame(&["NTE"], &["E01"])
+        .unwrap_err();
+    assert!(matches!(
+        miss,
+        crate::SourcePathError::MissingFrame { frame, path }
+            if frame == vec!["NTE".to_string()] && path == vec!["E01".to_string()]
+    ));
 }

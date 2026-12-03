@@ -152,7 +152,6 @@ impl ScopeContext<'_> {
     /// authoritative: its absent optional group is an error rather than a
     /// fallback to another item's group through an outer frame.
     pub fn resolve_instance(&self, path: &[&str]) -> Result<&Instance, SourcePathError> {
-        let owned_path = owned_path(path);
         let mut first_error = None;
 
         for frame in self.frames.iter().rev() {
@@ -166,13 +165,14 @@ impl ScopeContext<'_> {
             return resolve_instance_in(
                 frame.instance,
                 &path[prefix.len()..],
-                &owned_path,
+                &[],
+                path,
                 prefix.len(),
             );
         }
 
         for frame in self.frames.iter().rev() {
-            match resolve_instance_in(frame.instance, path, &owned_path, 0) {
+            match resolve_instance_in(frame.instance, path, &[], path, 0) {
                 Ok(instance) => return Ok(instance),
                 Err(error) => first_error.get_or_insert(error),
             };
@@ -181,13 +181,17 @@ impl ScopeContext<'_> {
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_instance_in(input, rest, &owned_path, 1) {
+            match resolve_instance_in(input, rest, &[], path, 1) {
                 Ok(instance) => return Ok(instance),
                 Err(error) => first_error.get_or_insert(error),
             };
         }
 
-        Err(first_error.unwrap_or(SourcePathError::MissingInstance { path: owned_path }))
+        Err(
+            first_error.unwrap_or_else(|| SourcePathError::MissingInstance {
+                path: owned_path(path),
+            }),
+        )
     }
 
     /// Resolves a complete structured source only within one active frame.
@@ -196,8 +200,6 @@ impl ScopeContext<'_> {
         frame: &[&str],
         path: &[&str],
     ) -> Result<&Instance, SourcePathError> {
-        let mut absolute_path = owned_path(frame);
-        absolute_path.extend(path.iter().map(|segment| (*segment).to_string()));
         let Some(owner) = self.frames.iter().rev().find(|scope_frame| {
             scope_frame.collection.as_ref().is_some_and(|collection| {
                 same_path(frame, collection.path())
@@ -209,7 +211,7 @@ impl ScopeContext<'_> {
                 path: owned_path(path),
             });
         };
-        resolve_instance_in(owner.instance, path, &absolute_path, frame.len())
+        resolve_instance_in(owner.instance, path, frame, path, frame.len())
     }
 
     /// Selects the framed or ordinary structured source used by generated XML
@@ -232,7 +234,6 @@ impl ScopeContext<'_> {
     /// repetition resolves to `Null` immediately and therefore shadows an
     /// outer field with the same path.
     pub fn resolve_scalar(&self, path: &[&str]) -> Result<Value, SourcePathError> {
-        let owned_path = owned_path(path);
         let mut first_error = None;
 
         for frame in self.frames.iter().rev() {
@@ -246,7 +247,8 @@ impl ScopeContext<'_> {
             match resolve_scalar_in(
                 frame.instance,
                 &path[prefix.len()..],
-                &owned_path,
+                &[],
+                path,
                 prefix.len(),
             ) {
                 Ok(value) => return Ok(value),
@@ -255,7 +257,7 @@ impl ScopeContext<'_> {
         }
 
         for frame in self.frames.iter().rev() {
-            match resolve_scalar_in(frame.instance, path, &owned_path, 0) {
+            match resolve_scalar_in(frame.instance, path, &[], path, 0) {
                 Ok(value) => return Ok(value),
                 Err(error) => first_error.get_or_insert(error),
             };
@@ -264,23 +266,24 @@ impl ScopeContext<'_> {
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_scalar_in(input, rest, &owned_path, 1) {
+            match resolve_scalar_in(input, rest, &[], path, 1) {
                 Ok(value) => return Ok(value),
                 Err(error) => first_error.get_or_insert(error),
             };
         }
 
-        Err(first_error.unwrap_or(SourcePathError::ExpectedScalar {
-            path: owned_path,
-            found: InstanceKind::Group,
-        }))
+        Err(
+            first_error.unwrap_or_else(|| SourcePathError::ExpectedScalar {
+                path: owned_path(path),
+                found: InstanceKind::Group,
+            }),
+        )
     }
 
     /// Reads a statically validated SourceField expression. An absolute path
     /// owned by the active collection cannot borrow a value from another item.
     /// Ordinary relative paths retain innermost-to-outermost broadcast lookup.
     pub fn resolve_source_field(&self, path: &[&str]) -> Result<Value, SourcePathError> {
-        let owned_path = owned_path(path);
         for frame in self.frames.iter().rev() {
             let Some(collection) = &frame.collection else {
                 continue;
@@ -290,7 +293,8 @@ impl ScopeContext<'_> {
                 return resolve_source_field_in(
                     frame.instance,
                     &path[prefix.len()..],
-                    &owned_path,
+                    &[],
+                    path,
                     prefix.len(),
                 );
             }
@@ -299,7 +303,7 @@ impl ScopeContext<'_> {
         let mut first_owner = None;
         let mut first_absence = None;
         for frame in self.frames.iter().rev() {
-            match resolve_scalar_in(frame.instance, path, &owned_path, 0) {
+            match resolve_scalar_in(frame.instance, path, &[], path, 0) {
                 Ok(value) => return Ok(value),
                 Err(error) => {
                     let owns_path = path.is_empty()
@@ -319,7 +323,7 @@ impl ScopeContext<'_> {
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_scalar_in(input, rest, &owned_path, 1) {
+            match resolve_scalar_in(input, rest, &[], path, 1) {
                 Ok(value) => return Ok(value),
                 Err(_) if first_owner.is_none() => first_owner = Some((input, rest, 1)),
                 Err(_) => {}
@@ -327,7 +331,7 @@ impl ScopeContext<'_> {
         }
         match first_owner.or(first_absence) {
             Some((instance, suffix, offset)) => {
-                resolve_source_field_in(instance, suffix, &owned_path, offset)
+                resolve_source_field_in(instance, suffix, &[], path, offset)
             }
             None => self.resolve_scalar(path),
         }
@@ -341,8 +345,6 @@ impl ScopeContext<'_> {
         frame: &[&str],
         path: &[&str],
     ) -> Result<Value, SourcePathError> {
-        let mut absolute_path = owned_path(frame);
-        absolute_path.extend(path.iter().map(|segment| (*segment).to_string()));
         let Some(owner) = self.frames.iter().rev().find(|scope_frame| {
             scope_frame.collection.as_ref().is_some_and(|collection| {
                 same_path(frame, collection.path())
@@ -354,7 +356,7 @@ impl ScopeContext<'_> {
                 path: owned_path(path),
             });
         };
-        resolve_source_field_in(owner.instance, path, &absolute_path, frame.len())
+        resolve_source_field_in(owner.instance, path, frame, path, frame.len())
     }
 
     /// Resolves `path` only against the innermost active collection matching
@@ -369,8 +371,6 @@ impl ScopeContext<'_> {
         frame: &[&str],
         path: &[&str],
     ) -> Result<Value, SourcePathError> {
-        let mut absolute_path = owned_path(frame);
-        absolute_path.extend(path.iter().map(|segment| (*segment).to_string()));
         let Some(owner) = self.frames.iter().rev().find(|scope_frame| {
             scope_frame.collection.as_ref().is_some_and(|collection| {
                 same_path(frame, collection.path())
@@ -383,7 +383,7 @@ impl ScopeContext<'_> {
             });
         };
 
-        resolve_scalar_in(owner.instance, path, &absolute_path, frame.len())
+        resolve_scalar_in(owner.instance, path, frame, path, frame.len())
     }
 }
 
@@ -409,10 +409,18 @@ fn first_repeated(instance: &Instance) -> Option<&Instance> {
     }
 }
 
+fn combined_owned_path(prefix: &[&str], path: &[&str]) -> Vec<String> {
+    let mut out = Vec::with_capacity(prefix.len() + path.len());
+    out.extend(prefix.iter().map(|segment| (*segment).to_string()));
+    out.extend(path.iter().map(|segment| (*segment).to_string()));
+    out
+}
+
 fn resolve_scalar_in(
     source: &Instance,
     path: &[&str],
-    owned_path: &[String],
+    error_prefix: &[&str],
+    error_path: &[&str],
     segment_offset: usize,
 ) -> Result<Value, SourcePathError> {
     let mut current = source;
@@ -425,13 +433,13 @@ fn resolve_scalar_in(
             let found = InstanceKind::of(current);
             if matches!(found, InstanceKind::Group | InstanceKind::DocumentSet) {
                 SourcePathError::MissingField {
-                    path: owned_path.to_vec(),
+                    path: combined_owned_path(error_prefix, error_path),
                     segment: segment_offset + segment,
                     field: field_name.to_string(),
                 }
             } else {
                 SourcePathError::CannotTraverse {
-                    path: owned_path.to_vec(),
+                    path: combined_owned_path(error_prefix, error_path),
                     segment: segment_offset + segment,
                     found,
                 }
@@ -446,7 +454,7 @@ fn resolve_scalar_in(
         .as_scalar()
         .cloned()
         .ok_or_else(|| SourcePathError::ExpectedScalar {
-            path: owned_path.to_vec(),
+            path: combined_owned_path(error_prefix, error_path),
             found: InstanceKind::of(current),
         })
 }
@@ -456,7 +464,8 @@ fn resolve_scalar_in(
 fn resolve_source_field_in(
     source: &Instance,
     path: &[&str],
-    owned_path: &[String],
+    error_prefix: &[&str],
+    error_path: &[&str],
     segment_offset: usize,
 ) -> Result<Value, SourcePathError> {
     let mut current = source;
@@ -474,7 +483,7 @@ fn resolve_source_field_in(
                 Ok(Value::Null)
             } else {
                 Err(SourcePathError::CannotTraverse {
-                    path: owned_path.to_vec(),
+                    path: combined_owned_path(error_prefix, error_path),
                     segment: segment_offset + segment,
                     found,
                 })
@@ -489,7 +498,7 @@ fn resolve_source_field_in(
         .as_scalar()
         .cloned()
         .ok_or_else(|| SourcePathError::ExpectedScalar {
-            path: owned_path.to_vec(),
+            path: combined_owned_path(error_prefix, error_path),
             found: InstanceKind::of(current),
         })
 }
@@ -497,25 +506,26 @@ fn resolve_source_field_in(
 fn resolve_instance_in<'a>(
     source: &'a Instance,
     path: &[&str],
-    owned_path: &[String],
+    error_prefix: &[&str],
+    error_path: &[&str],
     segment_offset: usize,
 ) -> Result<&'a Instance, SourcePathError> {
     let mut current = source;
     for (segment, field_name) in path.iter().enumerate() {
         current = first_repeated(current).ok_or_else(|| SourcePathError::MissingInstance {
-            path: owned_path.to_vec(),
+            path: combined_owned_path(error_prefix, error_path),
         })?;
         current = current.field(field_name).ok_or_else(|| {
             let found = InstanceKind::of(current);
             if matches!(found, InstanceKind::Group | InstanceKind::DocumentSet) {
                 SourcePathError::MissingField {
-                    path: owned_path.to_vec(),
+                    path: combined_owned_path(error_prefix, error_path),
                     segment: segment_offset + segment,
                     field: field_name.to_string(),
                 }
             } else {
                 SourcePathError::CannotTraverse {
-                    path: owned_path.to_vec(),
+                    path: combined_owned_path(error_prefix, error_path),
                     segment: segment_offset + segment,
                     found,
                 }
@@ -523,7 +533,7 @@ fn resolve_instance_in<'a>(
         })?;
     }
     first_repeated(current).ok_or_else(|| SourcePathError::MissingInstance {
-        path: owned_path.to_vec(),
+        path: combined_owned_path(error_prefix, error_path),
     })
 }
 

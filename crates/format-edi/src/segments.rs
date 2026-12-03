@@ -38,8 +38,8 @@ pub(crate) use read::{
     read_edifact_segments, read_segments, read_segments_with_subcomponent_escape, read_x12_segments,
 };
 
-pub(crate) use value::scalar_or_fixed;
-use value::{escape, write_component};
+use value::{escape, escape_owned, validate_unescaped, write_component};
+pub(crate) use value::{scalar_or_fixed, validate_scalar_or_fixed};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
@@ -212,6 +212,7 @@ mod edifact_group_classification_regressions {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Shape<'a> {
     Segment(&'a [SchemaNode]),
     Container(&'a [SchemaNode]),
@@ -457,6 +458,15 @@ pub(crate) fn write_segments_with_encoding(
 ) -> Result<String, EdiFormatError> {
     crate::refuse_json_tuple(schema)?;
     validate_instance_shape(schema, instance)?;
+    write_segments_with_encoding_validated(schema, instance, opts, encoding)
+}
+
+pub(crate) fn write_segments_with_encoding_validated(
+    schema: &SchemaNode,
+    instance: &Instance,
+    opts: &WriteOptions,
+    encoding: Option<SegmentEncoding>,
+) -> Result<String, EdiFormatError> {
     let mut out = String::new();
     let mut options = *opts;
     write_node(schema, instance, &mut options, &mut out, true, encoding)?;
@@ -478,9 +488,11 @@ pub(crate) fn serialize_segments_with_encoding(
     opts: &WriteOptions,
     encoding: Option<SegmentEncoding>,
 ) -> Result<String, EdiFormatError> {
-    let mut out = String::new();
+    let mut out = String::with_capacity(segments.len().saturating_mul(32));
     let mut options = *opts;
     let opts = &mut options;
+    let simple_escape = opts.release.is_none() && !matches!(opts.style, WriteStyle::Hl7 { .. });
+    let mut serialized: Vec<String> = Vec::with_capacity(16);
     for segment in segments {
         if let WriteStyle::Edifact { default_v4 } = opts.style
             && segment.id == "UNB"
@@ -494,7 +506,7 @@ pub(crate) fn serialize_segments_with_encoding(
                 .unwrap_or(default_v4)
                 .then_some('*');
         }
-        let mut serialized = Vec::with_capacity(segment.elements.len());
+        serialized.clear();
         for (index, element) in segment.elements.iter().enumerate() {
             if matches!(opts.style, WriteStyle::Hl7 { .. })
                 && matches!(segment.id.as_str(), "FHS" | "BHS" | "MSH")
@@ -514,23 +526,36 @@ pub(crate) fn serialize_segments_with_encoding(
                 ("ISA", 15) => Some(opts.component),
                 _ => None,
             };
-            let repeats = element
-                .iter()
-                .map(|components| {
-                    components
-                        .iter()
-                        .map(|component| escape(component, &segment.id, opts, allowed_reserved))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map(|components| components.join(&opts.component.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if repeats.len() > 1 && opts.repetition.is_none() {
+            if element.len() > 1 && opts.repetition.is_none() {
                 return Err(EdiFormatError::UnsupportedSchema(format!(
                     "segment `{}` contains repeated elements, but this dialect has no repetition separator",
                     segment.id
                 )));
             }
-            serialized.push(repeats.join(&opts.repetition.unwrap_or_default().to_string()));
+            if simple_escape && element.len() == 1 && element[0].len() == 1 {
+                let text = &element[0][0];
+                validate_unescaped(text, &segment.id, opts, allowed_reserved)?;
+                serialized.push(text.clone());
+                continue;
+            }
+            let mut joined = String::new();
+            for (repeat_index, components) in element.iter().enumerate() {
+                if repeat_index > 0 {
+                    joined.push(opts.repetition.unwrap_or_default());
+                }
+                for (comp_index, component) in components.iter().enumerate() {
+                    if comp_index > 0 {
+                        joined.push(opts.component);
+                    }
+                    if simple_escape {
+                        validate_unescaped(component, &segment.id, opts, allowed_reserved)?;
+                        joined.push_str(component);
+                    } else {
+                        joined.push_str(&escape(component, &segment.id, opts, allowed_reserved)?);
+                    }
+                }
+            }
+            serialized.push(joined);
         }
         if let Some(encode) = encoding {
             encode(&segment.id, &mut serialized, opts)?;
@@ -568,7 +593,7 @@ fn validate_single_instance(
             let Instance::Scalar(value) = instance else {
                 return Err(instance_shape_error(schema, "a scalar", instance));
             };
-            scalar_or_fixed(schema, Some(value)).map(|_| ())
+            validate_scalar_or_fixed(schema, Some(value))
         }
         SchemaKind::ScalarUnion { .. } => Err(EdiFormatError::UnsupportedSchema(format!(
             "EDI node `{}` cannot preserve a heterogeneous scalar union",
@@ -952,7 +977,7 @@ fn write_one_repeat(
             {
                 text.push_str(default);
             }
-            escape(&text, &schema.name, opts, allowed_reserved)
+            escape_owned(text, &schema.name, opts, allowed_reserved)
         }
         SchemaKind::ScalarUnion { .. } => Err(EdiFormatError::UnsupportedSchema(format!(
             "EDI node `{}` cannot preserve a heterogeneous scalar union",
@@ -968,7 +993,9 @@ fn write_one_repeat(
             while components.last().is_some_and(String::is_empty) {
                 components.pop();
             }
-            Ok(components.join(&opts.component.to_string()))
+            let mut sep_buf = [0u8; 4];
+            let sep = opts.component.encode_utf8(&mut sep_buf);
+            Ok(components.join(sep))
         }
     }
 }

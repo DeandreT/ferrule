@@ -285,6 +285,9 @@ pub fn apply_output_lexical_formats(
     instance: &mut Instance,
     formats: &[EdiLexicalFormat],
 ) -> Result<(), EdiFormatError> {
+    if formats.is_empty() {
+        return Ok(());
+    }
     let mut paths = std::collections::BTreeSet::new();
     for format in formats {
         let path = format.path();
@@ -297,6 +300,93 @@ pub fn apply_output_lexical_formats(
         apply_output_lexical_format(instance, path, path, format.kind())?;
     }
     Ok(())
+}
+
+/// Formats one scalar value according to an EDI output lexical format without
+/// wrapping it in a temporary instance tree.
+pub fn format_output_lexical_scalar(
+    value: &Value,
+    kind: EdiLexicalKind,
+    path: &[&str],
+) -> Result<Value, EdiFormatError> {
+    let mut formatted = value.clone();
+    apply_output_lexical_value(&mut formatted, kind, || path.join("/"))?;
+    Ok(formatted)
+}
+
+fn apply_output_lexical_value(
+    value: &mut Value,
+    kind: EdiLexicalKind,
+    format_path: impl FnOnce() -> String,
+) -> Result<(), EdiFormatError> {
+    match value {
+        Value::Null | Value::JsonNull(_) | Value::XmlNil(_) => Ok(()),
+        Value::Float(number) => match kind {
+            EdiLexicalKind::Decimal { max_chars } => {
+                *number =
+                    canonical_edi_decimal(*number, usize::from(max_chars)).map_err(|reason| {
+                        EdiFormatError::LexicalFormatValue {
+                            path: format_path(),
+                            value: number.to_string(),
+                            reason,
+                        }
+                    })?;
+                Ok(())
+            }
+            _ => Err(EdiFormatError::LexicalFormatValue {
+                path: format_path(),
+                value: number.to_string(),
+                reason: "expected a string date/time lexical value",
+            }),
+        },
+        Value::Int(number) => match kind {
+            EdiLexicalKind::Decimal { max_chars }
+                if i64_text_len(*number) <= usize::from(max_chars) =>
+            {
+                Ok(())
+            }
+            EdiLexicalKind::Decimal { .. } => Err(EdiFormatError::LexicalFormatValue {
+                path: format_path(),
+                value: number.to_string(),
+                reason: "integer exceeds the declared EDI decimal length",
+            }),
+            _ => Err(EdiFormatError::LexicalFormatValue {
+                path: format_path(),
+                value: number.to_string(),
+                reason: "expected a string date/time lexical value",
+            }),
+        },
+        Value::String(text) => {
+            *text = if let EdiLexicalKind::Decimal { max_chars } = kind {
+                validate_edi_decimal_string(text, usize::from(max_chars))
+            } else {
+                compact_lexical(text, kind)
+            }
+            .map_err(|reason| EdiFormatError::LexicalFormatValue {
+                path: format_path(),
+                value: text.clone(),
+                reason,
+            })?;
+            Ok(())
+        }
+        other => Err(EdiFormatError::LexicalFormatValue {
+            path: format_path(),
+            value: format!("{other:?}"),
+            reason: "expected a string date/time lexical value",
+        }),
+    }
+}
+
+fn i64_text_len(value: i64) -> usize {
+    let mut len = usize::from(value < 0);
+    let mut magnitude = value.unsigned_abs();
+    loop {
+        len += 1;
+        magnitude /= 10;
+        if magnitude == 0 {
+            return len;
+        }
+    }
 }
 
 fn apply_output_lexical_format(
@@ -324,61 +414,9 @@ fn apply_output_lexical_format(
             };
             apply_output_lexical_format(value, tail, full_path, kind)
         }
-        Instance::Scalar(value) if remaining.is_empty() => match value {
-            Value::Null | Value::JsonNull(_) | Value::XmlNil(_) => Ok(()),
-            Value::Float(number) => match kind {
-                EdiLexicalKind::Decimal { max_chars } => {
-                    *number = canonical_edi_decimal(*number, usize::from(max_chars)).map_err(
-                        |reason| EdiFormatError::LexicalFormatValue {
-                            path: full_path.join("/"),
-                            value: number.to_string(),
-                            reason,
-                        },
-                    )?;
-                    Ok(())
-                }
-                _ => Err(EdiFormatError::LexicalFormatValue {
-                    path: full_path.join("/"),
-                    value: number.to_string(),
-                    reason: "expected a string date/time lexical value",
-                }),
-            },
-            Value::Int(number) => match kind {
-                EdiLexicalKind::Decimal { max_chars }
-                    if number.to_string().len() <= usize::from(max_chars) =>
-                {
-                    Ok(())
-                }
-                EdiLexicalKind::Decimal { .. } => Err(EdiFormatError::LexicalFormatValue {
-                    path: full_path.join("/"),
-                    value: number.to_string(),
-                    reason: "integer exceeds the declared EDI decimal length",
-                }),
-                _ => Err(EdiFormatError::LexicalFormatValue {
-                    path: full_path.join("/"),
-                    value: number.to_string(),
-                    reason: "expected a string date/time lexical value",
-                }),
-            },
-            Value::String(text) => {
-                *text = if let EdiLexicalKind::Decimal { max_chars } = kind {
-                    validate_edi_decimal_string(text, usize::from(max_chars))
-                } else {
-                    compact_lexical(text, kind)
-                }
-                .map_err(|reason| EdiFormatError::LexicalFormatValue {
-                    path: full_path.join("/"),
-                    value: text.clone(),
-                    reason,
-                })?;
-                Ok(())
-            }
-            other => Err(EdiFormatError::LexicalFormatValue {
-                path: full_path.join("/"),
-                value: format!("{other:?}"),
-                reason: "expected a string date/time lexical value",
-            }),
-        },
+        Instance::Scalar(value) if remaining.is_empty() => {
+            apply_output_lexical_value(value, kind, || full_path.join("/"))
+        }
         Instance::Scalar(_) => Err(EdiFormatError::InvalidLexicalFormatLayout {
             path: full_path.join("/"),
             reason: "path crosses a scalar",
