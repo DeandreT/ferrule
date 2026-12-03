@@ -728,12 +728,15 @@ impl Reader<'_, '_> {
                         reason: "fixed value or string length mismatch",
                     });
                 }
-                if let Some(constraint) = self.profile.constraints.get(path) {
+                // An absent or empty element reads as null, as in the native source
+                // validator: a lexical constraint adds no requiredness rule.
+                if !raw.is_empty()
+                    && let Some(constraint) = self.profile.constraints.get(path)
+                {
                     let length = raw.chars().count();
                     if length < constraint.min_chars() as usize
                         || length > constraint.max_chars() as usize
-                        || !raw.is_empty()
-                            && !constraint.allowed_values().is_empty()
+                        || !constraint.allowed_values().is_empty()
                             && !constraint.allowed_values().iter().any(|value| value == raw)
                     {
                         return Err(X12BoundaryError::Value {

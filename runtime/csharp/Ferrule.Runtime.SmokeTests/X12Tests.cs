@@ -441,7 +441,21 @@ internal static partial class Program
         X12Error(FerruleX12Error.Value, () =>
             FerruleX12.ParseEmbedded(
                 constrained,
-                X12UnicodeWire.Replace("*VN*", "**", StringComparison.Ordinal)
+                X12UnicodeWire.Replace("*VN*", "*VNX*", StringComparison.Ordinal)
+            )
+        );
+        // An empty element reads as null, as in the native source validator: the
+        // lexical constraint applies only to present text.
+        string emptyWire = X12UnicodeWire.Replace("*VN*", "**", StringComparison.Ordinal);
+        string unconstrained = X12Descriptor(X12RootSchema(unqualified));
+        Equal(
+            FerruleX12.SerializeEmbedded(
+                unconstrained,
+                FerruleX12.ParseEmbedded(unconstrained, emptyWire)
+            ),
+            FerruleX12.SerializeEmbedded(
+                unconstrained,
+                FerruleX12.ParseEmbedded(constrained, emptyWire)
             )
         );
 

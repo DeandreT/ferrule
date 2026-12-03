@@ -706,3 +706,34 @@ fn only_the_segment_terminator_may_be_lf_and_lf_round_trips() {
         ));
     }
 }
+
+#[test]
+fn empty_elements_read_as_null_without_lexical_constraint_checks() {
+    // Matches the native source validator: a lexical constraint applies only to
+    // present text and adds no requiredness rule for an absent or empty element.
+    let profile = test_profile(fields("NTE", 3).repeating());
+    let plain = descriptor_for(&profile);
+    let mut value: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    let constraint =
+        EdiValueConstraint::new(vec!["NTE".into(), "E02".into()], 2, 2, vec!["AB".into()]).unwrap();
+    value["constraints"] = serde_json::to_value([&constraint]).unwrap();
+    let constrained = value.to_string();
+    let wire =
+        |first: &str, second: &str| WIRE.replace("NTE*one~", first).replace("NTE*two~", second);
+    for (first, second) in [("NTE*one~", "NTE*two~"), ("NTE*one**x~", "NTE*two*AB~")] {
+        let text = wire(first, second);
+        assert_eq!(
+            parse_x12(&constrained, &text).unwrap(),
+            parse_x12(&plain, &text).unwrap()
+        );
+    }
+    for second in ["NTE*two*A~", "NTE*two*ABC~", "NTE*two*CD~"] {
+        assert!(matches!(
+            parse_x12(&constrained, &wire("NTE*one~", second)),
+            Err(X12BoundaryError::Value {
+                reason: "lexical length or code-list constraint failed",
+                ..
+            })
+        ));
+    }
+}
