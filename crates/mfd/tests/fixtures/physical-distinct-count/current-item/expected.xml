@@ -1,0 +1,23 @@
+<Results>
+  <Total>4</Total>
+  <Batch>
+    <Total>3</Total>
+    <Row><Total>1</Total></Row>
+    <Row><Total>1</Total></Row>
+    <Row><Total>1</Total></Row>
+    <Row><Total>0</Total></Row>
+    <Row><Total>1</Total></Row>
+    <Row><Total>0</Total></Row>
+  </Batch>
+  <Batch>
+    <Total>2</Total>
+    <Row><Total>1</Total></Row>
+    <Row><Total>1</Total></Row>
+  </Batch>
+  <Batch><Total>0</Total></Batch>
+  <Batch>
+    <Total>0</Total>
+    <Row><Total>0</Total></Row>
+    <Row><Total>0</Total></Row>
+  </Batch>
+</Results>

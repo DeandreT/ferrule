@@ -706,7 +706,7 @@ fn filtered_count_signature(component: &roxmltree::Node) -> bool {
     ) {
         (Some("core"), Some("3"), Some("filter")) => 2,
         (Some("core"), Some("5"), Some("equal" | "not-equal" | "logical-and" | "logical-or")) => 2,
-        (Some("core"), Some("5"), Some("logical-not")) => 1,
+        (Some("core"), Some("5"), Some("logical-not" | "distinct-values")) => 1,
         (Some("core" | "lang"), Some("5"), Some("normalize-space" | "trim" | "empty")) => 1,
         _ => return false,
     };

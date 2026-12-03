@@ -16,6 +16,7 @@ public enum FerruleAggregateOperation
     DecimalSum,
     LastPresentText,
     LastDistinctText,
+    CountDistinctText,
 }
 
 /// <summary>Applies one scalar reduction over an already-evaluated item sequence.</summary>
@@ -64,6 +65,7 @@ public static class FerruleAggregates
                 "`array_count` is only supported on direct collection aggregates.",
                 function: "array_count"
             ),
+            FerruleAggregateOperation.CountDistinctText => CountDistinctText(values, argument),
             FerruleAggregateOperation.Sum => Sum(values),
             FerruleAggregateOperation.Avg => Average(values),
             FerruleAggregateOperation.Min => Extreme(operation, values),
@@ -108,6 +110,40 @@ public static class FerruleAggregates
                 selected = value;
         }
         return selected;
+    }
+
+    private static FerruleValue CountDistinctText(
+        IReadOnlyList<FerruleValue> values,
+        FerruleValue? argument
+    )
+    {
+        if (argument.HasValue)
+            throw new FerruleRuntimeException(
+                FerruleRuntimeError.FunctionInvalidArgument,
+                "`count_distinct_text` does not accept an argument.",
+                function: "count_distinct_text"
+            );
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in values)
+        {
+            if (value.Kind is FerruleValueKind.Null or FerruleValueKind.XmlNil)
+                continue;
+            if (value.Kind != FerruleValueKind.String)
+                throw new FerruleRuntimeException(
+                    FerruleRuntimeError.AggregateUnsupportedScalar,
+                    $"CountDistinctText aggregate cannot accept a {value.Kind} value.",
+                    foundKind: value.Kind,
+                    aggregateOperation: FerruleAggregateOperation.CountDistinctText
+                );
+            if (seen.Count == 4096 && !seen.Contains(value.StringValue))
+                throw new FerruleRuntimeException(
+                    FerruleRuntimeError.FunctionInvalidArgument,
+                    "`count_distinct_text` exceeds 4096 distinct values.",
+                    function: "count_distinct_text"
+                );
+            seen.Add(value.StringValue);
+        }
+        return FerruleValue.FromInt64(seen.Count);
     }
 
     private static FerruleValue DecimalSum(

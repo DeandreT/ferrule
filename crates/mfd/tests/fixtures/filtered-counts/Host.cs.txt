@@ -164,6 +164,24 @@ foreach (var test in cases.RootElement.EnumerateArray())
     };
     if (test.TryGetProperty("reject", out var reject) && reject.GetBoolean())
     {
+        if (test.GetProperty("stage").GetString() == "mapping")
+        {
+            foreach (var (boundary, input) in new[] { ("text", Text()), ("utf8", Bytes()) })
+            {
+                try { _ = GeneratedMapping.Execute(input); }
+                catch (FerruleRuntimeException error) when (
+                    error.Error == FerruleRuntimeError.FunctionInvalidArgument &&
+                    error.Function == "count_distinct_text" &&
+                    error.Message.Contains("exceeds 4096 distinct values", StringComparison.Ordinal))
+                {
+                    Console.WriteLine(JsonSerializer.Serialize(new { name = test.GetProperty("name").GetString(),
+                        boundary, stage = "mapping", category = error.Error.ToString(), error = error.Message }));
+                    continue;
+                }
+                throw new Exception("Distinct-key limit returned an output");
+            }
+            continue;
+        }
         if (test.GetProperty("stage").GetString() != "input") throw new Exception("Wrong expected error stage");
         Refuses(() => Text(), test, "text");
         Refuses(() => Bytes(), test, "utf8");

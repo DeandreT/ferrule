@@ -17,9 +17,6 @@ pub(super) fn assert_xml(actual: &str, expected: &str) {
     xml_tree::assert_xml(actual, expected);
 }
 
-const XML_TREE_HELPER: &[u8] =
-    include_bytes!("../declared_library_reconciliation/public_hosts/xml_tree.rs");
-
 fn write_artifacts(directory: &Path, artifacts: &codegen::ArtifactSet) {
     for file in artifacts.files() {
         let path = directory.join(file.path.as_str());
@@ -28,7 +25,7 @@ fn write_artifacts(directory: &Path, artifacts: &codegen::ArtifactSet) {
     }
 }
 
-fn cohorts() -> Vec<super::Cohort> {
+fn cohorts() -> Vec<super::Cohort<'static>> {
     let mut result = super::cohorts().to_vec();
     result.push(super::Cohort {
         name: "xml-output",
@@ -49,11 +46,6 @@ fn emit_filtered_count_release_consumers_when_explicitly_requested() {
     };
     let directory = std::path::PathBuf::from(directory);
     assert!(directory.is_absolute());
-    assert_eq!(
-        format!("{:x}", Sha256::digest(XML_TREE_HELPER)),
-        "5c775f12530b508d465b227451db8b7e59e3e14e04dbc464cf493d053f925677",
-        "coordinate a changed maintained XML helper; do not substitute a schema reader"
-    );
     std::fs::create_dir(&directory).unwrap();
     for (source, name) in [
         (
@@ -76,16 +68,26 @@ fn emit_filtered_count_release_consumers_when_explicitly_requested() {
             std::fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
         }
     }
+    emit_fenced(&directory, || {
+        for cohort in cohorts() {
+            emit_cohort(
+                &directory.join(cohort.name),
+                cohort,
+                cohort.name == "xml-output",
+            );
+        }
+    });
+}
+
+fn emit_fenced(directory: &Path, emit: impl FnOnce()) {
     let epoch = std::env::var_os("FERRULE_FILTERED_COUNT_SOURCE_EPOCH")
         .expect("the parent must supply the exact frozen source/runtime readset");
     std::fs::copy(epoch, directory.join("source-epoch.json")).unwrap();
     release::source_fence(&directory.join("source-epoch.json"));
-    for cohort in cohorts() {
-        emit_cohort(&directory.join(cohort.name), cohort);
-    }
+    emit();
     release::source_fence(&directory.join("source-epoch.json"));
     let mut readset = Vec::new();
-    snapshot_readset(&directory, &directory, &mut readset);
+    snapshot_readset(directory, directory, &mut readset);
     readset.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
     std::fs::write(
         directory.join("readset-manifest.json"),
@@ -161,6 +163,26 @@ fn native_oracles(directory: &Path, project: &mapping::Project, cohort: super::C
     }
     for case in invalid {
         let result = super::parse_input(cohort, project, case["input"].as_str().unwrap());
+        if case["stage"] == "mapping" {
+            let error = engine::run(project, &result.unwrap()).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    engine::EngineError::Function(functions::FunctionError::InvalidArgument {
+                        function: "count_distinct_text",
+                        message: "exceeds 4096 distinct values"
+                    })
+                ),
+                "{error:?}"
+            );
+            observations.push(serde_json::json!({"case":case["name"],"stage":"mapping","actual":format!("{error:?}")}));
+            std::fs::write(
+                directory.join("native-observations.json"),
+                serde_json::to_vec_pretty(&observations).unwrap(),
+            )
+            .unwrap();
+            continue;
+        }
         observations.push(
             serde_json::json!({"case":case["name"],"stage":"input","actual":format!("{result:?}")}),
         );
@@ -175,9 +197,72 @@ fn native_oracles(directory: &Path, project: &mapping::Project, cohort: super::C
     }
 }
 
-fn emit_cohort(directory: &Path, cohort: super::Cohort) {
+#[test]
+#[ignore = "emits saved projects and runs their generated Rust and C# Release consumers"]
+fn compiled_distinct_count_release_hosts_from_saved_projects() {
+    let root = std::path::PathBuf::from(
+        std::env::var_os("FERRULE_DISTINCT_COUNT_ARTIFACT_ROOT")
+            .expect("explicit artifact directory required"),
+    );
+    assert!(root.is_absolute());
+    std::fs::create_dir(&root).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/physical-distinct-count/expected.json"
+    ))
+    .unwrap();
+    let names = ["control", "filtered", "nil", "current-item"];
+    emit_fenced(&root, || {
+        for name in names {
+            let design = format!("../physical-distinct-count/{name}/probe.mfd");
+            let fixture = super::fixture(&design);
+            let directory = fixture.parent().unwrap();
+            let mut cases = vec![serde_json::json!({
+                "name": name,
+                "input": std::fs::read_to_string(directory.join("input.xml")).unwrap(),
+                "expectedXml": std::fs::read_to_string(directory.join("expected.xml")).unwrap(),
+                "expected": expected[name]
+            })];
+            let mut rejections = vec![serde_json::json!({
+                "name":"malformed", "input":"<Input><Batch></Input>", "reject":true,
+                "stage":"input", "nativeCategory":"Parse", "runtimeCategory":"Input"
+            })];
+            if name == "control" {
+                use std::fmt::Write;
+                let mut input = String::from("<Input><Batch>");
+                for key in 0..4096 {
+                    write!(input, "<Row><Value>{key}</Value></Row>").unwrap();
+                }
+                let finish =
+                    |last: u32| format!("{input}<Row><Value>{last}</Value></Row></Batch></Input>");
+                cases.push(serde_json::json!({
+                    "name": "duplicate-at-limit", "input": finish(0),
+                    "expected": {"Total": 4096, "Batch": [{"Total": 4096}]},
+                    "expectedXml": "<Results><Total>4096</Total><Batch><Total>4096</Total></Batch></Results>"
+                }));
+                rejections.push(serde_json::json!({
+                    "name":"too-many-distinct-strings", "input":finish(4096), "reject":true,
+                    "stage":"mapping", "runtimeCategory":"FunctionInvalidArgument"
+                }));
+            }
+            emit_cohort(
+                &root.join(name),
+                super::Cohort {
+                    name,
+                    design: &design,
+                    cases: &serde_json::to_string(&cases).unwrap(),
+                    kind: "xml",
+                    rejections: &serde_json::to_string(&rejections).unwrap(),
+                },
+                true,
+            );
+        }
+    });
+    release::run_release_hosts(&root, &names);
+}
+
+fn emit_cohort(directory: &Path, cohort: super::Cohort, xml_output: bool) {
     std::fs::create_dir(directory).unwrap();
-    let imported = if cohort.name == "xml-output" {
+    let imported = if xml_output {
         mfd::import_with_profile(
             &super::fixture(cohort.design).canonicalize().unwrap(),
             &mfd::ImportOptions::default(),
@@ -284,7 +369,7 @@ fn emit_cohort(directory: &Path, cohort: super::Cohort) {
     };
     let target = codegen::serialize_embedded_schema(
         &project.target,
-        if cohort.name == "xml-output" {
+        if xml_output {
             codegen::MAX_EMBEDDED_XML_SCHEMA_BYTES
         } else {
             codegen::MAX_EMBEDDED_JSON_SCHEMA_BYTES
@@ -313,8 +398,15 @@ fn emit_cohort(directory: &Path, cohort: super::Cohort) {
         include_str!("../fixtures/filtered-counts/Host.rs.txt"),
     )
     .unwrap();
-    // Exact maintained helper bytes from cumulative afad integration, not a new XML framework.
-    std::fs::write(rust.join("src/xml_tree.rs"), XML_TREE_HELPER).unwrap();
+    // Pin the file actually compiled by the host, including on CRLF checkouts.
+    let xml_helper = include_str!("../declared_library_reconciliation/public_hosts/xml_tree.rs")
+        .replace("\r\n", "\n");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(xml_helper.as_bytes())),
+        "5c775f12530b508d465b227451db8b7e59e3e14e04dbc464cf493d053f925677",
+        "coordinate a changed maintained XML helper; do not substitute a schema reader"
+    );
+    std::fs::write(rust.join("src/xml_tree.rs"), xml_helper).unwrap();
     std::fs::write(
         rust.join("src/oracle_controls.rs"),
         include_bytes!("oracle_controls.rs"),

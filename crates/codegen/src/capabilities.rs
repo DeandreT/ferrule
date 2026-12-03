@@ -523,6 +523,7 @@ mod tests {
                     crate::AggregateFunction::ArrayCount
                         | crate::AggregateFunction::LastPresentText
                         | crate::AggregateFunction::LastDistinctText
+                        | crate::AggregateFunction::CountDistinctText
                 )
             );
         }

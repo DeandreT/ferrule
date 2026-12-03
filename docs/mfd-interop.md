@@ -119,8 +119,16 @@ into an ordinary one. Proved unrelated ordinary Counts do not need that proof.
 This profile is a theorem about those reader-created input trees, not a runtime
 contract for arbitrary hand-built `Instance` values. Its projects use the
 ordinary supported save/load codec without adding a guard capability. Count
-composition with guarded declared UDFs remains refused. This profile does not
-establish distinct-value Count behavior or MFD export/re-import equivalence.
+composition with guarded declared UDFs remains refused.
+
+`count(distinct-values(...))` accepts physical XML string values, optionally
+selected by the same counted-field filter. It counts different strings in the
+receiving source frame: document, batch or current row. Comparison is ordinal
+and case-sensitive. Missing and XML-nil values contribute nothing; an empty
+string is one distinct value. Each reduction admits up to 4,096 different
+strings; another distinct value returns a typed argument error. Computed keys,
+custom comparison rules and unproved frames are refused. The imported reducer
+can be saved in a Ferrule project; it has no `.mfd` export profile.
 
 ### Filename-driven documents
 

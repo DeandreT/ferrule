@@ -9,6 +9,7 @@ pub(super) fn aggregate_component_name(op: AggregateOp) -> &'static str {
         AggregateOp::DecimalSum => "decimal-sum",
         AggregateOp::LastPresentText => "last-present-text",
         AggregateOp::LastDistinctText => "last-distinct-text",
+        AggregateOp::CountDistinctText => "count-distinct-text",
         AggregateOp::Avg => "avg",
         AggregateOp::Min => "min",
         AggregateOp::Max => "max",

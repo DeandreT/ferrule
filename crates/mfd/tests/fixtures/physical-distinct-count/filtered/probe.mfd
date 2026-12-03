@@ -1,0 +1,152 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mapping version="26">
+  <resources />
+  <component name="defaultmap" uid="1" editable="1">
+    <properties SelectedLanguage="builtin" />
+    <structure>
+      <children>
+        <component name="Input" library="xml" kind="14" uid="2">
+          <view ltx="0" rbx="300" rby="350" />
+          <data>
+            <root>
+              <header>
+                <namespaces>
+                  <namespace />
+                  <namespace uid="http://www.altova.com/mapforce" />
+                </namespaces>
+              </header>
+              <entry name="FileInstance" ns="1" expanded="1">
+                <entry name="document" ns="1" expanded="1">
+                  <entry name="Input" expanded="1">
+                    <entry name="Batch" outkey="10" expanded="1">
+                      <entry name="Row" outkey="11" expanded="1">
+                        <entry name="Value" outkey="12" />
+                      </entry>
+                    </entry>
+                  </entry>
+                </entry>
+              </entry>
+            </root>
+            <document inputinstance="input.xml" schema="input.xsd" instanceroot="{}Input" />
+          </data>
+        </component>
+        <component name="Results" library="xml" kind="14" uid="3">
+          <properties XSLTDefaultOutput="1" AddSchemaLocation="0" />
+          <view ltx="350" rbx="650" rby="350" />
+          <data>
+            <root>
+              <header>
+                <namespaces>
+                  <namespace />
+                  <namespace uid="http://www.altova.com/mapforce" />
+                </namespaces>
+              </header>
+              <entry name="FileInstance" ns="1" expanded="1">
+                <entry name="document" ns="1" expanded="1">
+                  <entry name="Results" expanded="1">
+                    <entry name="Total" inpkey="20" />
+                    <entry name="Batch" inpkey="21">
+                      <entry name="Total" inpkey="22" />
+                    </entry>
+                  </entry>
+                </entry>
+              </entry>
+            </root>
+            <document outputinstance="output.xml" schema="results.xsd" instanceroot="{}Results" />
+          </data>
+        </component>
+        <component name="distinct-values" library="core" kind="5" uid="4">
+          <sources>
+            <datapoint pos="0" key="30" />
+          </sources>
+          <targets>
+            <datapoint pos="0" key="31" />
+          </targets>
+          <view ltx="230" lty="400" rbx="275" rby="460" />
+        </component>
+        <component name="count" library="core" kind="5" uid="5">
+          <sources>
+            <datapoint pos="0" />
+            <datapoint pos="1" key="32" />
+          </sources>
+          <targets>
+            <datapoint pos="0" key="33" />
+          </targets>
+          <view ltx="285" lty="400" rbx="330" rby="460" />
+        </component>
+        <component name="filter" library="core" kind="3" uid="6">
+          <sources>
+            <datapoint pos="0" key="40" />
+            <datapoint pos="1" key="41" />
+          </sources>
+          <targets>
+            <datapoint pos="0" key="42" />
+            <datapoint pos="1" key="43" />
+          </targets>
+          <view ltx="340" lty="400" rbx="385" rby="460" />
+        </component>
+        <component name="equal" library="core" kind="5" uid="7">
+          <sources>
+            <datapoint pos="0" key="50" />
+            <datapoint pos="1" key="51" />
+          </sources>
+          <targets>
+            <datapoint pos="0" key="52" />
+          </targets>
+          <view ltx="395" lty="400" rbx="440" rby="460" />
+        </component>
+        <component name="constant" library="core" kind="2" uid="8">
+          <targets>
+            <datapoint pos="0" key="60" />
+          </targets>
+          <view ltx="450" lty="400" rbx="495" rby="460" />
+          <data>
+            <constant value="x" datatype="string" />
+          </data>
+        </component>
+      </children>
+      <graph directed="1">
+        <edges />
+        <vertices>
+          <vertex vertexkey="10">
+            <edges>
+              <edge vertexkey="21" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="12">
+            <edges>
+              <edge vertexkey="40" />
+              <edge vertexkey="50" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="31">
+            <edges>
+              <edge vertexkey="32" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="33">
+            <edges>
+              <edge vertexkey="20" />
+              <edge vertexkey="22" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="42">
+            <edges>
+              <edge vertexkey="30" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="52">
+            <edges>
+              <edge vertexkey="41" />
+            </edges>
+          </vertex>
+          <vertex vertexkey="60">
+            <edges>
+              <edge vertexkey="51" />
+            </edges>
+          </vertex>
+        </vertices>
+      </graph>
+    </structure>
+  </component>
+</mapping>

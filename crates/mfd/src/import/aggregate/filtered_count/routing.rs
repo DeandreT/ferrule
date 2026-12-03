@@ -341,7 +341,7 @@ impl Routing {
                 let mut info = Owner {
                     raw: RawOwner::of(owner),
                     count: name == "count",
-                    filter: name == "filter",
+                    filter: matches!(name, "filter" | "distinct-values"),
                     uncertain: false,
                     wanted: false,
                 };
@@ -692,7 +692,11 @@ pub(in crate::import) fn finish(
     let mut safe = Buffer::new();
     for i in 0..state.filters.0.len() {
         let filter = state.filters.0[i];
-        if state.variable_input_filter(filter.slot, n)? {
+        if n.functions
+            .get(filter.slot)
+            .is_some_and(|f| f.name == "filter")
+            && state.variable_input_filter(filter.slot, n)?
+        {
             safe.push(filter.slot, &mut state.ledger)?;
         } else {
             starts.push(Key::Registered(1, filter.slot), &mut state.ledger)?;
