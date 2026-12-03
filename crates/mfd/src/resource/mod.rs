@@ -28,6 +28,8 @@ pub(crate) struct ResourceResolver {
     edi_catalog_roots: Vec<PathBuf>,
     json_schema_catalog_roots: Vec<PathBuf>,
     resource_refusals: RefCell<BTreeSet<String>>,
+    strict_edi_message_selection: bool,
+    unconsumed_edi_selection: RefCell<Option<String>>,
     bindings: Option<BindingSession>,
     design_snapshot: Option<String>,
     readset: Option<ResourceReadSetV1>,
@@ -75,11 +77,34 @@ impl ResourceResolver {
             edi_catalog_roots: Vec::new(),
             json_schema_catalog_roots: Vec::new(),
             resource_refusals: RefCell::default(),
+            strict_edi_message_selection: false,
+            unconsumed_edi_selection: RefCell::default(),
             bindings: None,
             design_snapshot: None,
             readset: None,
             package: None,
         })
+    }
+
+    /// Requires every EDI message selection to be consumed by its compiled
+    /// configuration. Only the explicit filename-document route opts in.
+    pub(crate) fn with_strict_edi_message_selection(mut self) -> Self {
+        self.strict_edi_message_selection = true;
+        self
+    }
+
+    /// Records a selected message type that the compiled EDI configuration did
+    /// not consume. Only a strict resolver keeps it; the first one is reported.
+    pub(crate) fn record_unconsumed_edi_selection(&self, selected: &str) {
+        if self.strict_edi_message_selection {
+            self.unconsumed_edi_selection
+                .borrow_mut()
+                .get_or_insert_with(|| selected.to_string());
+        }
+    }
+
+    pub(crate) fn unconsumed_edi_selection(&self) -> Option<String> {
+        self.unconsumed_edi_selection.borrow().clone()
     }
 
     pub(crate) fn from_package(package: &crate::MfdPackage) -> Result<Self, MfdError> {
@@ -101,6 +126,8 @@ impl ResourceResolver {
             edi_catalog_roots: Vec::new(),
             json_schema_catalog_roots: Vec::new(),
             resource_refusals: RefCell::default(),
+            strict_edi_message_selection: false,
+            unconsumed_edi_selection: RefCell::default(),
             bindings: None,
             readset: None,
         })

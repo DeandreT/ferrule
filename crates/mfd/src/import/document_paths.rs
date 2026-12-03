@@ -41,7 +41,7 @@ fn import_filename_document_inner(
     options: &ImportOptions,
     diagnostic: Option<&mut Option<FilenameTransportDiagnostic>>,
 ) -> Result<ImportedDocument, MfdError> {
-    let resources = super::resolved_resources(path, options)?;
+    let resources = super::resolved_resources(path, options)?.with_strict_edi_message_selection();
     let mut refusal = None;
     let result = super::import_resolved(
         &resources,
@@ -52,6 +52,13 @@ fn import_filename_document_inner(
     resources.finish_bindings()?;
     if let Some(diagnostic) = diagnostic {
         *diagnostic = refusal;
+    }
+    // A message configuration declares its own message and ignores the
+    // component's selection; this route refuses a selection it would ignore.
+    if let Some(selected) = resources.unconsumed_edi_selection() {
+        return Err(unsupported(&format!(
+            "EDI message selection `{selected}` is not the message type declared by the EDI configuration"
+        )));
     }
     let lowered = result?;
     let report = super::assess_import(&lowered.imported);
@@ -308,6 +315,122 @@ fn filename_declaration(structure: roxmltree::Node<'_, '_>, feed: u32) -> Result
     }
 }
 
+fn closed_leaf(node: roxmltree::Node<'_, '_>) -> bool {
+    !transport_text(node)
+        && !node
+            .children()
+            .any(|child| child.is_element() || child.is_pi())
+}
+
+fn check_edi_settings(node: roxmltree::Node<'_, '_>) -> Result<(), MfdError> {
+    if !closed_leaf(node) {
+        return Err(unsupported("unsupported EDI settings content"));
+    }
+    for attribute in node.attributes() {
+        // Autocompletion is retained as the ordinary EDI boundary
+        // option; every other setting needs its own reader policy.
+        if attribute.namespace().is_some()
+            || attribute.name() != "autocompletedata"
+            || !matches!(attribute.value(), "true" | "false" | "1" | "0")
+        {
+            return Err(unsupported(&format!(
+                "unsupported EDI setting `{}`",
+                attribute.name()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_edi_messages(
+    text: roxmltree::Node<'_, '_>,
+    node: roxmltree::Node<'_, '_>,
+) -> Result<(), MfdError> {
+    if node.attributes().len() != 0 || transport_text(node) {
+        return Err(unsupported("unsupported EDI message selection content"));
+    }
+    let selected = node
+        .children()
+        .filter(|child| !child.is_text())
+        .collect::<Vec<_>>();
+    let [message] = selected.as_slice() else {
+        return Err(unsupported(
+            "EDI message selection must name exactly one message",
+        ));
+    };
+    if !message.is_element()
+        || !message.has_tag_name("message")
+        || !unqualified_transport_element(*message)
+        || !closed_leaf(*message)
+        || message.attribute("type").is_none_or(str::is_empty)
+        || message
+            .attributes()
+            .any(|attribute| attribute.namespace().is_some() || attribute.name() != "type")
+    {
+        return Err(unsupported("unsupported EDI message selection content"));
+    }
+    // The selection is consumed only while compiling the external
+    // configuration; without one it would select nothing.
+    if text.attribute("config").is_none() {
+        return Err(unsupported(
+            "EDI message selection requires an EDI configuration",
+        ));
+    }
+    Ok(())
+}
+
+// The EDI readers decode UTF-8 (MapForce code 1000) in big-endian code-unit
+// order without a byte order mark. Declarations naming exactly that are
+// honored; any other text transport is refused by value, never ignored.
+fn edi_transport(text: roxmltree::Node<'_, '_>) -> Result<(), MfdError> {
+    for (name, admitted, meaning) in [
+        (
+            "encoding",
+            "1000",
+            "filename EDI documents are read as UTF-8 (code 1000)",
+        ),
+        (
+            "byteorder",
+            "1",
+            "filename EDI documents use the UTF-8 byte order (code 1)",
+        ),
+        (
+            "byteordermark",
+            "0",
+            "filename EDI documents are read without a byte order mark (code 0)",
+        ),
+    ] {
+        if let Some(value) = text.attribute(name)
+            && value != admitted
+        {
+            return Err(unsupported(&format!(
+                "EDI text {name} code `{value}` is not supported; {meaning}"
+            )));
+        }
+    }
+    let mut settings = 0;
+    let mut messages = 0;
+    for node in text.children().filter(roxmltree::Node::is_element) {
+        match node.tag_name().name() {
+            "settings" => {
+                settings += 1;
+                if settings > 1 {
+                    return Err(unsupported("unsupported EDI settings content"));
+                }
+                check_edi_settings(node)?;
+            }
+            _ => {
+                messages += 1;
+                if messages > 1 {
+                    return Err(unsupported("unsupported EDI message selection content"));
+                }
+                check_edi_messages(text, node)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Endpoints {
     input: u32,
     output: u32,
@@ -333,6 +456,9 @@ fn allowed_transport_attribute(attribute: roxmltree::Attribute<'_, '_>, is_edi: 
         && match attribute.name() {
             "inputinstance" | "outputinstance" => true,
             "type" | "kind" | "config" => is_edi,
+            "encoding" => is_edi && attribute.value() == "1000",
+            "byteorder" => is_edi && attribute.value() == "1",
+            "byteordermark" => is_edi && attribute.value() == "0",
             "schema" => !is_edi,
             _ => false,
         }
@@ -412,24 +538,53 @@ impl Endpoints {
             let [format] = formats.as_slice() else {
                 return Err(unsupported("requires one endpoint format declaration"));
             };
-            if !unqualified_transport_element(*format)
+            let transport_error = if !unqualified_transport_element(*format)
                 || transport_text(*format)
-                || format
-                    .attributes()
-                    .any(|attribute| !allowed_transport_attribute(attribute, is_edi))
-                || format
-                    .children()
-                    .any(|node| node.is_element() || node.is_pi())
+                || format.attributes().any(|attribute| {
+                    attribute.namespace().is_some()
+                        || !(if is_edi {
+                            matches!(
+                                attribute.name(),
+                                "type"
+                                    | "kind"
+                                    | "config"
+                                    | "inputinstance"
+                                    | "outputinstance"
+                                    | "encoding"
+                                    | "byteorder"
+                                    | "byteordermark"
+                            )
+                        } else {
+                            matches!(
+                                attribute.name(),
+                                "schema" | "inputinstance" | "outputinstance"
+                            )
+                        })
+                })
+                || format.children().any(|node| {
+                    node.is_pi()
+                        || node.is_element()
+                            && !(is_edi
+                                && unqualified_transport_element(node)
+                                && matches!(node.tag_name().name(), "settings" | "messages"))
+                })
                 || data
                     .children()
                     .any(|node| node.is_element() && node != *format && !node.has_tag_name("root"))
             {
+                Some(unsupported("unsupported endpoint transport settings"))
+            } else if is_edi {
+                edi_transport(*format).err()
+            } else {
+                None
+            };
+            if let Some(error) = transport_error {
                 if let Some(diagnostic) = diagnostic {
                     *diagnostic = Some(FilenameTransportDiagnostic::read(
                         children, component, *data, *format, is_edi, feeds,
                     ));
                 }
-                return Err(unsupported("unsupported endpoint transport settings"));
+                return Err(error);
             }
             let roots = data
                 .children()

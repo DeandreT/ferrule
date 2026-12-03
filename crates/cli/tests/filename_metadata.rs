@@ -482,39 +482,246 @@ fn format_declarations_cannot_hide_a_reader_or_writer_policy_in_text() -> Result
     Ok(())
 }
 
+fn with_text_attributes(original: &str, attributes: &str) -> String {
+    original.replace(
+        "<text type=\"edi\"",
+        &format!("<text{attributes} type=\"edi\""),
+    )
+}
+
+fn with_text_children(original: &str, children: &str) -> String {
+    original.replace(
+        "inputinstance=\"unused-source.hl7\"/>",
+        &format!("inputinstance=\"unused-source.hl7\">{children}</text>"),
+    )
+}
+
+fn run_interpreter(fixture: &Fixture, document: &mapping::DocumentProject) -> Result<Vec<u8>> {
+    let parameters = parameters(Some("source.hl7"), Some("report.json"))?;
+    let (bytes, records) = cli::execute_primary_document_with_host(
+        document,
+        &fixture.0.join("design.mfd"),
+        &Host::default(),
+        1,
+        Some(&parameters),
+    )?;
+    assert_eq!(records, 1);
+    Ok(bytes)
+}
+
+fn emitted(document: &mapping::DocumentProject) -> Result<Vec<(String, Vec<u8>)>> {
+    let program = codegen::lower_document(document)?;
+    let rust = codegen_rust::emit_with_primary_edi_documents(
+        &program,
+        &codegen_rust::Options {
+            package_name: "ferrule-generated-mapping".into(),
+            runtime_dependency: codegen_rust::RuntimeDependency::Path("runtime".into()),
+        },
+    )?;
+    let csharp = codegen_csharp::emit_with_primary_edi_documents(&program)?;
+    let mut files = Vec::new();
+    for (language, artifacts) in [("rust", rust), ("csharp", csharp)] {
+        for file in artifacts.files() {
+            files.push((
+                format!("{language}/{}", file.path.as_str()),
+                file.contents.clone(),
+            ));
+        }
+    }
+    Ok(files)
+}
+
+#[test]
+fn utf8_text_transport_and_consumed_message_selection_are_admitted() -> Result {
+    let fixture = Fixture::new()?;
+    let original = metadata(31);
+    let baseline = fixture.import(&original)?;
+    let encoded = mapping::document_project_file::encode_pretty(&baseline)?;
+    let artifacts = emitted(&baseline)?;
+    assert_eq!(run_interpreter(&fixture, &baseline)?, JSON.as_bytes());
+    let mut designs = [
+        " encoding=\"1000\" byteorder=\"1\" byteordermark=\"0\"",
+        " encoding=\"1000\"",
+        " byteorder=\"1\"",
+        " byteordermark=\"0\"",
+    ]
+    .map(|attributes| with_text_attributes(&original, attributes))
+    .to_vec();
+    designs.extend(
+        [
+            "<settings autocompletedata=\"false\"/>",
+            "<settings autocompletedata=\"0\"/>",
+            "<settings/>",
+            "<messages><message type=\"OBSERVATION\"/></messages>",
+            "\n<messages>\n <message type=\"OBSERVATION\"/>\n</messages>\n<settings autocompletedata=\"false\"/>",
+        ]
+        .map(|children| with_text_children(&original, children)),
+    );
+    designs.push(with_text_children(
+        &with_text_attributes(
+            &original,
+            " encoding=\"1000\" byteorder=\"1\" byteordermark=\"0\"",
+        ),
+        "<settings autocompletedata=\"false\"/><messages><message type=\"OBSERVATION\"/></messages>",
+    ));
+    for design in designs {
+        let document = fixture.import(&design)?;
+        // These declarations name the route's existing UTF-8 reader and the
+        // configuration's own message, so the plan is unchanged.
+        assert_eq!(
+            mapping::document_project_file::encode_pretty(&document)?,
+            encoded,
+            "{design}"
+        );
+        assert_eq!(emitted(&document)?, artifacts);
+        assert_eq!(run_interpreter(&fixture, &document)?, JSON.as_bytes());
+    }
+    // Autocompletion is retained as the ordinary EDI boundary option.
+    for value in ["true", "1"] {
+        let document = fixture.import(&with_text_children(
+            &original,
+            &format!("<settings autocompletedata=\"{value}\"/>"),
+        ))?;
+        assert_eq!(
+            document.project().source_options.edi_autocomplete,
+            Some(mapping::EdiAutocomplete::Hl7)
+        );
+        emitted(&document)?;
+        assert_eq!(run_interpreter(&fixture, &document)?, JSON.as_bytes());
+    }
+    Ok(())
+}
+
 #[test]
 fn reader_and_cast_metadata_without_a_preserved_policy_still_refuse() -> Result {
     let fixture = Fixture::new()?;
     let original = metadata(31);
-    for attributes in [
-        " encoding=\"1\" byteorder=\"1\" byteordermark=\"0\"",
-        " encoding=\"1000\" byteorder=\"1\" byteordermark=\"0\"",
-        " encoding=\"52\"",
-        " byteordermark=\"1\"",
-        " byteorder=\"2\"",
+    for (attributes, reason) in [
+        (
+            " encoding=\"1\" byteorder=\"1\" byteordermark=\"0\"",
+            "EDI text encoding code `1` is not supported; filename EDI documents are read as UTF-8 (code 1000)",
+        ),
+        (
+            " encoding=\"52\"",
+            "EDI text encoding code `52` is not supported; filename EDI documents are read as UTF-8 (code 1000)",
+        ),
+        (
+            " encoding=\"\"",
+            "EDI text encoding code `` is not supported; filename EDI documents are read as UTF-8 (code 1000)",
+        ),
+        (
+            " byteordermark=\"1\"",
+            "EDI text byteordermark code `1` is not supported; filename EDI documents are read without a byte order mark (code 0)",
+        ),
+        (
+            " byteorder=\"2\"",
+            "EDI text byteorder code `2` is not supported; filename EDI documents use the UTF-8 byte order (code 1)",
+        ),
+        (
+            " xmlns:q=\"urn:transport\" q:encoding=\"1000\"",
+            "unsupported endpoint transport settings",
+        ),
     ] {
-        fixture.refuse(
-            &original.replace(
-                "<text type=\"edi\"",
-                &format!("<text{attributes} type=\"edi\""),
-            ),
-            Some("unsupported endpoint transport settings"),
-        )?;
+        fixture.refuse(&with_text_attributes(&original, attributes), Some(reason))?;
     }
-    for children in [
-        "<settings autocompletedata=\"false\"/>",
-        "<settings unknown=\"0\"/>",
-        "<messages><message type=\"OBSERVATION\"/></messages>",
-        "<messages><message type=\"OBSERVATION\"/><message type=\"OTHER\"/></messages>",
+    for (children, reason) in [
+        (
+            "<settings unknown=\"0\"/>",
+            Some("unsupported EDI setting `unknown`"),
+        ),
+        (
+            "<settings autocompletedata=\"maybe\"/>",
+            Some("unsupported EDI setting `autocompletedata`"),
+        ),
+        (
+            "<settings requestacknowledgement=\"true\"/>",
+            Some("unsupported EDI setting `requestacknowledgement`"),
+        ),
+        (
+            "<settings/><settings/>",
+            Some("unsupported EDI settings content"),
+        ),
+        (
+            "<settings><separators segment=\"~\"/></settings>",
+            Some("unsupported EDI settings content"),
+        ),
+        (
+            "<settings>text</settings>",
+            Some("unsupported EDI settings content"),
+        ),
+        (
+            "<messages/>",
+            Some("EDI message selection must name exactly one message"),
+        ),
+        (
+            "<messages><message type=\"OBSERVATION\"/><message type=\"OTHER\"/></messages>",
+            Some("EDI message selection must name exactly one message"),
+        ),
+        (
+            "<messages><message type=\"\"/></messages>",
+            Some("unsupported EDI message selection content"),
+        ),
+        (
+            "<messages><message type=\"OBSERVATION\" unknown=\"0\"/></messages>",
+            Some("unsupported EDI message selection content"),
+        ),
+        (
+            "<messages><message type=\"OBSERVATION\"><x/></message></messages>",
+            Some("unsupported EDI message selection content"),
+        ),
+        (
+            "<messages version=\"1\"><message type=\"OBSERVATION\"/></messages>",
+            Some("unsupported EDI message selection content"),
+        ),
+        (
+            "<messages><message type=\"OBSERVATION\"/></messages><messages><message type=\"OBSERVATION\"/></messages>",
+            Some("unsupported EDI message selection content"),
+        ),
+        (
+            "<validation/>",
+            Some("unsupported endpoint transport settings"),
+        ),
+        (
+            "<q:settings xmlns:q=\"urn:transport\"/>",
+            Some("unsupported endpoint transport settings"),
+        ),
+        // A message configuration names its own message and ignores a
+        // contradicting selection; this route refuses it instead.
+        (
+            "<messages><message type=\"OTHER\"/></messages>",
+            Some(
+                "EDI message selection `OTHER` is not the message type declared by the EDI configuration",
+            ),
+        ),
     ] {
-        fixture.refuse(
-            &original.replace(
-                "inputinstance=\"unused-source.hl7\"/>",
-                &format!("inputinstance=\"unused-source.hl7\">{children}</text>"),
-            ),
-            Some("unsupported endpoint transport settings"),
-        )?;
+        fixture.refuse(&with_text_children(&original, children), reason)?;
     }
+    // Ordinary import keeps compiling the configuration's own message.
+    let ordinary = |text: &str| -> Result<(String, Vec<String>)> {
+        std::fs::write(fixture.0.join("design.mfd"), text)?;
+        let imported = mfd::import(&fixture.0.join("design.mfd"))?;
+        Ok((
+            mapping::project_file::encode_pretty(&imported.project)?,
+            imported.warnings,
+        ))
+    };
+    assert_eq!(
+        ordinary(&with_text_children(
+            &original,
+            "<messages><message type=\"OTHER\"/></messages>"
+        ))?,
+        ordinary(&with_text_children(
+            &original,
+            "<messages><message type=\"OBSERVATION\"/></messages>"
+        ))?,
+    );
+    fixture.refuse(
+        &with_text_children(
+            &original.replace(" config=\"readings.Config\"", ""),
+            "<messages><message type=\"OBSERVATION\"/></messages>",
+        ),
+        Some("EDI message selection requires an EDI configuration"),
+    )?;
     for mode in [
         "cast-in-subtree",
         "suppress-cast-in-subtree",
@@ -639,7 +846,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
         .replace("vertexkey=\"111\"><edges>", "vertexkey=\"113\"><edges>")
         .replace("<edge vertexkey=\"122\"/>", "<edge vertexkey=\"999\"/>");
     let writer_start = "<component name=\"copy\" library=\"text\" kind=\"16\" uid=\"30\">";
-    let writer_transport = r#" encoding="1" byteorder="1" byteordermark="0"><settings terminatewithlinefeed="true"/><messages><message type="OBSERVATION"/></messages></text>"#;
+    let writer_transport = r#" encoding="1" byteorder="2" byteordermark="1"><settings terminatewithlinefeed="true"/><messages><message type="OBSERVATION"/><message type="OTHER"/></messages></text>"#;
     let writer = baseline
         .replace(
             "</children><graph>",
@@ -682,11 +889,22 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "</vertices>",
             "<vertex vertexkey=\"211\"><edges><edge vertexkey=\"121\"/></edges></vertex></vertices>",
         );
+    // Admitted EDI declarations alongside one refused encoding report only the
+    // refused category in the diagnostic.
+    let reader_mixed_admitted = with_text_children(
+        &with_text_attributes(
+            &baseline,
+            " encoding=\"1\" byteorder=\"1\" byteordermark=\"0\"",
+        ),
+        "<settings autocompletedata=\"false\"/><messages><message type=\"OBSERVATION\"/></messages>",
+    );
     let json_writer = baseline.replace(
         "<json schema=",
         "<json extra=\"decoy-value-never-reported\" schema=",
     );
     let reader_start = "<component name=\"readings\"";
+    let encoding_message = "cannot import: filename endpoints: EDI text encoding code `1` is not supported; filename EDI documents are read as UTF-8 (code 1000)";
+    let raw_message = "cannot import: filename endpoints: unsupported endpoint transport settings";
     let writer_declarations = [
         "encoding",
         "byte_order",
@@ -694,7 +912,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
         "settings",
         "messages",
     ];
-    for (text, start, uid, format, direction, declarations) in [
+    for (text, start, uid, format, direction, declarations, message) in [
         (
             &reader,
             reader_start,
@@ -702,6 +920,16 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "reader",
             &["encoding"][..],
+            encoding_message,
+        ),
+        (
+            &reader_mixed_admitted,
+            reader_start,
+            None,
+            "hl7",
+            "reader",
+            &["encoding"][..],
+            encoding_message,
         ),
         (
             &file_property,
@@ -710,6 +938,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "reader",
             &["encoding"][..],
+            encoding_message,
         ),
         (
             &unresolved_namespace,
@@ -718,6 +947,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "unknown",
             &["encoding"][..],
+            encoding_message,
         ),
         (
             &resolved_namespace,
@@ -726,6 +956,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "reader",
             &["encoding"][..],
+            encoding_message,
         ),
         (
             &writer,
@@ -734,6 +965,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "writer",
             &writer_declarations[..],
+            encoding_message,
         ),
         (
             &mixed,
@@ -742,6 +974,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "mixed",
             &writer_declarations[..],
+            encoding_message,
         ),
         (
             &unknown,
@@ -750,6 +983,7 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "hl7",
             "unknown",
             &["encoding"][..],
+            encoding_message,
         ),
         (
             &json_writer,
@@ -758,13 +992,13 @@ fn cli_identifies_the_endpoint_refused_by_the_raw_transport_gate() -> Result {
             "json",
             "writer",
             &["other_attribute"][..],
+            raw_message,
         ),
     ] {
         let at = text.find(start).expect("endpoint component");
         let prefix = &text[..at];
         let line = prefix.lines().count();
         let column = prefix.lines().last().unwrap().len() + 1;
-        let message = "cannot import: filename endpoints: unsupported endpoint transport settings";
         let mut expected = json!({
             "schema_version": 1,
             "command": "import-mfd",

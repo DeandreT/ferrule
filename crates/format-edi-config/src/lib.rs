@@ -58,6 +58,10 @@ pub struct CompiledConfig {
     pub implied_decimals: Vec<EdiImpliedDecimal>,
     pub lexical_formats: Vec<EdiLexicalFormat>,
     pub value_constraints: Vec<EdiValueConstraint>,
+    /// A selected message type that a message configuration does not declare.
+    /// A message configuration names its own message, so compilation ignores
+    /// the selection; callers that require it to be consumed can refuse.
+    pub unconsumed_selection: Option<String>,
 }
 
 /// Imports one complete EDI configuration.
@@ -125,6 +129,13 @@ fn import_config_with_files(
     let mut schema_nodes = 0usize;
 
     if let Some(message_layout) = root.children().find(|node| node.has_tag_name("Message")) {
+        // A message configuration already names its one message and does not
+        // consume a component selection. Report a disagreeing selection so a
+        // strict caller can refuse it; ordinary compilation is unchanged.
+        let unconsumed_selection = selected_messages
+            .iter()
+            .find(|selected| selected_layout(&main_doc, selected).is_none())
+            .cloned();
         let mut message = build_message(
             message_layout,
             &definitions,
@@ -139,7 +150,9 @@ fn import_config_with_files(
                 .and_then(|node| node.text())
                 .ok_or_else(|| ConfigError::Invalid("HL7 Message has no MessageType".into()))?;
             message.name = message_type.to_string();
-            return Ok(compiled_config(message, &definitions));
+            let mut compiled = compiled_config(message, &definitions);
+            compiled.unconsumed_selection = unconsumed_selection;
+            return Ok(compiled);
         }
         let envelope_path = files.resolve_sibling(&path, "Envelope.Config")?;
         load_definitions(&envelope_path, &mut files, &mut definitions)?;
@@ -152,7 +165,9 @@ fn import_config_with_files(
             &definitions,
             &mut schema_nodes,
         )?;
-        return Ok(compiled_config(schema, &definitions));
+        let mut compiled = compiled_config(schema, &definitions);
+        compiled.unconsumed_selection = unconsumed_selection;
+        return Ok(compiled);
     }
 
     let envelope = root

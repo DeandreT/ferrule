@@ -183,11 +183,29 @@ name a default feed. Keyed placeholders, optional parameters, duplicate blocks,
 extra pins, attributes and nested controls remain outside this profile. Saved
 preview values never supply a missing runtime filename.
 
-EDI encoding/BOM declarations, nested text settings/messages and target cast
-markers at any depth are not transport decoration. A reader policy or conversion
-must be preserved explicitly before those saved forms can be admitted. The filename
-gate refuses them rather than relying on an ordinary reader's ignored metadata
-or a successful String-only example. It never rewrites the original design.
+EDI text transport attributes are admitted only when they name the reader this
+route already uses: `encoding="1000"` (UTF-8), `byteorder="1"` and
+`byteordermark="0"`. Any other value refuses with an error that names the
+attribute and code, for example an ISO-8859-1 or UTF-16 declaration, because
+the EDI readers decode UTF-8 only. The `text` element may also hold at most one
+`settings` element whose only attribute is `autocompletedata` (`true`, `false`,
+`1` or `0`), retained as the ordinary EDI autocomplete option, and at most one
+`messages` element selecting exactly one `message type`. A message selection
+requires an EDI configuration, which consumes it: an envelope configuration
+compiles the selected message, and a message configuration must declare the
+selected type. Ordinary import compiles a message configuration's own message
+regardless of the selection; this route refuses a selection it would ignore. Other settings attributes, nested settings
+such as separators or validation, other children, and target cast markers at
+any depth refuse. The gate never relies on an ordinary reader's ignored
+metadata and never rewrites the original design.
+
+This route reads EDI and writes JSON. A saved design with a JSON source and an
+EDI target, a non-UTF-8 EDI writer encoding, or an output filename computed
+from source data (for example `concat` of a source field, a literal and a
+formatted `now()`) still refuses. Admitting it needs a JSON-to-EDI filename
+route in the interpreter and both emitters, an EDI writer encoding option,
+output filename evaluation after the source document is loaded, and one clock
+reading shared by the filename and the mapped document.
 
 The output filename is not a target data field or a document-producing scope.
 Only direct selection and singular document roots are admitted. Wildcard
