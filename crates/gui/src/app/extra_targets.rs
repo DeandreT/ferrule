@@ -66,7 +66,7 @@ impl FerruleApp {
             }
             return;
         }
-        let loaded = crate::new_mapping::import_schema(&path).and_then(|schema| {
+        let loaded = crate::new_mapping::import_schema(&path).and_then(|mut schema| {
             let pending_options = self
                 .extra_target_draft
                 .as_ref()
@@ -84,10 +84,12 @@ impl FerruleApp {
                 })
                 .transpose()?;
             if let Some(draft) = self.extra_target_draft.as_ref() {
-                crate::new_mapping::validate_schema_replacement(
+                if let Some(canonical) = crate::new_mapping::validate_schema_replacement(
                     pending_options.as_ref().unwrap_or(&draft.options),
                     &schema,
-                )?;
+                )? {
+                    schema = canonical;
+                }
                 if let Some(pending) = &draft.fixed_width_draft {
                     pending
                         .layout_for_schema(&schema)

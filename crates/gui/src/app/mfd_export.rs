@@ -178,8 +178,14 @@ mod tests {
         )?;
         let imported = outcome.imported;
         assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
-        assert_eq!(imported.project.source, app.project.source);
-        assert_eq!(imported.project.target, app.project.target);
+        assert_eq!(
+            imported.project.source,
+            crate::new_mapping::from_plain_xsd(&app.project.source)
+        );
+        assert_eq!(
+            imported.project.target,
+            crate::new_mapping::from_plain_xsd(&app.project.target)
+        );
         Ok(())
     }
 
