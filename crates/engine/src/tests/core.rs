@@ -1498,10 +1498,10 @@ fn uniterated_repeating_elements_resolve_to_their_first_item() {
     );
 }
 
-/// A grouped scope produces one target item per distinct key (in
-/// first-seen order); inside it, bindings read the first member and
-/// aggregates reduce the group -- whether addressed as `[]` or by the
-/// collection's own name (the group shadows the ungrouped data).
+// A grouped scope produces one target item per distinct key (in
+// first-seen order); inside it, bindings read the first member and
+// aggregates reduce the group -- whether addressed as `[]` or by the
+// collection's own name (the group shadows the ungrouped data).
 
 #[test]
 fn lookup_joins_rows_against_an_extra_source() {

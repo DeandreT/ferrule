@@ -840,9 +840,9 @@ fn aggregates_reduce_collections_in_context() {
     );
 }
 
-/// The enrichment pattern: iterate the primary source's rows while a
-/// `Lookup` node joins each row against a named extra source by key.
-/// A key with no match resolves to `Null` rather than erroring.
+// The enrichment pattern: iterate the primary source's rows while a
+// `Lookup` node joins each row against a named extra source by key.
+// A key with no match resolves to `Null` rather than erroring.
 
 #[test]
 fn generated_sequences_reuse_nested_scope_controls_and_positions() {
