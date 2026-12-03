@@ -15,10 +15,13 @@ use anyhow::{Context as _, bail};
 use document_source::{
     DEFAULT_LOCAL_DOCUMENT_BYTES, LocalFileError, LocalPrimaryFiles, PrimarySourceHost, SourceData,
 };
-use format_csv::{CsvByteDecodingPolicy, CsvSourceError};
+use format_csv::{
+    CsvAcquisitionError, CsvByteDecodingPolicy, CsvReadOptions, CsvSourceAcquisition,
+    CsvSourceError,
+};
 use mapping::{
     DocumentProject, PrimaryDocumentFormat, PrimaryDocumentShape, PrimaryFileSelection,
-    PrimaryRouteError,
+    PrimaryRouteError, PrimaryRouteSide,
 };
 
 use crate::{RunOutcome, WrittenOutput, absolute_mapping_path, resolve_run_path};
@@ -195,13 +198,88 @@ pub(crate) fn csv_document_identity(project: &mapping::Project) -> Result<(), &'
     Ok(())
 }
 
+/// Acquire primary CSV row occurrences, without running a mapping. The host
+/// chooses path/wildcard/URI policy and performs every physical load. Filename
+/// evaluation and callbacks are deferred until iteration, with no preview fallback.
+pub fn acquire_primary_csv<'a, E: 'a, I, Select, Load>(
+    document: &'a DocumentProject,
+    execution: &engine::ExecutionContext<'a>,
+    select: Select,
+    load: Load,
+    decoding: CsvByteDecodingPolicy,
+    maximum: usize,
+) -> Result<
+    CsvSourceAcquisition<'a, engine::PrimaryFilenameEvaluationError, E>,
+    CsvAcquisitionError<engine::PrimaryFilenameEvaluationError, E>,
+>
+where
+    I: Iterator<Item = Result<String, E>> + 'a,
+    Select: FnOnce(&str) -> Result<I, E> + 'a,
+    Load: FnMut(&str) -> Result<SourceData, E> + 'a,
+{
+    if document.project().execution_contract.is_some() {
+        engine::admit_primary_document_source_contract(document.project(), execution)
+            .map_err(|error| CsvAcquisitionError::Filename(error.into()))?;
+        // Row acquisition cannot supply the contract's singular primary group.
+        return Err(CsvAcquisitionError::Filename(
+            engine::EngineError::from(mapping::SourceContractViolation {
+                path: Vec::new(),
+                reason: mapping::SourceContractReason::UnsupportedModel,
+            })
+            .into(),
+        ));
+    }
+    let execution = *execution;
+    CsvSourceAcquisition::new(
+        move || engine::evaluate_primary_filename(document, &execution),
+        select,
+        load,
+        &document.project().source,
+        CsvReadOptions::from(&document.project().source_options),
+        decoding,
+        maximum,
+    )
+}
+
+/// [`engine::run_primary_document`] for a CSV route, parsing each document with
+/// the project's CSV dialect and `decoding`. Every row keeps its own document
+/// origin and local position.
+pub fn run_primary_csv_document<H: PrimarySourceHost>(
+    document: &DocumentProject,
+    execution: &engine::ExecutionContext<'_>,
+    host: &H,
+    decoding: CsvByteDecodingPolicy,
+    maximum: usize,
+) -> Result<ir::Instance, engine::PrimaryDocumentRunError<H::Error, CsvSourceError>> {
+    engine::admit_primary_document_source_contract(document.project(), execution)
+        .map_err(engine::PrimaryDocumentRunError::Mapping)?;
+    match document.primary_route() {
+        Ok(route) if route.format != PrimaryDocumentFormat::Csv => {
+            return Err(engine::PrimaryDocumentRunError::Route(
+                PrimaryRouteError::NotAdmitted {
+                    side: PrimaryRouteSide::Source,
+                    format: route.format.name(),
+                },
+            ));
+        }
+        _ => {}
+    }
+    engine::run_primary_document(
+        document,
+        execution,
+        host,
+        maximum,
+        format_csv::primary_csv_parser(document.project(), decoding),
+    )
+}
+
 /// The refusals of a document run that need no input: the route, the
 /// filename plan and the embedded mapping.
 pub fn check_primary_document(document: &DocumentProject) -> anyhow::Result<()> {
     document.primary_route()?;
     document.global_filename()?;
     document.global_output_filename()?;
-    let issues = engine::validate_primary_document(document);
+    let issues = engine::validate_primary_document_with(document, crate::format_validators());
     if !issues.is_empty() {
         bail!(
             "primary document mapping has {} validation issue(s)",
@@ -268,7 +346,7 @@ pub fn execute_primary_document(
             document_source::PrimaryAcquisitionError::Filename(error.into()),
         ))
     })?;
-    let issues = engine::validate_primary_document(document);
+    let issues = engine::validate_primary_document_with(document, crate::format_validators());
     if !issues.is_empty() {
         return Err(PrimaryDocumentError::Run(
             engine::PrimaryDocumentRunError::Invalid(issues),
@@ -312,8 +390,10 @@ pub fn execute_primary_document_with_host<H: PrimarySourceHost>(
     let current_datetime = jiff::Zoned::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
         .to_string();
-    let mut execution =
-        engine::ExecutionContext::new(project_path).with_current_datetime(&current_datetime);
+    let mut execution = engine::ExecutionContext::new(project_path)
+        .with_current_datetime(&current_datetime)
+        .with_xml_serializer(&crate::FormatXmlSerializer)
+        .with_format_validators(crate::format_validators());
     if let Some(parameters) = runtime_parameters {
         execution = execution.with_parameters(parameters);
     }
@@ -321,7 +401,7 @@ pub fn execute_primary_document_with_host<H: PrimarySourceHost>(
     // Each member of a document set is one ordinary document of the source.
     let mut member_options = project.source_options.clone();
     member_options.local_xml_file_set = false;
-    let mut csv = engine::primary_csv_parser(project, CsvByteDecodingPolicy::StrictUtf8);
+    let mut csv = format_csv::primary_csv_parser(project, CsvByteDecodingPolicy::StrictUtf8);
     let mut json_budget = codegen_runtime::PrimaryJsonInputBudget::default();
     let mut edi_budget = codegen_runtime::EdiInputBudget::default();
     let mut fixed_budget = codegen_runtime::FixedWidthInputBudget::default();

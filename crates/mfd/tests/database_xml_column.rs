@@ -9,6 +9,35 @@ use rusqlite::Connection;
 
 use test_support::TempDir;
 
+struct TestXmlSerializer;
+
+impl engine::XmlSerializer for TestXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &SchemaNode,
+        instance: &Instance,
+        options: engine::XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn run_with_xml(
+    project: &mapping::Project,
+    source: &Instance,
+) -> Result<Instance, engine::EngineError> {
+    let context = engine::ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    engine::run_with_context(project, source, &context)
+}
+
 fn payloads(output: &Instance) -> Vec<&str> {
     output
         .as_repeated()
@@ -107,7 +136,7 @@ fn embedded_xml_database_columns_execute_compactly_and_round_trip() {
         &imported.project.source,
     )
     .unwrap();
-    let output = engine::run(&imported.project, &input).unwrap();
+    let output = run_with_xml(&imported.project, &input).unwrap();
     assert_eq!(
         payloads(&output),
         [
@@ -152,7 +181,7 @@ fn embedded_xml_database_columns_execute_compactly_and_round_trip() {
     let reimported = mfd::import(&exported_path).unwrap();
     assert!(reimported.warnings.is_empty(), "{:?}", reimported.warnings);
     assert!(engine::validate(&reimported.project).is_empty());
-    let roundtrip = engine::run(&reimported.project, &input).unwrap();
+    let roundtrip = run_with_xml(&reimported.project, &input).unwrap();
     assert_eq!(payloads(&roundtrip), payloads(&output));
     format_db::write_instance(&database, &reimported.project.target, &roundtrip).unwrap();
     let connection = Connection::open(&database).unwrap();
@@ -193,7 +222,7 @@ fn embedded_xml_database_columns_execute_compactly_and_round_trip() {
             ty: ScalarType::String
         })
     ));
-    let detached_output = engine::run(&detached_import.project, &input).unwrap();
+    let detached_output = run_with_xml(&detached_import.project, &input).unwrap();
     assert_eq!(payloads(&detached_output), payloads(&output));
 
     // Another live consumer needs the serialized string, so the native
@@ -244,7 +273,7 @@ fn local_xml_to_sqlite_field_strict_export_preserves_sqlite_payloads()
         &std::fs::read_to_string(input_file)?,
         &imported.project.source,
     )?;
-    let original = engine::run(&imported.project, &input)?;
+    let original = run_with_xml(&imported.project, &input)?;
 
     let directory = TempDir::new("database_xml_column").unwrap();
     let original_db = directory.path().join("original.sqlite");
@@ -257,7 +286,7 @@ fn local_xml_to_sqlite_field_strict_export_preserves_sqlite_payloads()
     mfd::export_with_profile(&project, &exported_path, mfd::ExportProfile::NativeMfd)?;
     let reimported = mfd::import(&exported_path)?;
     assert!(reimported.warnings.is_empty(), "{:?}", reimported.warnings);
-    let roundtrip = engine::run(&reimported.project, &input)?;
+    let roundtrip = run_with_xml(&reimported.project, &input)?;
 
     let roundtrip_db = directory.path().join("roundtrip.sqlite");
     format_db::write_instance(&roundtrip_db, &reimported.project.target, &roundtrip)?;
@@ -292,7 +321,7 @@ fn relocated_package_resolves_windows_parent_database_xml_schema_and_executes()
         r#"<Catalog><Item sku="A-1"><Name>Portable</Name></Item></Catalog>"#,
         &imported.project.source,
     )?;
-    let output = engine::run(&imported.project, &input)?;
+    let output = run_with_xml(&imported.project, &input)?;
     assert_eq!(
         payloads(&output),
         [r#"<Item sku="A-1"><Name>Portable</Name></Item>"#]

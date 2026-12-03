@@ -2,7 +2,7 @@ use ir::{ScalarType, SchemaNode};
 use mapping::{FunctionId, NamedTarget, Project, Scope, UserFunction};
 
 use super::*;
-use crate::{DocumentOrigin, EditorDocument, GraphAction, GraphCommand};
+use crate::{GraphAction, GraphCommand};
 
 fn remove(
     document: GraphDocument,
@@ -99,10 +99,6 @@ fn project() -> Project {
         graph,
         root,
     }
-}
-
-fn project_key(project: &Project) -> String {
-    format!("{project:?}")
 }
 
 #[test]
@@ -299,33 +295,4 @@ fn removal_resolves_named_targets_and_functions_by_identity() {
             FunctionId::new(99)
         )))
     );
-}
-
-#[test]
-fn editor_documents_execute_removals_atomically_with_undo() {
-    let command = || {
-        remove(
-            GraphDocument::Target(TargetId::Primary),
-            BTreeSet::from([1]),
-            removal_patch(),
-        )
-        .expect("node 1 is removed")
-    };
-    let original = project_key(&project());
-    let mut document = EditorDocument::new(project(), DocumentOrigin::Saved);
-
-    assert!(document.execute(command()).is_ok());
-    assert!(document.is_dirty());
-    assert_eq!(document.undo_label(), Some("Remove node"));
-    assert!(!document.project().graph.nodes.contains_key(&1));
-
-    // The same removal is stale once applied, and fails without changes.
-    let applied = project_key(document.project());
-    assert!(document.execute(command()).is_err());
-    assert_eq!(project_key(document.project()), applied);
-    assert_eq!(document.undo_len(), 1);
-
-    assert!(document.undo().is_some());
-    assert_eq!(project_key(document.project()), original);
-    assert!(!document.is_dirty());
 }

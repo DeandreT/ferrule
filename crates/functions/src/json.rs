@@ -1,13 +1,19 @@
-use ir::{Instance, SchemaKind, SchemaNode, Value};
+use ir::Value;
+#[cfg(feature = "json-projections")]
+use ir::{Instance, SchemaKind, SchemaNode};
 
 use crate::FunctionError;
 
+#[cfg(feature = "json-projections")]
 pub(crate) mod projection;
 
 const FUNCTION: &str = "json_serialize_object";
+#[cfg(feature = "json-projections")]
 const PARSE_FUNCTION: &str = "json_parse_field";
+#[cfg(feature = "json-projections")]
 const OBJECT_FUNCTION: &str = "json_parse_object_exists";
 
+#[cfg(feature = "json-projections")]
 pub(super) fn array_length(args: &[Value]) -> Result<Value, FunctionError> {
     projection::JsonArrayProjections::default().call(
         projection::JsonProjectionOwner { source: 0 },
@@ -16,6 +22,7 @@ pub(super) fn array_length(args: &[Value]) -> Result<Value, FunctionError> {
     )
 }
 
+#[cfg(feature = "json-projections")]
 pub(super) fn array_field(args: &[Value]) -> Result<Value, FunctionError> {
     projection::JsonArrayProjections::default().call(
         projection::JsonProjectionOwner { source: 0 },
@@ -24,6 +31,7 @@ pub(super) fn array_field(args: &[Value]) -> Result<Value, FunctionError> {
     )
 }
 
+#[cfg(feature = "json-projections")]
 fn select_array_field(
     array: ParsedArray<'_>,
     args: &[Value],
@@ -99,6 +107,7 @@ fn select_array_field(
 /// Reads one graph-level schema descriptor. These descriptors carry no file
 /// capability or descriptor version, so a reader that predates tuple frames
 /// would read a frame as an object; frames are therefore refused here.
+#[cfg(feature = "json-projections")]
 fn parse_schema(text: &str, function: &'static str) -> Result<SchemaNode, FunctionError> {
     let schema: SchemaNode =
         serde_json::from_str(text).map_err(|_| FunctionError::InvalidArgument {
@@ -114,11 +123,13 @@ fn parse_schema(text: &str, function: &'static str) -> Result<SchemaNode, Functi
     Ok(schema)
 }
 
+#[cfg(feature = "json-projections")]
 struct ParsedArray<'a> {
     item_schema: &'a SchemaNode,
     items: &'a [Instance],
 }
 
+#[cfg(feature = "json-projections")]
 fn declared_path<'a>(schema: &'a SchemaNode, path: &[String]) -> Option<&'a SchemaNode> {
     let mut current = schema;
     for segment in path {
@@ -130,6 +141,7 @@ fn declared_path<'a>(schema: &'a SchemaNode, path: &[String]) -> Option<&'a Sche
     Some(current)
 }
 
+#[cfg(feature = "json-projections")]
 fn select_array<'a>(
     mut current: &'a Instance,
     schema: &'a SchemaNode,
@@ -173,6 +185,7 @@ fn select_array<'a>(
     }
 }
 
+#[cfg(feature = "json-projections")]
 pub(super) fn object_exists(args: &[Value]) -> Result<Value, FunctionError> {
     object_exists_in(
         args,
@@ -181,6 +194,7 @@ pub(super) fn object_exists(args: &[Value]) -> Result<Value, FunctionError> {
     )
 }
 
+#[cfg(feature = "json-projections")]
 fn object_exists_in(
     args: &[Value],
     projections: &mut projection::JsonArrayProjections,
@@ -256,6 +270,7 @@ fn object_exists_in(
     }
 }
 
+#[cfg(feature = "json-projections")]
 fn ordinary_object(schema: &SchemaNode) -> bool {
     matches!(schema.kind, SchemaKind::Group { .. })
         && !schema.repeating
@@ -265,6 +280,7 @@ fn ordinary_object(schema: &SchemaNode) -> bool {
         && schema.alternatives().is_empty()
 }
 
+#[cfg(feature = "json-projections")]
 pub(super) fn parse_field(args: &[Value]) -> Result<Value, FunctionError> {
     parse_field_in(
         args,
@@ -273,6 +289,7 @@ pub(super) fn parse_field(args: &[Value]) -> Result<Value, FunctionError> {
     )
 }
 
+#[cfg(feature = "json-projections")]
 fn parse_field_in(
     args: &[Value],
     projections: &mut projection::JsonArrayProjections,
@@ -322,6 +339,7 @@ fn parse_field_in(
         })
 }
 
+#[cfg(feature = "json-projections")]
 fn scalar_at<'a>(instance: &'a Instance, path: &[String]) -> Option<&'a Value> {
     let mut current = instance;
     for segment in path {
@@ -460,12 +478,18 @@ fn insert(
 
 #[cfg(test)]
 mod tests {
-    use ir::{ScalarType, SchemaNode, Value};
+    use ir::Value;
+    #[cfg(feature = "json-projections")]
+    use ir::{ScalarType, SchemaNode};
 
+    #[cfg(feature = "json-projections")]
     use crate::FunctionError;
 
-    use super::{array_field, array_length, object_exists, parse_field, serialize_object};
+    use super::serialize_object;
+    #[cfg(feature = "json-projections")]
+    use super::{array_field, array_length, object_exists, parse_field};
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn object_presence_keeps_empty_objects_and_omits_missing_or_null_objects() {
         let schema = SchemaNode::group(
@@ -510,6 +534,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn object_presence_refuses_scalar_and_array_paths_and_preserves_null_short_circuit() {
         let descriptor = serde_json::to_string(&SchemaNode::group(
@@ -570,6 +595,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn array_projection_validates_descriptors_indices_and_complete_input() {
         let schema = SchemaNode::group(
@@ -641,6 +667,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn parses_a_nested_field_with_schema_types() {
         let schema = SchemaNode::group(
@@ -658,6 +685,7 @@ mod tests {
         assert_eq!(result, Ok(Value::Float(3.5)));
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn rejects_json_that_does_not_match_the_schema() {
         let schema = SchemaNode::scalar("count", ScalarType::Int);
@@ -669,6 +697,7 @@ mod tests {
         assert!(matches!(result, Err(FunctionError::InvalidArgument { .. })));
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn parse_field_accepts_raw_function_inputs_beyond_generated_host_limits() {
         const HOST_SCHEMA_BYTES: usize = 1024 * 1024;
@@ -725,6 +754,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn parse_field_preserves_schema_path_input_error_order_and_null_short_circuit() {
         let valid = serde_json::to_string(&SchemaNode::scalar("Value", ScalarType::Int)).unwrap();
@@ -814,6 +844,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "json-projections")]
     #[test]
     fn graph_level_descriptors_refuse_tuple_frames_before_reading_input() {
         let point = SchemaNode::group(

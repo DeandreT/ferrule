@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
-use editor_ui::{
-    CanvasPosition, GraphAction, GraphCommand, GraphDocument, GraphPatch, NodeProperty,
-    ProjectParts, ScopeFields, ScopeLocation, ScopeSetting, TargetBinding, TargetId, WireSink,
-};
 use mapping::{Node, Project, Scope, ScopeConstruction};
 
-use crate::{BindingRef, EditError, EditOperation, Expression, NodeId, ScopeRef, Target};
+use crate::{
+    BindingRef, CanvasPosition, EditError, EditOperation, Expression, GraphAction, GraphCommand,
+    GraphDocument, GraphPatch, NodeId, NodeProperty, ProjectParts, ScopeFields, ScopeLocation,
+    ScopeRef, ScopeSetting, Target, TargetBinding, TargetId, WireSink,
+};
 
 mod controls;
 mod failure;
@@ -150,7 +150,7 @@ impl Planner {
                     .nodes
                     .get_mut(&node.0)
                     .ok_or(EditError::MissingNode(*node))?;
-                if !editor_ui::set_scalar_input(target, input.0 as usize, source) {
+                if !crate::set_scalar_input(target, input.0 as usize, source) {
                     return Err(EditError::Input {
                         node: *node,
                         input: *input,

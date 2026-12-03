@@ -9,8 +9,8 @@ description = "Imports and exports .mfd mapping designs (best-effort interop)"
 [dependencies]
 ir = { workspace = true }
 mapping = { workspace = true }
-engine = { workspace = true }
-functions = { workspace = true }
+engine = { workspace = true, features = ["format-projections"] }
+functions = { workspace = true, default-features = false }
 format-xml = { workspace = true }
 format-json = { workspace = true }
 format-db = { workspace = true }
@@ -29,7 +29,7 @@ rustix = { workspace = true }
 
 [dev-dependencies]
 test-support = { workspace = true }
-functions = { workspace = true, features = ["json-projection-instrumentation"] }
+functions = { workspace = true, features = ["format-projections", "json-projection-instrumentation"] }
 codegen = { workspace = true }
 codegen-csharp = { workspace = true }
 codegen-rust = { workspace = true }

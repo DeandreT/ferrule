@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use ir::SchemaNode;
 use mapping::{FormatOptions, Scope, SwiftMtDirection};
 
 use super::ValidationIssue;
@@ -16,12 +15,12 @@ pub(super) enum SwiftSide<'a> {
     Target(&'a Scope),
 }
 
-/// A SWIFT MT target needs its layout plus the direction and per-message
-/// headers its mapped instance does not carry; sources take neither.
+/// Model-level SWIFT MT option checks independent of the EDI format crate.
+/// Layout/header/filled-field validation lives in `format-edi` behind a
+/// host-supplied [`super::FormatValidator`].
 pub(super) fn validate_swift_options(
     location: &str,
     options: &FormatOptions,
-    schema: &SchemaNode,
     side: SwiftSide<'_>,
     issues: &mut Vec<ValidationIssue>,
 ) {
@@ -41,17 +40,6 @@ pub(super) fn validate_swift_options(
     }
     if options.swift_mt.is_none() {
         return;
-    }
-    if let Err(error) = format_edi::swift::validate_output(schema, options) {
-        refuse(error.to_string());
-    }
-    if let Some(layout) = &options.swift_mt {
-        let filled = FilledPaths::of(root);
-        if let Err(error) =
-            format_edi::swift::validate_filled_fields(layout, |path| filled.fills(path))
-        {
-            refuse(error.to_string());
-        }
     }
     let Some(output) = &options.swift_mt_output else {
         return;
@@ -97,43 +85,4 @@ fn contradicting_direction(root: &Scope, configured: SwiftMtDirection) -> Option
             mapped.contains(other) && !mapped.contains(configured)
         })
         .then_some(other)
-}
-
-/// Target paths below `Message` that bindings and child scopes construct,
-/// used to decide which layout fields the mapping fills. Copies and computed
-/// field names are not spelled out here; the writer still refuses a shadowed
-/// field they fill when the output is written.
-struct FilledPaths(BTreeSet<Vec<String>>);
-
-impl FilledPaths {
-    fn of(root: &Scope) -> Self {
-        let mut filled = Self(BTreeSet::new());
-        for message in root
-            .children
-            .iter()
-            .filter(|scope| scope.target_field == MESSAGE)
-        {
-            filled.visit(message, &mut Vec::new());
-        }
-        filled
-    }
-
-    fn visit(&mut self, scope: &Scope, path: &mut Vec<String>) {
-        for binding in &scope.bindings {
-            path.push(binding.target_field.clone());
-            self.0.insert(path.clone());
-            path.pop();
-        }
-        for child in &scope.children {
-            path.push(child.target_field.clone());
-            self.0.insert(path.clone());
-            self.visit(child, path);
-            path.pop();
-        }
-    }
-
-    /// Whether anything is constructed at or below the field.
-    fn fills(&self, field: &[String]) -> bool {
-        self.0.iter().any(|path| path.starts_with(field))
-    }
 }

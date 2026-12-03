@@ -791,6 +791,7 @@ impl<'a> PreparedFileRun<'a> {
         let mut execution = engine::ExecutionContext::new(&runtime_project_path)
             .with_current_datetime(&current_datetime)
             .with_dynamic_source_loader(&dynamic_loader)
+            .with_xml_serializer(&crate::FormatXmlSerializer)
             .with_policy(policy);
         if let Some(parameters) = request.runtime_parameters {
             execution = execution.with_parameters(parameters);

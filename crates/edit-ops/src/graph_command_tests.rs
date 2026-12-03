@@ -2,7 +2,7 @@ use ir::{ScalarType, SchemaNode, Value};
 use mapping::Binding;
 
 use super::*;
-use crate::{DocumentOrigin, EditorDocument, ScopeStep};
+use crate::ScopeStep;
 
 fn same_node(left: &Node, right: &Node) -> bool {
     format!("{left:?}") == format!("{right:?}")
@@ -307,12 +307,12 @@ fn insertions_add_the_named_node_and_change_nothing_else() {
         Some(GraphEditError::InsertionNotAdditive)
     );
 
-    let mut document = EditorDocument::new(project(), DocumentOrigin::Saved);
-    assert!(document.execute(command).is_ok());
-    assert_eq!(document.undo_label(), Some("Insert node"));
-    assert_eq!(key(document.project()), key(&inserted));
-    assert!(document.undo().is_some());
-    assert_eq!(key(document.project()), key(&project()));
+    let mut applied = project();
+    assert_eq!(command.apply_to(&mut applied), Ok(()));
+    assert_eq!(command.label(), "Insert node");
+    assert_eq!(key(&applied), key(&inserted));
+    assert_eq!(command.revert_on(&mut applied), Ok(()));
+    assert_eq!(key(&applied), key(&project()));
 }
 
 #[test]

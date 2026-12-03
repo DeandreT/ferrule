@@ -1,7 +1,6 @@
-use crate::{EditError, EditOperation, Index, plan};
-use editor_ui::{
-    ComponentChange, DocumentOrigin, EditHistory, GraphCommand, HistoryRecord, RevisionChange,
-    RevisionTracker,
+use crate::{
+    ComponentChange, DocumentOrigin, EditError, EditHistory, EditOperation, GraphCommand,
+    HistoryLimit, HistoryRecord, Index, RevisionChange, RevisionTracker, plan,
 };
 use mapping::Project;
 
@@ -17,7 +16,7 @@ pub struct EditSession {
 
 impl EditSession {
     pub fn new(project: Project) -> Self {
-        let history = match editor_ui::HistoryLimit::new(2_000) {
+        let history = match HistoryLimit::new(2_000) {
             Some(limit) => EditHistory::with_history_limit(limit),
             None => EditHistory::default(),
         };

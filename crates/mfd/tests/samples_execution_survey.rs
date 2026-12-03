@@ -649,10 +649,30 @@ fn survey_file(
             return outcome;
         }
     };
+    struct SurveyXmlSerializer;
+    impl engine::XmlSerializer for SurveyXmlSerializer {
+        fn serialize_xml(
+            &self,
+            schema: &ir::SchemaNode,
+            instance: &ir::Instance,
+            options: engine::XmlSerializeOptions<'_>,
+        ) -> Result<String, String> {
+            let write_options = format_xml::XmlWriteOptions {
+                scalar_output: None,
+                declaration: options.declaration,
+                indent: options.indent,
+                default_namespace: options.default_namespace.map(str::to_owned),
+                schema_hints: None,
+            };
+            format_xml::to_string_with_options(schema, instance, &write_options)
+                .map_err(|error| error.to_string())
+        }
+    }
     let execution = engine::ExecutionContext::new(&runtime_mapping_path)
         .with_current_datetime(FIXED_CURRENT_DATETIME)
         .with_purpose(engine::ExecutionPurpose::Preview)
-        .with_dynamic_source_loader(&dynamic_loader);
+        .with_dynamic_source_loader(&dynamic_loader)
+        .with_xml_serializer(&SurveyXmlSerializer);
     let outputs = match engine::run_outputs_with_sources_and_context(
         &imported.project,
         &sources.primary,

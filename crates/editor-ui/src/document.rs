@@ -3,37 +3,7 @@ use std::sync::Arc;
 
 use mapping::Project;
 
-use crate::{EditorCommand, EditorTransaction, WorkspaceSelection};
-
-/// Default number of project states retained in each history direction.
-const DEFAULT_HISTORY_LIMIT: usize = 100;
-
-/// A validated, non-zero bound for undo and redo history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HistoryLimit(usize);
-
-impl HistoryLimit {
-    pub const fn new(value: usize) -> Option<Self> {
-        if value == 0 { None } else { Some(Self(value)) }
-    }
-
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
-
-impl Default for HistoryLimit {
-    fn default() -> Self {
-        Self(DEFAULT_HISTORY_LIMIT)
-    }
-}
-
-/// Whether a newly opened editor document has a persisted save point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DocumentOrigin {
-    Saved,
-    Unsaved,
-}
+use crate::{DocumentOrigin, EditorCommand, EditorTransaction, HistoryLimit, WorkspaceSelection};
 
 /// Result metadata for a successfully applied command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

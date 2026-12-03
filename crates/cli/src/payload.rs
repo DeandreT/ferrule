@@ -400,6 +400,7 @@ pub fn run_project_value_payloads(
         .with_purpose(options.execution_purpose)
         .with_current_datetime(&current_datetime)
         .with_dynamic_source_loader(&dynamic_loader)
+        .with_xml_serializer(&crate::FormatXmlSerializer)
         .with_policy(options.execution_policy);
     if let Some(parameters) = options.runtime_parameters {
         execution = execution.with_parameters(parameters);

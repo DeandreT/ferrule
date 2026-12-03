@@ -75,7 +75,7 @@ fn primary_filename_documents_refuse_source_dependent_filenames() -> TestResult<
     let parameters = engine::RuntimeParameters::new();
     let execution =
         engine::ExecutionContext::new(Path::new("authored.mapping")).with_parameters(&parameters);
-    let result = engine::run_primary_csv_document(
+    let result = cli::run_primary_csv_document(
         &document,
         &execution,
         &host,

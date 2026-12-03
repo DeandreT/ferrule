@@ -18,9 +18,10 @@ test-support = { workspace = true }
 sha2 = { workspace = true }
 codegen-rust = { workspace = true }
 codegen-runtime = { workspace = true }
-engine = { workspace = true }
+engine = { workspace = true, features = ["format-projections"] }
 format-edi = { workspace = true }
 format-flextext = { workspace = true }
 format-json = { workspace = true }
 format-xbrl = { workspace = true }
 format-xlsx = { workspace = true }
+format-xml = { workspace = true }

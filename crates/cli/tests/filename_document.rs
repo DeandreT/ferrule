@@ -140,7 +140,7 @@ fn filenames_persist_without_changing_mapping_or_ordinary_import() -> Result {
         mapping::document_project_file::encode_pretty(&decoded)?,
         encoded
     );
-    assert!(engine::validate_primary_document(&decoded).is_empty());
+    assert!(engine::validate_primary_document_with(&decoded, cli::format_validators()).is_empty());
     let host = Host::new(b"MSH|^~\\&|\rABC|blue widget|7\r");
     let params = parameters(
         Some(" ./messages/input.hl7 "),

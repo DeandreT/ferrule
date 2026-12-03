@@ -90,7 +90,7 @@ impl PipelineEditorDocument {
     }
 
     pub fn issues(&self) -> Vec<String> {
-        engine::validate_pipeline(&self.pipeline)
+        cli::validate_pipeline(&self.pipeline)
             .into_iter()
             .map(|issue| issue.to_string())
             .collect()
@@ -133,7 +133,7 @@ impl PipelineEditorDocument {
         }
         let mut candidate = self.pipeline.clone();
         candidate.stages[index].project = project.clone();
-        let issues = engine::validate_pipeline(&candidate);
+        let issues = cli::validate_pipeline(&candidate);
         if !issues.is_empty() {
             bail!(
                 "Stage changes leave the pipeline invalid: {}",

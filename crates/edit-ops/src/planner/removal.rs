@@ -34,7 +34,7 @@ impl Planner {
     pub(super) fn cleanup(&mut self, id: u32) -> Result<(), EditError> {
         if !referenced(&self.project, id)
             && self.project.graph.nodes.get(&id).is_some_and(|node| {
-                editor_ui::is_hidden_input(node)
+                crate::is_hidden_input(node)
                     && match node {
                         Node::SourceField { path, frame } => {
                             self.check_source(path, frame.as_deref()).is_ok()
@@ -89,7 +89,7 @@ impl Planner {
                 .nodes
                 .get_mut(&node.0)
                 .ok_or(EditError::MissingNode(node))?;
-            if !editor_ui::set_scalar_input(target, input, replacement.0) {
+            if !crate::set_scalar_input(target, input, replacement.0) {
                 return invalid("input is read-only");
             }
             after.graph.nodes.insert(replacement.0, Node::Unconnected);
@@ -143,7 +143,7 @@ impl Planner {
                         if !new_ids.insert(replacement.0) {
                             return invalid("replacement IDs must be distinct");
                         }
-                        if !editor_ui::set_scalar_input(node, index, replacement.0) {
+                        if !crate::set_scalar_input(node, index, replacement.0) {
                             return invalid(&format!(
                                 "node {owner} has a read-only dependency on removed node {input}"
                             ));

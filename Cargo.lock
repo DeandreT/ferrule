@@ -1001,6 +1001,7 @@ dependencies = [
  "format-protobuf",
  "format-xbrl",
  "format-xlsx",
+ "format-xml",
  "ir",
  "mapping",
  "serde_json",
@@ -1034,6 +1035,7 @@ version = "0.1.0"
 dependencies = [
  "codegen",
  "engine",
+ "format-xml",
  "ir",
  "mapping",
  "serde_json",
@@ -1400,7 +1402,6 @@ dependencies = [
 name = "edit-ops"
 version = "0.1.0"
 dependencies = [
- "editor-ui",
  "functions",
  "ir",
  "mapping",
@@ -1413,6 +1414,7 @@ dependencies = [
 name = "editor-ui"
 version = "0.1.0"
 dependencies = [
+ "edit-ops",
  "ir",
  "mapping",
 ]

@@ -15,7 +15,7 @@ editor-ui = { workspace = true }
 engine = { workspace = true }
 ir = { workspace = true }
 mapping = { workspace = true }
-functions = { workspace = true }
+functions = { workspace = true, default-features = false }
 format-edi = { workspace = true }
 format-protobuf = { workspace = true }
 cli = { workspace = true }

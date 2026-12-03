@@ -9,6 +9,46 @@ fn invalid(message: impl Into<String>) -> EdiFormatError {
     EdiFormatError::UnsupportedSchema(message.into())
 }
 
+/// Validate the EDI source and target boundaries of a primary-document plan.
+/// Returns `(location, message)` pairs for each refusal.
+pub fn validate_primary_document_boundaries(
+    document: &mapping::DocumentProject,
+) -> Vec<(&'static str, String)> {
+    let mut issues = Vec::new();
+    if let Ok(mapping::PrimaryDocumentRoute {
+        format: mapping::PrimaryDocumentFormat::Edi(kind),
+        ..
+    }) = document.primary_route()
+    {
+        let project = document.project();
+        for (side, schema, options) in [
+            (
+                "source EDI boundary",
+                &project.source,
+                &project.source_options,
+            ),
+            (
+                "target EDI boundary",
+                &project.target,
+                &project.target_options,
+            ),
+        ] {
+            if side == "target EDI boundary" && document.output_filename().is_some() {
+                continue;
+            }
+            let result = if side == "source EDI boundary" {
+                validate_input(schema, options, kind)
+            } else {
+                validate(schema, options, kind)
+            };
+            if let Err(error) = result {
+                issues.push((side, error.to_string()));
+            }
+        }
+    }
+    issues
+}
+
 /// Validate the saved boundary, without reading data or invoking a host.
 pub fn validate(
     schema: &SchemaNode,

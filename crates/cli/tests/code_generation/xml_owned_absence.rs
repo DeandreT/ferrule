@@ -266,11 +266,12 @@ fn generated_structured_xml_lookups_keep_owned_absence() -> TestResult<()> {
         codegen::lower(&project)?.xml_boundary.is_some(),
         "the fixture must exercise generated XML input"
     );
+    let execution = engine::ExecutionContext::bare().with_xml_serializer(&cli::FormatXmlSerializer);
     let mut cases = Vec::new();
     for nested in [false, true] {
         let input = input(nested, None);
         let source = format_xml::from_str(&input, &project.source)?;
-        let output = engine::run(&project, &source)?;
+        let output = engine::run_with_context(&project, &source, &execution)?;
         assert_eq!(output, expected(&variants));
         cases.push(serde_json::json!({
             "input": input,
@@ -280,7 +281,7 @@ fn generated_structured_xml_lookups_keep_owned_absence() -> TestResult<()> {
     for variant in &variants {
         let input = input(variant.nested, Some(variant.target));
         let source = format_xml::from_str(&input, &project.source)?;
-        let result = engine::run(&project, &source);
+        let result = engine::run_with_context(&project, &source, &execution);
         assert!(
             matches!(
                 &result,

@@ -7,7 +7,40 @@ use mapping::{
     UserFunction,
 };
 
-use crate::{EngineError, OwnedCapabilityContext, OwnedSourceError, run_with_sources, validate};
+use crate::{
+    EngineError, ExecutionContext, OwnedCapabilityContext, OwnedSourceError, XmlSerializeOptions,
+    XmlSerializer, validate,
+};
+
+struct TestXmlSerializer;
+
+impl XmlSerializer for TestXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &SchemaNode,
+        instance: &Instance,
+        options: XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn run_with_sources(
+    project: &Project,
+    source: &Instance,
+    extras: Vec<(String, Instance)>,
+) -> Result<Instance, EngineError> {
+    let context = ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    crate::run_with_sources_and_context(project, source, extras, &context)
+}
 
 fn text(value: &str) -> Instance {
     Instance::Scalar(Value::String(value.into()))
@@ -511,4 +544,56 @@ fn functions_failure_rows_and_generated_items_refuse_the_owned_serializer() {
             ..
         })
     ));
+}
+
+#[test]
+fn missing_xml_serializer_refuses_only_when_reached() {
+    let project = project(
+        strings("Out", &["Xml"]),
+        root(&[("Xml", 1)]),
+        vec![(1, serializer(None, &["Header"], None, header_schema()))],
+    );
+    let input = group(vec![(
+        "Header",
+        group(vec![("id", text("1")), ("Note", text("ok"))]),
+    )]);
+    assert_eq!(
+        crate::run(&project, &input),
+        Err(EngineError::MissingXmlSerializer { node: 1 })
+    );
+
+    let lazy = Project {
+        graph: Graph {
+            nodes: [
+                (1, serializer(None, &["Header"], None, header_schema())),
+                (
+                    2,
+                    Node::Const {
+                        value: Value::Bool(false),
+                    },
+                ),
+                (
+                    3,
+                    Node::Const {
+                        value: Value::String("kept".into()),
+                    },
+                ),
+                (
+                    4,
+                    Node::If {
+                        condition: 2,
+                        then: 1,
+                        else_: 3,
+                    },
+                ),
+            ]
+            .into(),
+        },
+        root: root(&[("Xml", 4)]),
+        ..project
+    };
+    assert_eq!(
+        crate::run(&lazy, &input),
+        Ok(group(vec![("Xml", text("kept"))]))
+    );
 }

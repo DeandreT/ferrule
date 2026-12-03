@@ -2,16 +2,11 @@ use std::collections::BTreeSet;
 
 use mapping::NodeId;
 
+use crate::TargetId;
+
 /// Identifies one input boundary without relying on its list position.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourceId {
-    Primary,
-    Named(String),
-}
-
-/// Identifies one output boundary without relying on its list position.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TargetId {
     Primary,
     Named(String),
 }

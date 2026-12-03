@@ -11,7 +11,7 @@ json-projection-instrumentation = ["functions/json-projection-instrumentation"]
 
 [dependencies]
 codegen-schema = { workspace = true }
-functions = { workspace = true }
+functions = { workspace = true, features = ["json-projections"] }
 format-csv = { workspace = true }
 format-edi = { workspace = true }
 format-json = { workspace = true }

@@ -7,5 +7,6 @@ repository = "https://github.com/DeandreT/ferrule"
 description = "Platform-neutral editor document, selection, and history state"
 
 [dependencies]
+edit-ops = { workspace = true }
 ir = { workspace = true }
 mapping = { workspace = true }

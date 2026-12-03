@@ -356,9 +356,31 @@ pub fn run(
         return Err(RuntimeError::InvalidProject(issues));
     }
     let source = parse_source(project, source_text, source_format)?;
-    let target =
-        engine::run(project, &source).map_err(|error| RuntimeError::Execute(error.to_string()))?;
+    let execution = engine::ExecutionContext::bare().with_xml_serializer(&WebXmlSerializer);
+    let target = engine::run_with_context(project, &source, &execution)
+        .map_err(|error| RuntimeError::Execute(error.to_string()))?;
     serialize_target(project, &target, target_format)
+}
+
+struct WebXmlSerializer;
+
+impl engine::XmlSerializer for WebXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &ir::SchemaNode,
+        instance: &Instance,
+        options: engine::XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn xml_read_options(

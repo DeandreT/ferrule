@@ -6,7 +6,12 @@
 //! as fingerprints can be cached by revision instead of recomputed from the
 //! project.
 
-use crate::DocumentOrigin;
+/// Whether a newly opened editor document has a persisted save point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentOrigin {
+    Saved,
+    Unsaved,
+}
 
 /// Identity of one observed mapping project content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

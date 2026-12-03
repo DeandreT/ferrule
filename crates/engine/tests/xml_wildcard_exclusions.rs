@@ -184,7 +184,27 @@ fn xml_serialize_refuses_excluded_names() {
             ),
         ]),
     )]);
-    let error = engine::run(&project, &input).unwrap_err();
+    struct TestXmlSerializer;
+    impl engine::XmlSerializer for TestXmlSerializer {
+        fn serialize_xml(
+            &self,
+            schema: &ir::SchemaNode,
+            instance: &ir::Instance,
+            options: engine::XmlSerializeOptions<'_>,
+        ) -> Result<String, String> {
+            let write_options = format_xml::XmlWriteOptions {
+                scalar_output: None,
+                declaration: options.declaration,
+                indent: options.indent,
+                default_namespace: options.default_namespace.map(str::to_owned),
+                schema_hints: None,
+            };
+            format_xml::to_string_with_options(schema, instance, &write_options)
+                .map_err(|error| error.to_string())
+        }
+    }
+    let context = engine::ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    let error = engine::run_with_context(&project, &input, &context).unwrap_err();
     assert!(
         error
             .to_string()

@@ -4,6 +4,32 @@ use mfd::{ExportCompatibility, ExportCompatibilityFeature, ExportProfile};
 
 use test_support::TempDir;
 
+struct TestXmlSerializer;
+
+impl engine::XmlSerializer for TestXmlSerializer {
+    fn serialize_xml(
+        &self,
+        schema: &ir::SchemaNode,
+        instance: &Instance,
+        options: engine::XmlSerializeOptions<'_>,
+    ) -> Result<String, String> {
+        let write_options = format_xml::XmlWriteOptions {
+            scalar_output: None,
+            declaration: options.declaration,
+            indent: options.indent,
+            default_namespace: options.default_namespace.map(str::to_owned),
+            schema_hints: None,
+        };
+        format_xml::to_string_with_options(schema, instance, &write_options)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn run_with_xml(project: &mapping::Project, source: &Instance) -> Instance {
+    let context = engine::ExecutionContext::bare().with_xml_serializer(&TestXmlSerializer);
+    engine::run_with_context(project, source, &context).unwrap()
+}
+
 fn input() -> Instance {
     Instance::Group(
         (vec![(
@@ -79,7 +105,7 @@ fn imports_executes_and_exports_structured_xml_string_serializer() {
         }
     )));
 
-    let output = engine::run(&imported.project, &input()).unwrap();
+    let output = run_with_xml(&imported.project, &input());
     assert_eq!(
         payload(&output),
         "<Person xmlns=\"urn:company\" active=\"true\">\n  <Name>A &amp; B</Name>\n  <Code xmlns=\"urn:metadata\">external</Code>\n  <Tag>x</Tag>\n  <Tag>y</Tag>\n</Person>"
@@ -108,7 +134,7 @@ fn imports_executes_and_exports_structured_xml_string_serializer() {
     let roundtrip = mfd::import(&exported_path).unwrap();
     assert!(roundtrip.warnings.is_empty(), "{:?}", roundtrip.warnings);
     assert!(engine::validate(&roundtrip.project).is_empty());
-    let roundtrip_output = engine::run(&roundtrip.project, &input()).unwrap();
+    let roundtrip_output = run_with_xml(&roundtrip.project, &input());
     assert_eq!(payload(&roundtrip_output), payload(&output));
     assert!(
         roundtrip
@@ -130,7 +156,7 @@ fn imports_executes_and_exports_structured_xml_string_serializer() {
         })
         .expect("imported serializer");
     *compact_indent = false;
-    let compact_output = engine::run(&compact_project, &input()).unwrap();
+    let compact_output = run_with_xml(&compact_project, &input());
     assert!(!payload(&compact_output).contains('\n'));
 
     let compact_path = dir.path().join("compact.mfd");
@@ -185,7 +211,7 @@ fn imports_executes_and_exports_structured_xml_string_serializer() {
             .values()
             .any(|node| matches!(node, Node::XmlSerialize { indent: false, .. }))
     );
-    let compact_roundtrip_output = engine::run(&compact_roundtrip.project, &input()).unwrap();
+    let compact_roundtrip_output = run_with_xml(&compact_roundtrip.project, &input());
     assert_eq!(payload(&compact_roundtrip_output), payload(&compact_output));
     let mapping = dir.path().join("mapping.mfd");
     let original = std::fs::read_to_string(&mapping).unwrap();

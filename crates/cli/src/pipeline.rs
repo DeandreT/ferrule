@@ -514,6 +514,7 @@ fn run_pipeline_value_with_pdf_reader(
         )
         .with_current_datetime(&current_datetime)
         .with_dynamic_source_loader(&dynamic_loaders[stage])
+        .with_xml_serializer(&crate::FormatXmlSerializer)
         .with_policy(policy);
         if let Some(parameters) = options.runtime_parameters {
             execution = execution.with_parameters(parameters);
@@ -610,7 +611,7 @@ fn prepare_pipeline<'a>(
     outputs: &'a [PipelineOutputFile],
     options: &PipelineRunOptions<'_>,
 ) -> anyhow::Result<PreparedPipeline<'a>> {
-    let issues = engine::validate_pipeline(pipeline);
+    let issues = crate::validate_pipeline(pipeline);
     if !issues.is_empty() {
         bail!(
             "pipeline validation failed with {} issue(s):\n{}",

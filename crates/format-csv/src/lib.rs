@@ -52,7 +52,7 @@ pub use document_source::{
     acquire_primary_documents, assemble_primary_documents,
 };
 
-pub use primary_documents::acquire_primary_csv_rows;
+pub use primary_documents::{acquire_primary_csv_rows, primary_csv_parser};
 pub use source_document::{
     CsvDocumentRows, CsvRowOccurrence, CsvSourceDocument, CsvSourceError, CsvSourceLoadError,
     CsvSourceRows, MAX_CSV_SOURCE_DOCUMENTS, MAX_CSV_SOURCE_PATH_BYTES,
