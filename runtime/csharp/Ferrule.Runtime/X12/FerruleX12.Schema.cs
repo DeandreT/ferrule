@@ -7,6 +7,29 @@ namespace Ferrule.Runtime;
 
 public static partial class FerruleX12
 {
+    private readonly record struct PathEntry(string Name, int? Index = null);
+
+    private static string FormatPath(List<PathEntry> path)
+    {
+        if (path.Count == 0)
+            return "";
+        var builder = new StringBuilder();
+        for (int index = 0; index < path.Count; index++)
+        {
+            if (index > 0)
+                builder.Append('/');
+            PathEntry entry = path[index];
+            builder.Append(entry.Name);
+            if (entry.Index is { } occurrence)
+            {
+                builder.Append('[');
+                builder.Append(occurrence.ToString(CultureInfo.InvariantCulture));
+                builder.Append(']');
+            }
+        }
+        return builder.ToString();
+    }
+
     private sealed class Node
     {
         internal required string Name { get; init; }
@@ -19,6 +42,34 @@ public static partial class FerruleX12
         internal Constraint? Constraint { get; set; }
         internal byte? ImpliedPlaces { get; set; }
         internal LexicalFormat? Lexical { get; set; }
+
+        // Precomputed immutable schema metadata finalized once per prepared profile.
+        internal string? CachedSegmentId { get; set; }
+        internal Node[] CachedTriggers { get; set; } = [];
+        internal bool HasFixedConstraint { get; set; }
+        internal bool[]? RepeatingMask { get; set; }
+        internal bool HasLexicalSubtree { get; set; }
+        internal bool HasEnvelopeSubtree { get; set; }
+        internal bool HasRepeatingChild { get; set; }
+        internal bool CanMaterializeTrailerCached { get; set; }
+        internal Dictionary<string, int>? ChildIndexByName { get; set; }
+
+        internal int FindChildIndex(string name)
+        {
+            if (ChildIndexByName is not null)
+                return ChildIndexByName.TryGetValue(name, out int index) ? index : -1;
+            Node[] children = Children;
+            for (int index = 0; index < children.Length; index++)
+                if (string.Equals(children[index].Name, name, StringComparison.Ordinal))
+                    return index;
+            return -1;
+        }
+
+        internal Node? TryFindChild(string name)
+        {
+            int index = FindChildIndex(name);
+            return index >= 0 ? Children[index] : null;
+        }
     }
 
     private readonly record struct Range(ulong Minimum, ulong? Maximum)
@@ -71,7 +122,9 @@ public static partial class FerruleX12
         Autocomplete? Autocomplete = null,
         VersionProfile? Version = null,
         GroupedShape? Grouped = null,
-        RepeatingEnvelopeShape? RepeatingEnvelope = null
+        RepeatingEnvelopeShape? RepeatingEnvelope = null,
+        HashSet<string>? DeclaredIds = null,
+        HashSet<string>? RepeatingIds = null
     )
     {
         internal VersionProfile SelectedVersion => Version ?? new("00401", "004010");
@@ -403,6 +456,15 @@ public static partial class FerruleX12
                     FerruleX12Error.UnsupportedProfile,
                     "Fixed ISA16 does not agree with the selected modern component syntax."
                 );
+            FinalizeNodeMetadata(root, root: true);
+            var declaredIds = new HashSet<string>(
+                DeclaredSegmentIds(root, root: true),
+                StringComparer.Ordinal
+            );
+            var repeatingIds = new HashSet<string>(
+                RepeatingSegmentIds(root, root: true),
+                StringComparer.Ordinal
+            );
             return new(
                 root,
                 separators,
@@ -411,7 +473,9 @@ public static partial class FerruleX12
                 autocomplete,
                 version,
                 groupedShape,
-                repeatingEnvelopeShape
+                repeatingEnvelopeShape,
+                declaredIds,
+                repeatingIds
             );
         }
         catch (FerruleX12Exception)
@@ -1010,12 +1074,95 @@ public static partial class FerruleX12
             CollectEnvelopes(child, result, false);
     }
 
+    private static void FinalizeNodeMetadata(Node node, bool root, bool inSegment = false)
+    {
+        if (node.Children.Length > 8)
+        {
+            var lookup = new Dictionary<string, int>(node.Children.Length, StringComparer.Ordinal);
+            for (int index = 0; index < node.Children.Length; index++)
+                lookup[node.Children[index].Name] = index;
+            node.ChildIndexByName = lookup;
+        }
+
+        string? segmentId =
+            (!root && !inSegment && node.Type is null) ? SegmentId(node.Name) : null;
+        node.CachedSegmentId = segmentId;
+
+        bool childInSegment = inSegment || segmentId is not null;
+        bool hasLexical = node.Lexical is not null;
+        bool hasEnvelope = segmentId is not null && IsEnvelope(segmentId);
+        bool hasRepeatingChild = false;
+        bool hasFixed = node.Fixed is not null;
+
+        for (int index = 0; index < node.Children.Length; index++)
+        {
+            Node child = node.Children[index];
+            FinalizeNodeMetadata(child, root: false, inSegment: childInSegment);
+            if (child.HasLexicalSubtree)
+                hasLexical = true;
+            if (child.HasEnvelopeSubtree)
+                hasEnvelope = true;
+            if (child.Repeating)
+                hasRepeatingChild = true;
+            if (childInSegment && child.HasFixedConstraint)
+                hasFixed = true;
+        }
+
+        node.HasLexicalSubtree = hasLexical;
+        node.HasEnvelopeSubtree = hasEnvelope;
+        node.HasRepeatingChild = hasRepeatingChild;
+        node.HasFixedConstraint = hasFixed;
+
+        if (segmentId is not null && hasRepeatingChild)
+        {
+            var mask = new bool[node.Children.Length];
+            for (int index = 0; index < node.Children.Length; index++)
+                mask[index] = node.Children[index].Repeating;
+            node.RepeatingMask = mask;
+        }
+
+        if (!inSegment && node.Type is null)
+        {
+            if (segmentId is not null)
+            {
+                node.CachedTriggers = [node];
+                node.CanMaterializeTrailerCached =
+                    !node.Repeating && segmentId is "SE" or "GE" or "IEA";
+            }
+            else
+            {
+                var triggers = new List<Node>();
+                for (int index = 0; index < node.Children.Length; index++)
+                {
+                    Node child = node.Children[index];
+                    triggers.AddRange(child.CachedTriggers);
+                    if (!child.Repeating)
+                        break;
+                }
+                node.CachedTriggers = triggers.ToArray();
+                if (!node.Repeating && node.Children.Length > 0)
+                {
+                    bool allMaterializable = true;
+                    for (int index = 0; index < node.Children.Length; index++)
+                    {
+                        if (!node.Children[index].CanMaterializeTrailerCached)
+                        {
+                            allMaterializable = false;
+                            break;
+                        }
+                    }
+                    node.CanMaterializeTrailerCached = allMaterializable;
+                }
+            }
+        }
+    }
+
     // A reader passes emptyIsNull: an absent or empty element reads as null, as in the
     // native source validator, so a lexical constraint adds no requiredness rule.
     private static void ValidateText(
         Node node,
         string text,
-        string[] path,
+        List<PathEntry> path,
         bool emptyIsNull = false
     )
     {
@@ -1023,7 +1170,7 @@ public static partial class FerruleX12
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 fixed value does not match.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
         if (node.Length is null && node.Constraint is null)
             return;
@@ -1034,7 +1181,7 @@ public static partial class FerruleX12
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 string length is outside its declared interval.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
         if (
             node.Constraint is { } constraint
@@ -1050,17 +1197,17 @@ public static partial class FerruleX12
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 lexical length or code-list constraint failed.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
     }
 
-    private static void ValidateCount(Node node, int count, string[] path)
+    private static void ValidateCount(Node node, int count, List<PathEntry> path)
     {
         if (node.Count is { } range && !range.Contains((ulong)count))
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 loop cardinality is outside its declared interval.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
     }
 }

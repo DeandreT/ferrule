@@ -4,7 +4,7 @@ namespace Ferrule.Runtime;
 
 public static partial class FerruleX12
 {
-    private sealed record CompletionSegment(Node Node, FerruleGroup Group, string[] Path);
+    private sealed record CompletionSegment(Node Node, FerruleGroup Group);
 
     private sealed record CompletionTimestamp(
         string Date8,
@@ -26,21 +26,48 @@ public static partial class FerruleX12
         FerruleInstance populated = PopulateTrailerGroups(
             profile.Root,
             document,
-            [],
             segments,
             new Budget(),
             0,
             root: true
         );
         var replacements = new Dictionary<Node, FerruleGroup>();
-        var envelopes = segments
-            .Where(segment => IsEnvelope(SegmentId(segment.Node.Name) ?? ""))
-            .ToDictionary(segment => SegmentId(segment.Node.Name)!);
-        if (
-            !envelopes.TryGetValue("ISA", out CompletionSegment? isa)
-            || !envelopes.TryGetValue("GS", out CompletionSegment? gs)
-            || !envelopes.TryGetValue("ST", out CompletionSegment? st)
-        )
+        CompletionSegment? isa = null,
+            gs = null,
+            st = null,
+            se = null,
+            ge = null,
+            iea = null;
+        int stPosition = -1,
+            sePosition = -1;
+        for (int index = 0; index < segments.Count; index++)
+        {
+            CompletionSegment segment = segments[index];
+            switch (segment.Node.CachedSegmentId)
+            {
+                case "ISA":
+                    isa = segment;
+                    break;
+                case "GS":
+                    gs = segment;
+                    break;
+                case "ST":
+                    st = segment;
+                    stPosition = index;
+                    break;
+                case "SE":
+                    se = segment;
+                    sePosition = index;
+                    break;
+                case "GE":
+                    ge = segment;
+                    break;
+                case "IEA":
+                    iea = segment;
+                    break;
+            }
+        }
+        if (isa is null || gs is null || st is null)
             return populated;
 
         FerruleGroup isaGroup = isa.Group;
@@ -85,9 +112,9 @@ public static partial class FerruleX12
         stGroup = FillCompletionField(st.Node, stGroup, 1, "0001");
         replacements.Add(st.Node, stGroup);
 
-        if (envelopes.TryGetValue("SE", out CompletionSegment? se))
+        if (se is not null)
         {
-            int count = segments.IndexOf(se) - segments.IndexOf(st) + 1;
+            int count = sePosition - stPosition + 1;
             FerruleGroup group = FillCompletionField(
                 se.Node,
                 se.Group,
@@ -99,7 +126,7 @@ public static partial class FerruleX12
                 FillCompletionField(se.Node, group, 1, CompletionText(st.Node, stGroup, 1))
             );
         }
-        if (envelopes.TryGetValue("GE", out CompletionSegment? ge))
+        if (ge is not null)
         {
             FerruleGroup group = FillCompletionField(ge.Node, ge.Group, 0, "1");
             replacements.Add(
@@ -107,7 +134,7 @@ public static partial class FerruleX12
                 FillCompletionField(ge.Node, group, 1, CompletionText(gs.Node, gsGroup, 5))
             );
         }
-        if (envelopes.TryGetValue("IEA", out CompletionSegment? iea))
+        if (iea is not null)
         {
             FerruleGroup group = FillCompletionField(iea.Node, iea.Group, 0, "1");
             replacements.Add(
@@ -198,7 +225,7 @@ public static partial class FerruleX12
             transactionOrdinal = 0;
         foreach (GroupedCompletionSegment segment in segments)
         {
-            switch (SegmentId(segment.Node.Name))
+            switch (segment.Node.CachedSegmentId)
             {
                 case "ISA":
                     isaValue = segment.Group;
@@ -276,7 +303,7 @@ public static partial class FerruleX12
         }
         foreach (GroupedCompletionSegment segment in segments)
         {
-            switch (SegmentId(segment.Node.Name))
+            switch (segment.Node.CachedSegmentId)
             {
                 case "SE"
                     when transactionOwners.TryGetValue(segment.Key.Parent(), out var transaction):
@@ -354,7 +381,7 @@ public static partial class FerruleX12
         budget.Visit(depth);
         if (node.Type is not null || instance is not FerruleGroup group)
             return instance;
-        string? id = root ? null : SegmentId(node.Name);
+        string? id = root ? null : node.CachedSegmentId;
         if (id is not null)
         {
             if (segments.Count == MaximumSegments)
@@ -365,22 +392,30 @@ public static partial class FerruleX12
             segments.Add(new(node, group, key, segments.Count));
             return instance;
         }
-        var replacements = new Dictionary<string, FerruleInstance>(StringComparer.Ordinal);
-        foreach (FerruleField field in group.Fields)
-            if (!node.Children.Any(child => child.Name == field.Name))
+        IReadOnlyList<FerruleField> groupFields = group.Fields;
+        for (int index = 0; index < groupFields.Count; index++)
+            if (node.FindChildIndex(groupFields[index].Name) < 0)
                 budget.Visit(depth + 1);
-        for (int childIndex = 0; childIndex < node.Children.Length; childIndex++)
+        Dictionary<string, FerruleInstance>? replacements = null;
+        Node[] children = node.Children;
+        bool trackKeys = node.HasEnvelopeSubtree;
+        for (int childIndex = 0; childIndex < children.Length; childIndex++)
         {
-            Node child = node.Children[childIndex];
-            group.TryGetField(child.Name, out FerruleInstance? value);
-            if (value is null && CanMaterializeTrailer(child))
+            Node child = children[childIndex];
+            bool present = group.TryGetField(child.Name, out FerruleInstance? value);
+            bool materialized = false;
+            if (!present && child.CanMaterializeTrailerCached)
+            {
                 value = new FerruleGroup([]);
+                materialized = true;
+            }
             if (value is null)
             {
                 budget.Visit(depth + 1);
                 continue;
             }
-            CompletionOccurrence childKey = key.Child(childIndex);
+            CompletionOccurrence childKey = trackKeys ? key.Child(childIndex) : key;
+            FerruleInstance updated;
             if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
             {
                 IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
@@ -388,53 +423,71 @@ public static partial class FerruleX12
                     : ((FerruleMappedSequence)value).Items;
                 if (items.Count > MaximumLoopInstances)
                     throw Limit("X12 output loop instance limit exceeded.");
-                var completed = new List<FerruleInstance>();
+                FerruleInstance[]? completedItems = null;
+                bool trackItemKeys = child.HasEnvelopeSubtree;
                 for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
                     budget.Loop();
-                    completed.Add(
-                        PopulateGroupedTrailerGroups(
-                            child,
-                            items[itemIndex],
-                            childKey.Item(itemIndex),
-                            segments,
-                            budget,
-                            depth + 1
-                        )
-                    );
-                }
-                replacements.Add(
-                    child.Name,
-                    value is FerruleRepeated
-                        ? new FerruleRepeated(completed)
-                        : new FerruleMappedSequence(completed)
-                );
-            }
-            else
-                replacements.Add(
-                    child.Name,
-                    PopulateGroupedTrailerGroups(
+                    FerruleInstance item = items[itemIndex];
+                    FerruleInstance completedItem = PopulateGroupedTrailerGroups(
                         child,
-                        value,
-                        childKey,
+                        item,
+                        trackItemKeys ? childKey.Item(itemIndex) : childKey,
                         segments,
                         budget,
                         depth + 1
-                    )
+                    );
+                    if (completedItems is not null)
+                        completedItems[itemIndex] = completedItem;
+                    else if (!ReferenceEquals(completedItem, item))
+                    {
+                        completedItems = new FerruleInstance[items.Count];
+                        for (int copyIndex = 0; copyIndex < itemIndex; copyIndex++)
+                            completedItems[copyIndex] = items[copyIndex];
+                        completedItems[itemIndex] = completedItem;
+                    }
+                }
+                updated =
+                    completedItems is null ? value
+                    : value is FerruleRepeated ? FerruleRepeated.FromOwnedItems(completedItems)
+                    : new FerruleMappedSequence(completedItems);
+            }
+            else
+                updated = PopulateGroupedTrailerGroups(
+                    child,
+                    value,
+                    childKey,
+                    segments,
+                    budget,
+                    depth + 1
                 );
+            if (materialized || !ReferenceEquals(updated, value))
+            {
+                replacements ??= new Dictionary<string, FerruleInstance>(StringComparer.Ordinal);
+                replacements[child.Name] = updated;
+            }
         }
-        var fields = group
-            .Fields.Select(field => new FerruleField(
-                field.Name,
-                replacements.GetValueOrDefault(field.Name, field.Value)
-            ))
-            .ToList();
-        foreach (Node child in node.Children)
+        if (replacements is null)
+            return instance;
+        var fields = new List<FerruleField>(groupFields.Count + replacements.Count);
+        for (int index = 0; index < groupFields.Count; index++)
+        {
+            FerruleField field = groupFields[index];
+            fields.Add(
+                replacements.TryGetValue(field.Name, out FerruleInstance? replacement)
+                    ? new FerruleField(field.Name, replacement)
+                    : field
+            );
+        }
+        for (int index = 0; index < children.Length; index++)
+        {
+            Node child = children[index];
             if (
                 !group.TryGetField(child.Name, out _)
                 && replacements.TryGetValue(child.Name, out FerruleInstance? value)
             )
                 fields.Add(new FerruleField(child.Name, value));
+        }
         return group.CloneFields(fields);
     }
 
@@ -452,24 +505,35 @@ public static partial class FerruleX12
         if (!root && replacements.TryGetValue(key, out FerruleGroup? replacement))
             return replacement;
         if (
-            node.Type is not null
+            !node.HasEnvelopeSubtree
+            || node.Type is not null
             || instance is not FerruleGroup group
-            || !root && SegmentId(node.Name) is not null
+            || !root && node.CachedSegmentId is not null
         )
             return instance;
-        var fields = new List<FerruleField>();
-        foreach (FerruleField field in group.Fields)
+        IReadOnlyList<FerruleField> groupFields = group.Fields;
+        FerruleField[]? updatedFields = null;
+        for (int fieldIndex = 0; fieldIndex < groupFields.Count; fieldIndex++)
         {
-            int childIndex = Array.FindIndex(node.Children, child => child.Name == field.Name);
+            FerruleField field = groupFields[fieldIndex];
+            int childIndex = node.FindChildIndex(field.Name);
             if (childIndex < 0)
             {
                 budget.Visit(depth + 1);
-                fields.Add(field);
+                if (updatedFields is not null)
+                    updatedFields[fieldIndex] = field;
                 continue;
             }
             Node child = node.Children[childIndex];
+            if (!child.HasEnvelopeSubtree)
+            {
+                if (updatedFields is not null)
+                    updatedFields[fieldIndex] = field;
+                continue;
+            }
             CompletionOccurrence childKey = key.Child(childIndex);
             FerruleInstance value = field.Value;
+            FerruleInstance updatedValue;
             if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
             {
                 IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
@@ -477,28 +541,36 @@ public static partial class FerruleX12
                     : ((FerruleMappedSequence)value).Items;
                 if (items.Count > MaximumLoopInstances)
                     throw Limit("X12 output loop instance limit exceeded.");
-                var completed = new List<FerruleInstance>();
+                FerruleInstance[]? completedItems = null;
                 for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
                     budget.Loop();
-                    completed.Add(
-                        ReplaceGroupedCompletionGroups(
-                            child,
-                            items[itemIndex],
-                            childKey.Item(itemIndex),
-                            replacements,
-                            budget,
-                            depth + 1
-                        )
+                    FerruleInstance item = items[itemIndex];
+                    FerruleInstance completedItem = ReplaceGroupedCompletionGroups(
+                        child,
+                        item,
+                        childKey.Item(itemIndex),
+                        replacements,
+                        budget,
+                        depth + 1
                     );
+                    if (completedItems is not null)
+                        completedItems[itemIndex] = completedItem;
+                    else if (!ReferenceEquals(completedItem, item))
+                    {
+                        completedItems = new FerruleInstance[items.Count];
+                        for (int copyIndex = 0; copyIndex < itemIndex; copyIndex++)
+                            completedItems[copyIndex] = items[copyIndex];
+                        completedItems[itemIndex] = completedItem;
+                    }
                 }
-                value =
-                    value is FerruleRepeated
-                        ? new FerruleRepeated(completed)
-                        : new FerruleMappedSequence(completed);
+                updatedValue =
+                    completedItems is null ? value
+                    : value is FerruleRepeated ? FerruleRepeated.FromOwnedItems(completedItems)
+                    : new FerruleMappedSequence(completedItems);
             }
             else
-                value = ReplaceGroupedCompletionGroups(
+                updatedValue = ReplaceGroupedCompletionGroups(
                     child,
                     value,
                     childKey,
@@ -506,9 +578,19 @@ public static partial class FerruleX12
                     budget,
                     depth + 1
                 );
-            fields.Add(new FerruleField(field.Name, value));
+            if (updatedFields is not null)
+                updatedFields[fieldIndex] = ReferenceEquals(updatedValue, value)
+                    ? field
+                    : new FerruleField(field.Name, updatedValue);
+            else if (!ReferenceEquals(updatedValue, value))
+            {
+                updatedFields = new FerruleField[groupFields.Count];
+                for (int copyIndex = 0; copyIndex < fieldIndex; copyIndex++)
+                    updatedFields[copyIndex] = groupFields[copyIndex];
+                updatedFields[fieldIndex] = new FerruleField(field.Name, updatedValue);
+            }
         }
-        return group.CloneFields(fields);
+        return updatedFields is null ? instance : group.CloneOwnedFields(updatedFields);
     }
 
     private static CompletionTimestamp ReadCompletionTimestamp(string? value)
@@ -519,40 +601,41 @@ public static partial class FerruleX12
                 "X12 completion requires a supplied current dateTime."
             );
         RequireUtf8(value, MaximumDocumentBytes, "X12 completion context");
+        ReadOnlySpan<char> span = value.AsSpan();
         bool valid =
-            value.Length >= 19
-            && value[4] == '-'
-            && value[7] == '-'
-            && value[10] == 'T'
-            && value[13] == ':'
-            && value[16] == ':'
-            && Digits(value[..4])
-            && Digits(value[5..7])
-            && Digits(value[8..10])
-            && Digits(value[11..13])
-            && Digits(value[14..16])
-            && Digits(value[17..19]);
+            span.Length >= 19
+            && span[4] == '-'
+            && span[7] == '-'
+            && span[10] == 'T'
+            && span[13] == ':'
+            && span[16] == ':'
+            && Digits(span[..4])
+            && Digits(span.Slice(5, 2))
+            && Digits(span.Slice(8, 2))
+            && Digits(span.Slice(11, 2))
+            && Digits(span.Slice(14, 2))
+            && Digits(span.Slice(17, 2));
         int cursor = 19;
-        if (valid && cursor < value.Length && value[cursor] == '.')
+        if (valid && cursor < span.Length && span[cursor] == '.')
         {
             int first = ++cursor;
-            while (cursor < value.Length && char.IsAsciiDigit(value[cursor]))
+            while (cursor < span.Length && char.IsAsciiDigit(span[cursor]))
                 cursor++;
             valid = cursor > first;
         }
         valid =
             valid
-            && ValidTimezone(value[cursor..])
+            && ValidTimezone(span[cursor..])
             && DateOnly.TryParseExact(
-                value[..10],
+                span[..10],
                 "yyyy-MM-dd",
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
                 out _
             )
-            && int.Parse(value[11..13], CultureInfo.InvariantCulture) <= 23
-            && int.Parse(value[14..16], CultureInfo.InvariantCulture) <= 59
-            && int.Parse(value[17..19], CultureInfo.InvariantCulture) <= 59;
+            && ParseTwoDigits(span.Slice(11, 2)) <= 23
+            && ParseTwoDigits(span.Slice(14, 2)) <= 59
+            && ParseTwoDigits(span.Slice(17, 2)) <= 59;
         if (!valid)
             throw Failure(
                 FerruleX12Error.Envelope,
@@ -569,7 +652,6 @@ public static partial class FerruleX12
     private static FerruleInstance PopulateTrailerGroups(
         Node node,
         FerruleInstance instance,
-        string[] path,
         List<CompletionSegment> segments,
         Budget budget,
         int depth,
@@ -579,7 +661,7 @@ public static partial class FerruleX12
         budget.Visit(depth);
         if (node.Type is not null || instance is not FerruleGroup group)
             return instance;
-        string? id = root ? null : SegmentId(node.Name);
+        string? id = root ? null : node.CachedSegmentId;
         if (id is not null)
         {
             if (segments.Count == MaximumSegments)
@@ -587,21 +669,28 @@ public static partial class FerruleX12
             if (IsEnvelope(id))
                 for (int index = 0; index < group.Fields.Count; index++)
                     budget.Visit(depth + 1);
-            segments.Add(new(node, group, path));
+            segments.Add(new(node, group));
             return instance;
         }
-        var replacements = new Dictionary<string, FerruleInstance>(StringComparer.Ordinal);
-        foreach (FerruleField field in group.Fields)
-            if (!node.Children.Any(child => child.Name == field.Name))
+        IReadOnlyList<FerruleField> groupFields = group.Fields;
+        for (int index = 0; index < groupFields.Count; index++)
+            if (node.FindChildIndex(groupFields[index].Name) < 0)
                 budget.Visit(depth + 1);
-        foreach (Node child in node.Children)
+        Dictionary<string, FerruleInstance>? replacements = null;
+        Node[] children = node.Children;
+        for (int childIndex = 0; childIndex < children.Length; childIndex++)
         {
-            group.TryGetField(child.Name, out FerruleInstance? value);
-            if (value is null && CanMaterializeTrailer(child))
+            Node child = children[childIndex];
+            bool present = group.TryGetField(child.Name, out FerruleInstance? value);
+            bool materialized = false;
+            if (!present && child.CanMaterializeTrailerCached)
+            {
                 value = new FerruleGroup([]);
+                materialized = true;
+            }
             if (value is null)
                 continue;
-            string[] childPath = [.. path, child.Name];
+            FerruleInstance updated;
             if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
             {
                 IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
@@ -609,50 +698,64 @@ public static partial class FerruleX12
                     : ((FerruleMappedSequence)value).Items;
                 if (items.Count > MaximumLoopInstances)
                     throw Limit("X12 output loop instance limit exceeded.");
-                var completed = new List<FerruleInstance>();
-                foreach (FerruleInstance item in items)
+                FerruleInstance[]? completedItems = null;
+                for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
                     budget.Loop();
-                    completed.Add(
-                        PopulateTrailerGroups(child, item, childPath, segments, budget, depth + 1)
+                    FerruleInstance item = items[itemIndex];
+                    FerruleInstance completedItem = PopulateTrailerGroups(
+                        child,
+                        item,
+                        segments,
+                        budget,
+                        depth + 1
                     );
+                    if (completedItems is not null)
+                        completedItems[itemIndex] = completedItem;
+                    else if (!ReferenceEquals(completedItem, item))
+                    {
+                        completedItems = new FerruleInstance[items.Count];
+                        for (int copyIndex = 0; copyIndex < itemIndex; copyIndex++)
+                            completedItems[copyIndex] = items[copyIndex];
+                        completedItems[itemIndex] = completedItem;
+                    }
                 }
-                replacements.Add(
-                    child.Name,
-                    value is FerruleRepeated
-                        ? new FerruleRepeated(completed)
-                        : new FerruleMappedSequence(completed)
-                );
+                updated =
+                    completedItems is null ? value
+                    : value is FerruleRepeated ? FerruleRepeated.FromOwnedItems(completedItems)
+                    : new FerruleMappedSequence(completedItems);
             }
             else
-                replacements.Add(
-                    child.Name,
-                    PopulateTrailerGroups(child, value, childPath, segments, budget, depth + 1)
-                );
+                updated = PopulateTrailerGroups(child, value, segments, budget, depth + 1);
+            if (materialized || !ReferenceEquals(updated, value))
+            {
+                replacements ??= new Dictionary<string, FerruleInstance>(StringComparer.Ordinal);
+                replacements[child.Name] = updated;
+            }
         }
-        var fields = group
-            .Fields.Select(field => new FerruleField(
-                field.Name,
-                replacements.GetValueOrDefault(field.Name, field.Value)
-            ))
-            .ToList();
-        foreach (Node child in node.Children)
+        if (replacements is null)
+            return instance;
+        var fields = new List<FerruleField>(groupFields.Count + replacements.Count);
+        for (int index = 0; index < groupFields.Count; index++)
+        {
+            FerruleField field = groupFields[index];
+            fields.Add(
+                replacements.TryGetValue(field.Name, out FerruleInstance? replacement)
+                    ? new FerruleField(field.Name, replacement)
+                    : field
+            );
+        }
+        for (int index = 0; index < children.Length; index++)
+        {
+            Node child = children[index];
             if (
                 !group.TryGetField(child.Name, out _)
                 && replacements.TryGetValue(child.Name, out FerruleInstance? value)
             )
                 fields.Add(new FerruleField(child.Name, value));
+        }
         return group.CloneFields(fields);
     }
-
-    private static bool CanMaterializeTrailer(Node node) =>
-        !node.Repeating
-        && node.Type is null
-        && (
-            SegmentId(node.Name) is { } id
-                ? id is "SE" or "GE" or "IEA"
-                : node.Children.All(CanMaterializeTrailer)
-        );
 
     private static FerruleInstance ReplaceCompletionGroups(
         Node node,
@@ -667,48 +770,88 @@ public static partial class FerruleX12
         if (!root && replacements.TryGetValue(node, out FerruleGroup? replacement))
             return replacement;
         if (
-            node.Type is not null
+            !node.HasEnvelopeSubtree
+            || node.Type is not null
             || instance is not FerruleGroup group
-            || !root && SegmentId(node.Name) is not null
+            || !root && node.CachedSegmentId is not null
         )
             return instance;
-        return group.CloneFields(
-            group.Fields.Select(field =>
+        IReadOnlyList<FerruleField> groupFields = group.Fields;
+        FerruleField[]? updatedFields = null;
+        for (int fieldIndex = 0; fieldIndex < groupFields.Count; fieldIndex++)
+        {
+            FerruleField field = groupFields[fieldIndex];
+            Node? child = node.TryFindChild(field.Name);
+            if (child is null)
             {
-                Node? child = node.Children.FirstOrDefault(candidate =>
-                    candidate.Name == field.Name
-                );
-                if (child is null)
+                budget.Visit(depth + 1);
+                if (updatedFields is not null)
+                    updatedFields[fieldIndex] = field;
+                continue;
+            }
+            if (!child.HasEnvelopeSubtree)
+            {
+                if (updatedFields is not null)
+                    updatedFields[fieldIndex] = field;
+                continue;
+            }
+            FerruleInstance value = field.Value;
+            FerruleInstance updatedValue;
+            if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
+            {
+                IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
+                    ? repeated.Items
+                    : ((FerruleMappedSequence)value).Items;
+                if (items.Count > MaximumLoopInstances)
+                    throw Limit("X12 output loop instance limit exceeded.");
+                FerruleInstance[]? completedItems = null;
+                for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
-                    budget.Visit(depth + 1);
-                    return field;
-                }
-                FerruleInstance value = field.Value;
-                if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
-                {
-                    IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
-                        ? repeated.Items
-                        : ((FerruleMappedSequence)value).Items;
-                    if (items.Count > MaximumLoopInstances)
-                        throw Limit("X12 output loop instance limit exceeded.");
-                    var completed = new List<FerruleInstance>();
-                    foreach (FerruleInstance item in items)
+                    budget.Loop();
+                    FerruleInstance item = items[itemIndex];
+                    FerruleInstance completedItem = ReplaceCompletionGroups(
+                        child,
+                        item,
+                        replacements,
+                        budget,
+                        depth + 1
+                    );
+                    if (completedItems is not null)
+                        completedItems[itemIndex] = completedItem;
+                    else if (!ReferenceEquals(completedItem, item))
                     {
-                        budget.Loop();
-                        completed.Add(
-                            ReplaceCompletionGroups(child, item, replacements, budget, depth + 1)
-                        );
+                        completedItems = new FerruleInstance[items.Count];
+                        for (int copyIndex = 0; copyIndex < itemIndex; copyIndex++)
+                            completedItems[copyIndex] = items[copyIndex];
+                        completedItems[itemIndex] = completedItem;
                     }
-                    value =
-                        value is FerruleRepeated
-                            ? new FerruleRepeated(completed)
-                            : new FerruleMappedSequence(completed);
                 }
-                else
-                    value = ReplaceCompletionGroups(child, value, replacements, budget, depth + 1);
-                return new FerruleField(field.Name, value);
-            })
-        );
+                updatedValue =
+                    completedItems is null ? value
+                    : value is FerruleRepeated ? FerruleRepeated.FromOwnedItems(completedItems)
+                    : new FerruleMappedSequence(completedItems);
+            }
+            else
+                updatedValue = ReplaceCompletionGroups(
+                    child,
+                    value,
+                    replacements,
+                    budget,
+                    depth + 1
+                );
+            if (updatedFields is not null)
+                updatedFields[fieldIndex] = ReferenceEquals(updatedValue, value)
+                    ? field
+                    : new FerruleField(field.Name, updatedValue);
+            else if (!ReferenceEquals(updatedValue, value))
+            {
+                updatedFields = new FerruleField[groupFields.Count];
+                for (int copyIndex = 0; copyIndex < fieldIndex; copyIndex++)
+                    updatedFields[copyIndex] = groupFields[copyIndex];
+                updatedFields[fieldIndex] = new FerruleField(field.Name, updatedValue);
+            }
+        }
+        return updatedFields is null ? instance : group.CloneOwnedFields(updatedFields);
     }
 
     private static FerruleGroup FillCompletionField(

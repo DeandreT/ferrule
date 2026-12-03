@@ -28,6 +28,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -74,6 +75,11 @@ public static partial class FerruleJson
             };
     }
 
+    private static readonly SearchValues<char> NumberPunctuation = SearchValues.Create(".eE");
+    private static readonly SearchValues<char> ExponentChars = SearchValues.Create("eE");
+    private static readonly SearchValues<byte> Utf8NumberPunctuation = SearchValues.Create(".eE"u8);
+    private static readonly SearchValues<byte> Utf8ExponentChars = SearchValues.Create("eE"u8);
+
     private static bool TryParseSerdeNumber(string token, out SerdeParsedNumber parsed)
     {
         try
@@ -86,6 +92,85 @@ public static partial class FerruleJson
             parsed = default;
             return false;
         }
+    }
+
+    private static bool TryParseSerdeNumberUtf8(
+        ReadOnlySpan<byte> token,
+        out SerdeParsedNumber parsed
+    )
+    {
+        if (token.IsEmpty)
+        {
+            parsed = default;
+            return false;
+        }
+        var negative = token[0] == (byte)'-';
+        if (token.IndexOfAny(Utf8NumberPunctuation) < 0)
+        {
+            if (
+                !negative
+                && ulong.TryParse(
+                    token,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var unsigned
+                )
+            )
+            {
+                parsed = SerdeParsedNumber.Unsigned(unsigned);
+                return true;
+            }
+            if (
+                negative
+                && long.TryParse(
+                    token,
+                    NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture,
+                    out var signed
+                )
+            )
+            {
+                parsed =
+                    signed == 0 ? SerdeParsedNumber.Float(-0.0) : SerdeParsedNumber.Signed(signed);
+                return true;
+            }
+        }
+
+        var mantissaEnd = token.IndexOfAny(Utf8ExponentChars);
+        if (mantissaEnd < 0)
+        {
+            mantissaEnd = token.Length;
+        }
+        var nonzero = false;
+        for (var offset = negative ? 1 : 0; offset < mantissaEnd; offset++)
+        {
+            if (token[offset] is >= (byte)'1' and <= (byte)'9')
+            {
+                nonzero = true;
+                break;
+            }
+        }
+        if (!nonzero)
+        {
+            parsed = SerdeParsedNumber.Float(negative ? -0.0 : 0.0);
+            return true;
+        }
+
+        if (
+            !double.TryParse(
+                token,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out var number
+            ) || !double.IsFinite(number)
+        )
+        {
+            parsed = default;
+            return false;
+        }
+
+        parsed = SerdeParsedNumber.Float(number);
+        return true;
     }
 
     private static bool TryGetSerdeInt64(JsonElement element, out long value)
@@ -391,7 +476,7 @@ public static partial class FerruleJson
                     }
                     var owner = frames[^1];
                     AppendOutputSeparator(text, frames.Count, owner.HasItems, compact);
-                    AppendSerdeString(text, reader.GetString() ?? string.Empty);
+                    AppendCanonicalReaderString(text, ref reader);
                     text.Append(compact ? ":" : ": ");
                     owner.HasItems = true;
                     owner.AwaitingValue = true;
@@ -399,7 +484,7 @@ public static partial class FerruleJson
                     break;
                 case JsonTokenType.String:
                     BeginPrettyValue(text, frames, ref rootWritten, compact);
-                    AppendSerdeString(text, reader.GetString() ?? string.Empty);
+                    AppendCanonicalReaderString(text, ref reader);
                     break;
                 case JsonTokenType.Number:
                     BeginPrettyValue(text, frames, ref rootWritten, compact);
@@ -574,6 +659,37 @@ public static partial class FerruleJson
         throw Boundary("JSON output contains an unterminated quoted token.");
     }
 
+    private static void AppendCanonicalReaderString(StringBuilder text, ref Utf8JsonReader reader)
+    {
+        if (!reader.HasValueSequence)
+        {
+            var span = reader.ValueSpan;
+            if (span.IndexOf((byte)'\\') < 0 && System.Text.Ascii.IsValid(span))
+            {
+                text.Append('"');
+                if (span.Length <= 256)
+                {
+                    Span<char> chars = stackalloc char[span.Length];
+                    for (var i = 0; i < span.Length; i++)
+                    {
+                        chars[i] = (char)span[i];
+                    }
+                    text.Append(chars);
+                }
+                else
+                {
+                    for (var i = 0; i < span.Length; i++)
+                    {
+                        text.Append((char)span[i]);
+                    }
+                }
+                text.Append('"');
+                return;
+            }
+        }
+        AppendSerdeString(text, reader.GetString() ?? string.Empty);
+    }
+
     private static void AppendJsonAscii(StringBuilder text, ReadOnlySpan<byte> encoded)
     {
         foreach (var byteValue in encoded)
@@ -602,7 +718,7 @@ public static partial class FerruleJson
         // Callers supply a complete number token from validated JSON. Keep
         // integer tags exact before rounding decimal/exponent tokens to binary64.
         var negative = token[0] == '-';
-        if (token.IndexOfAny(['.', 'e', 'E']) < 0)
+        if (token.AsSpan().IndexOfAny(NumberPunctuation) < 0)
         {
             if (
                 !negative
@@ -634,7 +750,7 @@ public static partial class FerruleJson
 
         // Zero remains finite even with an arbitrarily large exponent. Inspect
         // every mantissa digit rather than a truncated significand.
-        var mantissaEnd = token.IndexOfAny(['e', 'E']);
+        var mantissaEnd = token.AsSpan().IndexOfAny(ExponentChars);
         if (mantissaEnd < 0)
         {
             mantissaEnd = token.Length;
