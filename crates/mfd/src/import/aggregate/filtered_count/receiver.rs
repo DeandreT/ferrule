@@ -93,6 +93,18 @@ pub(super) fn prove(
     anchors: Option<&BTreeMap<Vec<String>, Vec<String>>>,
     budget: &CountConstruction,
 ) -> Result<ReceiverProof, String> {
+    prove_inner(schema, plan, use_, root, anchors, budget, true)
+}
+
+fn prove_inner(
+    schema: &SchemaNode,
+    plan: &Plan,
+    use_: &DirectUse,
+    root: &Scope,
+    anchors: Option<&BTreeMap<Vec<String>, Vec<String>>>,
+    budget: &CountConstruction,
+    check_context: bool,
+) -> Result<ReceiverProof, String> {
     count_visit(Counter::Receiver);
     let mut instances = Instances {
         owners: vec![Vec::new()],
@@ -165,14 +177,25 @@ pub(super) fn prove(
             };
         }
     }
-    let intended = instances
-        .owners
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, owner)| plan.owner.starts_with(owner.as_slice()))
-        .map(|(i, _)| i)
-        .ok_or("no Count base owner")?;
+    let intended = if check_context && let Some(context) = &plan.context {
+        instances
+            .owners
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, owner)| owner.as_slice() == context.as_slice())
+            .map(|(i, _)| i)
+            .ok_or("explicit Count context is not an active receiver owner")?
+    } else {
+        instances
+            .owners
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, owner)| plan.owner.starts_with(owner.as_slice()))
+            .map(|(i, _)| i)
+            .ok_or("no Count base owner")?
+    };
     let base = copy_path(&instances.owners[intended], budget)?;
     let mode = if base == plan.owner {
         Mode::CurrentItem
@@ -224,6 +247,7 @@ pub(super) fn prove(
     Ok(ReceiverProof { mode, facts })
 }
 
+#[cfg(test)]
 pub(super) fn root(
     schema: &SchemaNode,
     plan: &Plan,
@@ -234,5 +258,18 @@ pub(super) fn root(
         path: vec![String::new()],
         drivers: BTreeMap::new(),
     };
-    prove(schema, plan, &use_, &Scope::default(), None, budget)
+    prove_inner(schema, plan, &use_, &Scope::default(), None, budget, true)
+}
+
+pub(super) fn template(
+    schema: &SchemaNode,
+    plan: &Plan,
+    budget: &CountConstruction,
+) -> Result<ReceiverProof, String> {
+    let use_ = DirectUse {
+        candidate: 0,
+        path: vec![String::new()],
+        drivers: BTreeMap::new(),
+    };
+    prove_inner(schema, plan, &use_, &Scope::default(), None, budget, false)
 }

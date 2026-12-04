@@ -161,6 +161,12 @@ impl GraphBuilder<'_> {
                 .get(&sequence_feed)
                 .is_some_and(|&index| self.fn_components[index].name == "distinct-values")
         {
+            let arg_feed = self.input_feed(idx, if two_pin_item_at { 1 } else { 2 });
+            if let Some(node) =
+                self.distinct_scalar_count(idx, active_anchor, sequence_feed, input_count, arg_feed)
+            {
+                return Ok(AggregateRoute::Existing(Some(node)));
+            }
             return Ok(AggregateRoute::PhysicalCount);
         }
         // Source-path resolution retains provenance, not grouping cardinality.
@@ -201,6 +207,18 @@ impl GraphBuilder<'_> {
                 expression,
                 arg,
             })));
+        }
+        if op == AggregateOp::Count
+            && self.input_feed(idx, 0).is_some()
+            && let Some(node) = self.filtered_json_group_count(
+                idx,
+                active_anchor,
+                sequence_feed,
+                input_count,
+                arg_feed,
+            )
+        {
+            return Ok(AggregateRoute::Existing(Some(node)));
         }
         if let Some((join, plan, expression)) =
             self.filtered_equality_join_aggregate(sequence_feed, op != AggregateOp::Count)
@@ -361,10 +379,21 @@ impl GraphBuilder<'_> {
                 && self.input_feed(idx, 0).is_some()
             {
                 let ctx = self.validate_json_count_context(idx, &source_path)?;
-                if ctx
-                    .as_ref()
-                    .is_some_and(|ctx| ctx.source != source_path.source)
+                if let Some(json_count::CountContext::OtherSource(outer)) = &ctx
+                    && let Some(anchor) = active_anchor
+                    && !anchor.starts_with(&self.context_path(outer))
                 {
+                    return Err(
+                        "Count context from another source is not an active enclosing owner".into(),
+                    );
+                }
+                if matches!(
+                    ctx,
+                    Some(
+                        json_count::CountContext::OtherSource(_)
+                            | json_count::CountContext::SingletonInvocation
+                    )
+                ) {
                     let is_group = schema_node_at(&source.schema, &source_path.path)
                         .is_some_and(|node| matches!(node.kind, ir::SchemaKind::Group { .. }));
                     let (collection_abs, value) = if is_group {
