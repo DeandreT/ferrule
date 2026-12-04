@@ -14,7 +14,7 @@ use crate::source_iteration::PositionFrame;
 use crate::trace::{TraceSink, record_function_node_input_value, record_function_node_value};
 use crate::{EngineError, ExecutionPurpose};
 
-pub(super) const MAX_USER_FUNCTION_DEPTH: usize = 64;
+use validate::MAX_USER_FUNCTION_DEPTH;
 
 #[derive(Clone, Copy)]
 struct FunctionTrace<'a> {

@@ -349,7 +349,9 @@ compilation separate from runtime codecs and documents the public API migration.
 - `crates/document-source`: Format-neutral primary document acquisition,
   assembly, and explicit local-file policy
 - `crates/functions`: Scalar built-in function library
-- `crates/engine`: Project validation and mapping interpreter
+- `crates/validate`: Static structural validation for projects, primary
+  documents, and pipelines
+- `crates/engine`: Mapping and pipeline interpreter
 - `crates/edit-ops`: Typed, replayable headless mapping edits
 
 ### Code generation

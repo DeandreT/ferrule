@@ -160,7 +160,7 @@ pub(in crate::import) fn finish(
     let Some(attachment) = attachment else {
         return;
     };
-    let issues = engine::validate(project);
+    let issues = validate::validate(project);
     if issues.is_empty() {
         return;
     }

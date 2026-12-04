@@ -62,7 +62,7 @@ fn check(project: &Project) -> usize {
 
 #[test]
 fn every_in_tree_project_requires_the_same_sources() {
-    let projects = crate::scope_slots::project_corpus::projects();
+    let projects = test_support::project_corpus::projects();
     let checked: usize = projects.iter().map(check).sum();
     assert!(checked > 50, "checked {checked} target selections");
 }

@@ -386,3 +386,32 @@ fn ordinary_copy_and_computed_json_constructions_remain_admitted() -> TestResult
     assert!(computed_original.is_ok());
     Ok(())
 }
+
+#[test]
+fn edifact_boundaries_fail_closed_without_host_validator() -> TestResult<()> {
+    let project: Project = serde_json::from_str(NO_SOURCES)?;
+    let program = crate::lower(&project)?;
+    let edifact = DocumentBoundaryOptions::Edifact(EdifactBoundaryOptions::from_format_options(
+        &mapping::FormatOptions {
+            edi_kind: Some(mapping::EdiBoundaryKind::Edifact),
+            ..Default::default()
+        },
+    )?);
+    let mut policy = policy(&project);
+    policy.source = edifact;
+    assert!(matches!(
+        prepare_static_document_project_boundaries(&project, &policy),
+        Err(StaticDocumentBoundaryError::Edifact {
+            owner: StaticDocumentBoundaryOwner::Source,
+            ..
+        })
+    ));
+    assert!(matches!(
+        prepare_static_document_boundary(&program, &policy),
+        Err(StaticDocumentBoundaryError::Edifact {
+            owner: StaticDocumentBoundaryOwner::Source,
+            ..
+        })
+    ));
+    Ok(())
+}

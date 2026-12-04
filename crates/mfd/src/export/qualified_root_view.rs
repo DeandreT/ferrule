@@ -98,7 +98,7 @@ impl RootTypeViewPlan {
             || !flat_root(&project.root)
             || !closed_attribute_schema(&project.source)
             || !closed_attribute_schema(&project.target)
-            || !engine::validate(project).is_empty()
+            || !validate::validate(project).is_empty()
         {
             return Err(reject());
         }

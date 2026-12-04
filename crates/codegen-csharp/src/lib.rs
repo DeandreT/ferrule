@@ -28,7 +28,9 @@ mod mapping;
 mod owned_basic;
 mod primary_csv;
 mod protobuf_bytes;
-pub use protobuf_bytes::emit_with_protobuf_bytes;
+pub use protobuf_bytes::{
+    ProtobufFieldDescriptor, ProtobufFieldKind, ProtobufMessageDescriptor, emit_with_protobuf_bytes,
+};
 mod primary_csv_document;
 mod primary_edi_document;
 mod primary_filename;
@@ -301,7 +303,22 @@ pub fn emit_with_static_document_adapters(
     program: &Program,
     policy: &codegen::StaticDocumentBoundaryPolicy,
 ) -> Result<ArtifactSet, StaticDocumentEmitError> {
-    static_documents::emit(program, policy, &Options::default())
+    static_documents::emit(program, policy, &Options::default(), None)
+}
+
+/// Like [`emit_with_static_document_adapters`], supplying a host validator for
+/// declared EDIFACT endpoints.
+pub fn emit_with_static_document_adapters_with(
+    program: &Program,
+    policy: &codegen::StaticDocumentBoundaryPolicy,
+    edifact_validator: &dyn codegen::EdifactBoundaryValidator,
+) -> Result<ArtifactSet, StaticDocumentEmitError> {
+    static_documents::emit(
+        program,
+        policy,
+        &Options::default(),
+        Some(edifact_validator),
+    )
 }
 
 fn file(path: &str, contents: impl Into<Vec<u8>>) -> Result<GeneratedFile, EmitError> {

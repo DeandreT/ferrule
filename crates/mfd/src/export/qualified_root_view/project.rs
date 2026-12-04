@@ -167,7 +167,7 @@ pub(super) fn project(
             ..Scope::default()
         },
     };
-    if !engine::validate(&project).is_empty() {
+    if !validate::validate(&project).is_empty() {
         return Err(reject("composed project fails ordinary engine validation"));
     }
     Ok(project)

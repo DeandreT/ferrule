@@ -1,6 +1,6 @@
 # Generated Protobuf byte interface
 
-Call `emit_with_protobuf_bytes(&project)` with the saved mapping. Each primary or named endpoint needs its own Protobuf settings. Generation resolves the root against the embedded schema and imports and compares its projected shape to the endpoint schema. Execution has no schema argument and opens no instance or schema paths.
+Call `emit_with_protobuf_bytes(&project, describe_endpoint)` with the saved mapping and a host descriptor callback that lowers each endpoint's embedded Protobuf settings into a `ProtobufMessageDescriptor`. Each primary or named endpoint needs its own Protobuf settings, and generation verifies that each lowered descriptor matches the endpoint schema. Execution has no schema argument and opens no instance or schema paths.
 
 `ExecuteProtobufOutputs` returns the primary output first, followed by named targets in declaration order. `ExecuteSelectedProtobufOutput` evaluates the requested target only. Both take the primary bytes and exactly the declared named inputs (ordinal, case-sensitive names). Input buffers must not be mutated during execution. Empty input and output are valid when the message permits them.
 

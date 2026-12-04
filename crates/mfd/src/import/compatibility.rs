@@ -102,7 +102,7 @@ pub fn assess_import(imported: &Imported) -> ImportReport {
             }),
     );
     issues.extend(
-        engine::validate_with(&imported.project, crate::format_validators())
+        validate::validate_with(&imported.project, crate::format_validators())
             .into_iter()
             .map(|finding| ImportIssue {
                 kind: ImportIssueKind::Validation,

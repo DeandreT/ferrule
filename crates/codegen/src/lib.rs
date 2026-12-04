@@ -121,10 +121,11 @@ pub use primary_mapped_csv_document_boundary::{
 };
 pub use static_document_boundary::{
     DocumentBoundaryDescriptor, DocumentBoundaryFormat, DocumentBoundaryOptions,
-    EdifactBoundaryOptions, NamedDocumentBoundaryDescriptor, NamedDocumentBoundaryOptions,
-    StaticDocumentBoundaryError, StaticDocumentBoundaryOwner, StaticDocumentBoundaryPolicy,
-    StaticDocumentBoundaryProfile, prepare_static_document_boundary,
-    prepare_static_document_project_boundaries,
+    EdifactBoundaryError, EdifactBoundaryOptions, EdifactBoundaryValidator,
+    NamedDocumentBoundaryDescriptor, NamedDocumentBoundaryOptions, StaticDocumentBoundaryError,
+    StaticDocumentBoundaryOwner, StaticDocumentBoundaryPolicy, StaticDocumentBoundaryProfile,
+    prepare_static_document_boundary, prepare_static_document_boundary_with,
+    prepare_static_document_project_boundaries, prepare_static_document_project_boundaries_with,
 };
 pub use validate::{
     GroupingExpressionRole, JoinKeySide, OwnedDynamicLoading, OwnedSourceCapabilityOrigin,

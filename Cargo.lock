@@ -977,7 +977,6 @@ version = "0.1.0"
 dependencies = [
  "codegen-schema",
  "engine",
- "format-edi",
  "format-xml",
  "functions",
  "ir",
@@ -985,6 +984,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "validate",
 ]
 
 [[package]]
@@ -1637,7 +1637,9 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "test-support",
  "thiserror 2.0.18",
+ "validate",
 ]
 
 [[package]]
@@ -3060,6 +3062,7 @@ dependencies = [
  "sha2 0.10.9",
  "test-support",
  "thiserror 2.0.18",
+ "validate",
  "zip 7.2.0",
 ]
 
@@ -4688,6 +4691,10 @@ dependencies = [
 [[package]]
 name = "test-support"
 version = "0.1.0"
+dependencies = [
+ "mapping",
+ "serde_json",
+]
 
 [[package]]
 name = "thiserror"
@@ -5107,6 +5114,18 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "validate"
+version = "0.1.0"
+dependencies = [
+ "format-edi",
+ "functions",
+ "ir",
+ "mapping",
+ "serde_json",
+ "test-support",
 ]
 
 [[package]]

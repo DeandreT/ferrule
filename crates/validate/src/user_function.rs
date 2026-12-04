@@ -6,7 +6,7 @@ use super::{
     ValidationIssue, ValidationOwner, own_issues, validate_builtin_call,
     validate_runtime_parameter_name,
 };
-use crate::user_function::MAX_USER_FUNCTION_DEPTH;
+use crate::MAX_USER_FUNCTION_DEPTH;
 
 pub(super) fn validate_user_functions(project: &Project, issues: &mut Vec<ValidationIssue>) {
     validate_main_graph(project, issues);

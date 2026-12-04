@@ -213,7 +213,11 @@ fn admit_profile(
                 *source_envelope,
                 *target_envelope,
             )?;
-            codegen::prepare_static_document_project_boundaries(project, &policy)?;
+            codegen::prepare_static_document_project_boundaries_with(
+                project,
+                &policy,
+                &static_documents::FormatEdifactBoundaryValidator,
+            )?;
             ProfilePolicy::StaticDocuments(policy)
         }
         GenerateProfile::X12 {
@@ -495,9 +499,12 @@ fn emit(
                 ProfilePolicy::CsvX12(policy) => {
                     generator.emit_with_csv_x12_adapters(program, policy)?
                 }
-                ProfilePolicy::StaticDocuments(policy) => {
-                    generator.emit_with_static_document_adapters(program, policy)?
-                }
+                ProfilePolicy::StaticDocuments(policy) => generator
+                    .emit_with_static_document_adapters_with(
+                        program,
+                        policy,
+                        &static_documents::FormatEdifactBoundaryValidator,
+                    )?,
                 ProfilePolicy::X12(policy) => generator.emit_with_x12(program, policy)?,
                 ProfilePolicy::PrimaryEdiDocument => generator.emit_with_primary_edi_documents(
                     document.context("an EDI policy has its document plan")?,

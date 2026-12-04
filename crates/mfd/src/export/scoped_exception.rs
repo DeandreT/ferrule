@@ -88,7 +88,7 @@ impl Branches {
             }
         }
         bounded_shape(project)?;
-        let issues = engine::validate(project);
+        let issues = validate::validate(project);
         if !issues.is_empty() {
             return Err(unsupported(&format!(
                 "requires a valid project: {issues:?}"

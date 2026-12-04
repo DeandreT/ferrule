@@ -24,8 +24,12 @@ path = "crates/functions"
 role = "Scalar built-in function library"
 
 [[area.component]]
+path = "crates/validate"
+role = "Static structural validation for projects, primary documents, and pipelines"
+
+[[area.component]]
 path = "crates/engine"
-role = "Project validation and mapping interpreter"
+role = "Mapping and pipeline interpreter"
 
 [[area.component]]
 path = "crates/edit-ops"

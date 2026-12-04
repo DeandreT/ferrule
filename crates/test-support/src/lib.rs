@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod dotnet;
+pub mod project_corpus;
 pub use dotnet::DotnetTemp;
 
 /// Set to keep every test directory for inspection instead of removing it.

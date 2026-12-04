@@ -1,11 +1,16 @@
+//! Static structural validation for ferrule projects, primary documents, and pipelines.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mapping::{Project, XbrlBoundaryMode};
 
+/// Maximum nesting depth permitted for user-defined function calls.
+pub const MAX_USER_FUNCTION_DEPTH: usize = 64;
+
 mod adjacency_tree;
 mod copy_rows;
-pub(crate) mod dynamic_loading;
+mod dynamic_loading;
 mod generated_positions;
 mod graph;
 mod join;
@@ -13,15 +18,22 @@ mod mixed_content;
 mod node_inputs;
 mod options;
 mod owner;
+mod pipeline;
 mod presence;
 mod primary_root;
 mod schema;
 mod scope;
+pub mod scope_slots;
 mod sequence_contexts;
 mod sequences;
 mod sqlite_read;
 mod swift_options;
 mod user_function;
+
+pub use pipeline::{
+    PipelinePlan, PipelineValidationIssue, plan_pipeline, plan_pipeline_with, validate_pipeline,
+    validate_pipeline_with,
+};
 
 use graph::{validate_cycles, validate_graph};
 use options::{
@@ -58,14 +70,14 @@ impl ValidationIssue {
         }
     }
 
-    pub(super) fn with_owner(mut self, owner: ValidationOwner) -> Self {
+    pub(crate) fn with_owner(mut self, owner: ValidationOwner) -> Self {
         self.owner = Some(owner);
         self
     }
 }
 
 /// Apply an enclosing owner without replacing a more specific nested owner.
-pub(super) fn own_issues(issues: &mut [ValidationIssue], owner: ValidationOwner) {
+pub(crate) fn own_issues(issues: &mut [ValidationIssue], owner: ValidationOwner) {
     for issue in issues {
         if issue.owner.is_none() {
             issue.owner = Some(owner.clone());
@@ -79,7 +91,7 @@ impl fmt::Display for ValidationIssue {
     }
 }
 
-pub(super) fn validate_builtin_call(
+pub(crate) fn validate_builtin_call(
     location: &str,
     function: &str,
     argument_count: usize,
@@ -115,7 +127,7 @@ pub(super) fn validate_builtin_call(
     ));
 }
 
-pub(super) fn validate_runtime_parameter_name(
+pub(crate) fn validate_runtime_parameter_name(
     location: &str,
     name: &str,
     issues: &mut Vec<ValidationIssue>,
@@ -144,7 +156,7 @@ pub(super) fn validate_runtime_parameter_name(
 /// Check only lexical references to the new filter/map owner identities.
 /// Structural descriptor admission runs first at the public execution boundary.
 /// This does not enable unrelated legacy graph/schema/UDF validation at runtime.
-pub(crate) fn validate_filter_map_contexts(project: &Project) -> Vec<ValidationIssue> {
+pub fn validate_filter_map_contexts(project: &Project) -> Vec<ValidationIssue> {
     let items = project
         .filter_map_v1_descriptors()
         .into_iter()

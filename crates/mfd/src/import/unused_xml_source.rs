@@ -646,7 +646,7 @@ fn static_constant_target(project: &Project, field: &str, ty: ScalarType) -> boo
         || !root.dynamic_children.is_empty()
         || root.merge_dynamic_fields
         || binding.target_field != field
-        || !engine::validate(project).is_empty()
+        || !validate::validate(project).is_empty()
     {
         return false;
     }
