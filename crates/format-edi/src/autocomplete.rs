@@ -218,6 +218,324 @@ fn finish_edifact_interchange(
     push_bounded(output, trailer, "EDIFACT")
 }
 
+pub(crate) struct X12StreamCompleter<'a> {
+    timestamp: Timestamp,
+    request_acknowledgement: bool,
+    transaction_set: Option<&'a str>,
+    interchange: Option<Interchange>,
+    group: Option<Group>,
+    transaction: Option<Message>,
+    interchange_ordinal: usize,
+    group_ordinal: usize,
+    transaction_ordinal: usize,
+    input_segments: usize,
+    emitted_segments: usize,
+    saw_first: bool,
+    trailer_scratch: Vec<String>,
+}
+
+impl<'a> X12StreamCompleter<'a> {
+    pub(crate) fn new(
+        current_datetime: &str,
+        request_acknowledgement: bool,
+        transaction_set: Option<&'a str>,
+    ) -> Result<Self, EdiFormatError> {
+        let timestamp = Timestamp::parse(current_datetime, "X12")?;
+        Ok(Self {
+            timestamp,
+            request_acknowledgement,
+            transaction_set,
+            interchange: None,
+            group: None,
+            transaction: None,
+            interchange_ordinal: 0,
+            group_ordinal: 0,
+            transaction_ordinal: 0,
+            input_segments: 0,
+            emitted_segments: 0,
+            saw_first: false,
+            trailer_scratch: Vec::with_capacity(2),
+        })
+    }
+
+    fn emit_checked(
+        &mut self,
+        id: &str,
+        elements: &mut [String],
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        if self.emitted_segments >= MAX_COMPLETED_SEGMENTS {
+            return Err(autocomplete_error(
+                "X12",
+                "completed segment count exceeds 1,000,000",
+            ));
+        }
+        emit(id, elements)?;
+        self.emitted_segments += 1;
+        Ok(())
+    }
+
+    pub(crate) fn push_segment(
+        &mut self,
+        id: &str,
+        elements: &mut Vec<String>,
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        self.input_segments += 1;
+        if self.input_segments > MAX_COMPLETED_SEGMENTS {
+            return Err(autocomplete_error(
+                "X12",
+                "input segment count exceeds 1,000,000",
+            ));
+        }
+        if !self.saw_first {
+            self.saw_first = true;
+            if id != "ISA" {
+                return Err(EdiFormatError::NotX12("interchange must start with ISA"));
+            }
+        }
+        match id {
+            "ISA" => {
+                if elements.len() < 16 {
+                    return Err(EdiFormatError::NotX12("ISA has fewer than 16 elements"));
+                }
+                crate::x12::validate_isa_repetition_header(&elements[10], &elements[11])?;
+                self.finish_transaction(None, emit)?;
+                self.finish_group(None, emit)?;
+                self.finish_interchange(None, emit)?;
+                self.interchange_ordinal = checked_increment(self.interchange_ordinal, "X12")?;
+                complete_x12_header_flat(elements, &self.timestamp, self.request_acknowledgement)?;
+                let reference = ensure_flat_value(elements, 12, "000000000").to_owned();
+                self.interchange = Some(Interchange {
+                    reference,
+                    messages: 0,
+                    groups: 0,
+                });
+                self.emit_checked("ISA", elements, emit)
+            }
+            "GS" => {
+                self.finish_transaction(None, emit)?;
+                self.finish_group(None, emit)?;
+                require_interchange(&self.interchange, "X12 functional group precedes ISA")?;
+                self.group_ordinal = checked_increment(self.group_ordinal, "X12")?;
+                ensure_flat_value(elements, 3, &self.timestamp.date_yyyy_mm_dd);
+                ensure_flat_value(elements, 4, &self.timestamp.time_hh_mm_ss);
+                normalize_x12_date_str("GS", &mut elements[3], 3, false)?;
+                normalize_x12_time_str("GS", &mut elements[4], 4, false)?;
+                let generated = self.group_ordinal.to_string();
+                let reference = ensure_flat_value(elements, 5, &generated).to_owned();
+                self.group = Some(Group {
+                    reference,
+                    messages: 0,
+                });
+                self.emit_checked("GS", elements, emit)
+            }
+            "ST" => {
+                self.finish_transaction(None, emit)?;
+                if self.group.is_none() {
+                    return Err(autocomplete_error("X12", "transaction set precedes GS"));
+                }
+                self.transaction_ordinal = checked_increment(self.transaction_ordinal, "X12")?;
+                ensure_flat_value(elements, 0, self.transaction_set.unwrap_or_default());
+                let generated = format!("{:04}", self.transaction_ordinal);
+                let reference = ensure_flat_value(elements, 1, &generated).to_owned();
+                let start = self.emitted_segments;
+                self.emit_checked("ST", elements, emit)?;
+                self.transaction = Some(Message { start, reference });
+                Ok(())
+            }
+            "SE" => self.finish_transaction(Some(elements), emit),
+            "GE" => {
+                self.finish_transaction(None, emit)?;
+                self.finish_group(Some(elements), emit)
+            }
+            "IEA" => {
+                self.finish_transaction(None, emit)?;
+                self.finish_group(None, emit)?;
+                self.finish_interchange(Some(elements), emit)
+            }
+            _ => self.emit_checked(id, elements, emit),
+        }
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        if !self.saw_first {
+            return Err(EdiFormatError::NotX12("interchange must start with ISA"));
+        }
+        self.finish_transaction(None, emit)?;
+        self.finish_group(None, emit)?;
+        self.finish_interchange(None, emit)?;
+        Ok(())
+    }
+
+    fn finish_transaction(
+        &mut self,
+        trailer: Option<&mut Vec<String>>,
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        let Some(transaction) = self.transaction.take() else {
+            return if trailer.is_some() {
+                Err(autocomplete_error("X12", "SE has no preceding ST"))
+            } else {
+                Ok(())
+            };
+        };
+        let count = self
+            .emitted_segments
+            .checked_sub(transaction.start)
+            .and_then(|count| count.checked_add(1))
+            .ok_or(autocomplete_error(
+                "X12",
+                "transaction segment count overflow",
+            ))?;
+        let count_text = count.to_string();
+        if let Some(elements) = trailer {
+            ensure_flat_value(elements, 0, &count_text);
+            ensure_flat_value(elements, 1, &transaction.reference);
+            self.emit_checked("SE", elements, emit)?;
+        } else {
+            let mut scratch = std::mem::take(&mut self.trailer_scratch);
+            scratch.clear();
+            scratch.push(count_text);
+            scratch.push(transaction.reference);
+            let result = self.emit_checked("SE", &mut scratch, emit);
+            self.trailer_scratch = scratch;
+            result?;
+        }
+        let group = self.group.as_mut().ok_or(autocomplete_error(
+            "X12",
+            "transaction set is not owned by a functional group",
+        ))?;
+        group.messages = checked_increment(group.messages, "X12")?;
+        Ok(())
+    }
+
+    fn finish_group(
+        &mut self,
+        trailer: Option<&mut Vec<String>>,
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        let Some(group) = self.group.take() else {
+            return if trailer.is_some() {
+                Err(autocomplete_error("X12", "GE has no preceding GS"))
+            } else {
+                Ok(())
+            };
+        };
+        let count_text = group.messages.to_string();
+        if let Some(elements) = trailer {
+            ensure_flat_value(elements, 0, &count_text);
+            ensure_flat_value(elements, 1, &group.reference);
+            self.emit_checked("GE", elements, emit)?;
+        } else {
+            let mut scratch = std::mem::take(&mut self.trailer_scratch);
+            scratch.clear();
+            scratch.push(count_text);
+            scratch.push(group.reference);
+            let result = self.emit_checked("GE", &mut scratch, emit);
+            self.trailer_scratch = scratch;
+            result?;
+        }
+        let interchange = self.interchange.as_mut().ok_or(autocomplete_error(
+            "X12",
+            "functional group is not owned by an interchange",
+        ))?;
+        interchange.groups = checked_increment(interchange.groups, "X12")?;
+        Ok(())
+    }
+
+    fn finish_interchange(
+        &mut self,
+        trailer: Option<&mut Vec<String>>,
+        emit: &mut impl FnMut(&str, &mut [String]) -> Result<(), EdiFormatError>,
+    ) -> Result<(), EdiFormatError> {
+        let Some(interchange) = self.interchange.take() else {
+            return if trailer.is_some() {
+                Err(autocomplete_error("X12", "IEA has no preceding ISA"))
+            } else {
+                Ok(())
+            };
+        };
+        let count_text = interchange.groups.to_string();
+        if let Some(elements) = trailer {
+            ensure_flat_value(elements, 0, &count_text);
+            ensure_flat_value(elements, 1, &interchange.reference);
+            self.emit_checked("IEA", elements, emit)
+        } else {
+            let mut scratch = std::mem::take(&mut self.trailer_scratch);
+            scratch.clear();
+            scratch.push(count_text);
+            scratch.push(interchange.reference);
+            let result = self.emit_checked("IEA", &mut scratch, emit);
+            self.trailer_scratch = scratch;
+            result
+        }
+    }
+}
+
+fn ensure_flat_value<'a>(elements: &'a mut Vec<String>, index: usize, default: &str) -> &'a str {
+    while elements.len() <= index {
+        elements.push(String::new());
+    }
+    if elements[index].is_empty() {
+        elements[index].push_str(default);
+    }
+    elements[index].as_str()
+}
+
+fn complete_x12_header_flat(
+    elements: &mut Vec<String>,
+    timestamp: &Timestamp,
+    request_acknowledgement: bool,
+) -> Result<(), EdiFormatError> {
+    let defaults = [
+        "00",
+        "          ",
+        "00",
+        "          ",
+        "ZZ",
+        "",
+        "ZZ",
+        "",
+        &timestamp.date_yy_mm_dd,
+        &timestamp.time_hh_mm,
+        "",
+        "",
+        "000000000",
+        if request_acknowledgement { "1" } else { "0" },
+        "P",
+        "",
+    ];
+    for (index, default) in defaults.into_iter().enumerate() {
+        ensure_flat_value(elements, index, default);
+    }
+    normalize_x12_date_str("ISA", &mut elements[8], 8, true)?;
+    normalize_x12_time_str("ISA", &mut elements[9], 9, true)?;
+    for (index, width) in [(1, 10), (3, 10), (5, 15), (7, 15)] {
+        pad_x12_element_str(&mut elements[index], index, width)?;
+    }
+    pad_x12_numeric_str(&mut elements[12], 12, 9)?;
+    for (index, width) in [
+        (0, 2),
+        (2, 2),
+        (4, 2),
+        (6, 2),
+        (8, 6),
+        (9, 4),
+        (10, 1),
+        (11, 5),
+        (13, 1),
+        (14, 1),
+        (15, 1),
+    ] {
+        validate_x12_width_str(&elements[index], index, width)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn x12(
     segments: Vec<Segment>,
     current_datetime: &str,
@@ -543,7 +861,22 @@ fn normalize_x12_date(
     index: usize,
     short: bool,
 ) -> Result<(), EdiFormatError> {
-    let value = ensure_value(segment, index, "");
+    let _ = ensure_value(segment, index, "");
+    normalize_x12_date_str(
+        &segment.id,
+        &mut segment.elements[index][0][0],
+        index,
+        short,
+    )
+}
+
+fn normalize_x12_date_str(
+    segment_id: &str,
+    slot: &mut String,
+    index: usize,
+    short: bool,
+) -> Result<(), EdiFormatError> {
+    let value = slot.as_str();
     // Validate the entire supplied date before byte slicing or discarding its
     // century. A bad present prefix must not turn into a valid short date.
     let digits = |bytes: &[u8]| bytes.iter().all(u8::is_ascii_digit);
@@ -557,19 +890,18 @@ fn normalize_x12_date(
         && digits(&bytes[8..]);
     if !(dashed_digits || compact_digits && (short || bytes.len() == 8)) {
         return Err(EdiFormatError::InvalidEnvelopeElement {
-            element: format!("{}{:02}", segment.id, index + 1),
-            value,
+            element: format!("{segment_id}{:02}", index + 1),
+            value: value.to_owned(),
             reason: "date must be YYYY-MM-DD or the dialect's compact numeric form",
         });
     }
-    let original = value.clone();
-    let compact = if value.len() == 10
+    let compact: std::borrow::Cow<'_, str> = if value.len() == 10
         && value.as_bytes().get(4) == Some(&b'-')
         && value.as_bytes().get(7) == Some(&b'-')
     {
-        format!("{}{}{}", &value[..4], &value[5..7], &value[8..10])
+        std::borrow::Cow::Owned(format!("{}{}{}", &value[..4], &value[5..7], &value[8..10]))
     } else {
-        value
+        std::borrow::Cow::Borrowed(value)
     };
     let (year, month_at) = if compact.len() == 6 {
         (2000 + compact[..2].parse::<u32>().unwrap_or(0), 2)
@@ -598,25 +930,26 @@ fn normalize_x12_date(
     ];
     if year == 0 || month == 0 || month >= days.len() || day == 0 || day > days[month] {
         return Err(EdiFormatError::InvalidEnvelopeElement {
-            element: format!("{}{:02}", segment.id, index + 1),
-            value: original,
+            element: format!("{segment_id}{:02}", index + 1),
+            value: value.to_owned(),
             reason: "date must identify a valid Gregorian date",
         });
     }
-    let compact = if short && compact.len() == 8 {
-        compact[2..].to_string()
+    let final_str = if short && compact.len() == 8 {
+        &compact[2..]
     } else {
-        compact
+        compact.as_ref()
     };
     let width = if short { 6 } else { 8 };
-    if compact.len() != width || !compact.bytes().all(|byte| byte.is_ascii_digit()) {
+    if final_str.len() != width || !final_str.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(EdiFormatError::InvalidEnvelopeElement {
-            element: format!("{}{:02}", segment.id, index + 1),
-            value: compact,
+            element: format!("{segment_id}{:02}", index + 1),
+            value: final_str.to_owned(),
             reason: "date must be YYYY-MM-DD or the dialect's compact numeric form",
         });
     }
-    segment.elements[index][0][0] = compact;
+    let owned = final_str.to_owned();
+    *slot = owned;
     Ok(())
 }
 
@@ -625,9 +958,23 @@ fn normalize_x12_time(
     index: usize,
     short: bool,
 ) -> Result<(), EdiFormatError> {
-    let value = ensure_value(segment, index, "");
+    let _ = ensure_value(segment, index, "");
+    normalize_x12_time_str(
+        &segment.id,
+        &mut segment.elements[index][0][0],
+        index,
+        short,
+    )
+}
+
+fn normalize_x12_time_str(
+    segment_id: &str,
+    slot: &mut String,
+    index: usize,
+    short: bool,
+) -> Result<(), EdiFormatError> {
     let mut compact = String::with_capacity(8);
-    for character in value.chars() {
+    for character in slot.chars() {
         if matches!(character, '+' | '-' | 'Z') {
             break;
         }
@@ -648,12 +995,12 @@ fn normalize_x12_time(
     };
     if !valid_width || !compact.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(EdiFormatError::InvalidEnvelopeElement {
-            element: format!("{}{:02}", segment.id, index + 1),
+            element: format!("{segment_id}{:02}", index + 1),
             value: compact,
             reason: "time must be HH:MM[:SS] or the dialect's compact numeric form",
         });
     }
-    segment.elements[index][0][0] = compact;
+    *slot = compact;
     Ok(())
 }
 
@@ -707,15 +1054,25 @@ fn pad_x12_numeric_element(
     index: usize,
     width: usize,
 ) -> Result<(), EdiFormatError> {
-    let value = ensure_value(segment, index, "");
-    if value.is_empty() || value.len() > width || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+    let _ = ensure_value(segment, index, "");
+    pad_x12_numeric_str(&mut segment.elements[index][0][0], index, width)
+}
+
+fn pad_x12_numeric_str(
+    slot: &mut String,
+    index: usize,
+    width: usize,
+) -> Result<(), EdiFormatError> {
+    if slot.is_empty() || slot.len() > width || !slot.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(EdiFormatError::InvalidEnvelopeElement {
             element: format!("ISA{:02}", index + 1),
-            value,
+            value: slot.clone(),
             reason: "control number must contain at most nine ASCII digits",
         });
     }
-    segment.elements[index][0][0] = format!("{value:0>width$}");
+    if slot.len() < width {
+        *slot = format!("{slot:0>width$}");
+    }
     Ok(())
 }
 
@@ -724,15 +1081,23 @@ fn pad_x12_element(
     index: usize,
     width: usize,
 ) -> Result<(), EdiFormatError> {
-    let value = ensure_value(segment, index, "");
-    if !value.is_ascii() || value.len() > width {
+    let _ = ensure_value(segment, index, "");
+    pad_x12_element_str(&mut segment.elements[index][0][0], index, width)
+}
+
+fn pad_x12_element_str(
+    slot: &mut String,
+    index: usize,
+    width: usize,
+) -> Result<(), EdiFormatError> {
+    if !slot.is_ascii() || slot.len() > width {
         return Err(EdiFormatError::InvalidEnvelopeElement {
             element: format!("ISA{:02}", index + 1),
-            value,
+            value: slot.clone(),
             reason: "fixed-width value must be ASCII and may not exceed its declared width",
         });
     }
-    segment.elements[index][0][0].extend(std::iter::repeat_n(' ', width - value.len()));
+    slot.extend(std::iter::repeat_n(' ', width - slot.len()));
     Ok(())
 }
 
@@ -741,11 +1106,15 @@ fn validate_x12_width(
     index: usize,
     width: usize,
 ) -> Result<(), EdiFormatError> {
-    let value = ensure_value(segment, index, "");
-    if !value.is_ascii() || value.len() != width {
+    let _ = ensure_value(segment, index, "");
+    validate_x12_width_str(&segment.elements[index][0][0], index, width)
+}
+
+fn validate_x12_width_str(slot: &str, index: usize, width: usize) -> Result<(), EdiFormatError> {
+    if !slot.is_ascii() || slot.len() != width {
         return Err(EdiFormatError::InvalidEnvelopeElement {
             element: format!("ISA{:02}", index + 1),
-            value,
+            value: slot.to_owned(),
             reason: "fixed-width value has the wrong width",
         });
     }

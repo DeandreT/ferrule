@@ -37,6 +37,7 @@ where
     preflight(profile, document, limits)?;
     // Inspect before cloning or calling the eager native formatter/writer.
     let mut path = Vec::with_capacity(16);
+    let mut first_lexical_err = None;
     let mut view = private_view(
         profile,
         SchemaCursor::root(&profile.schema),
@@ -46,8 +47,15 @@ where
         0,
         &mut path,
         false,
+        &mut first_lexical_err,
     )?;
-    format_edi::apply_output_lexical_formats(&mut view, &profile.lexical)?;
+    if profile.lexical_layout_valid {
+        if let Some(error) = first_lexical_err {
+            return Err(X12BoundaryError::Native(error));
+        }
+    } else {
+        format_edi::apply_output_lexical_formats(&mut view, &profile.lexical)?;
+    }
     let text = write(profile, &view, execution)?;
     output_size(text.len())?;
     wire::Document::read(&text, profile)?.validate(profile)?;
@@ -119,9 +127,9 @@ fn private_view<'s>(
     depth: usize,
     path: &mut Vec<&'s str>,
     item: bool,
+    first_lexical_err: &mut Option<format_edi::EdiFormatError>,
 ) -> Result<Instance, X12BoundaryError> {
     let schema = node.schema();
-    budget.node(depth)?;
     let fail = |reason| X12BoundaryError::Value {
         path: path.join("/"),
         reason,
@@ -129,8 +137,17 @@ fn private_view<'s>(
     if schema.repeating && node.role() != SchemaRole::Root && !item {
         let items = match instance {
             Instance::Repeated(items) | Instance::MappedSequence(items) => items,
-            _ => return Err(fail("repeating output requires a collection")),
+            _ => {
+                budget.node(depth)?;
+                return Err(fail("repeating output requires a collection"));
+            }
         };
+        if matches!(
+            node.role(),
+            SchemaRole::Element { .. } | SchemaRole::Component
+        ) {
+            budget.node(depth)?;
+        }
         budget.loops(items.len())?;
         wire::cardinality(schema, items.len(), path)?;
         if profile.envelope == EnvelopeProfile::RepeatingEnvelope {
@@ -146,10 +163,23 @@ fn private_view<'s>(
         }
         return items
             .iter()
-            .map(|value| private_view(profile, node, value, budget, text, depth + 1, path, true))
+            .map(|value| {
+                private_view(
+                    profile,
+                    node,
+                    value,
+                    budget,
+                    text,
+                    depth + 1,
+                    path,
+                    true,
+                    first_lexical_err,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()
             .map(Instance::Repeated);
     }
+    budget.node(depth)?;
     match (&schema.kind, instance) {
         (SchemaKind::Scalar { .. }, Instance::Scalar(value)) => {
             if let Value::String(value) = value {
@@ -161,32 +191,90 @@ fn private_view<'s>(
                     return Err(fail("output scalar contains control text"));
                 }
             }
+            if profile.lexical_layout_valid
+                && let Some(&kind) = profile.lexical_trie.get(path)
+            {
+                match format_edi::format_output_lexical_scalar(value, kind, path) {
+                    Ok(formatted) => return Ok(Instance::Scalar(formatted)),
+                    Err(err) => {
+                        first_lexical_err.get_or_insert(err);
+                    }
+                }
+            }
             Ok(instance.clone())
         }
         (SchemaKind::Group { children, .. }, Instance::Group(fields)) => {
-            if fields.len() <= 12 {
-                for (index, (name, _)) in fields.iter().enumerate() {
-                    if fields[..index].iter().any(|(prev, _)| prev == name)
-                        || !children.iter().any(|child| child.name == *name)
-                    {
-                        return Err(fail("undeclared or duplicate output field"));
+            // Fast path: fields in strictly increasing schema child order prove both
+            // declaration and uniqueness in one linear pass over `children`.
+            let mut child_cursor = 0usize;
+            let mut ordered_end = 0usize;
+            for (index, (name, _)) in fields.iter().enumerate() {
+                let mut found = None;
+                for (offset, child) in children[child_cursor..].iter().enumerate() {
+                    if child.name == *name {
+                        found = Some(child_cursor + offset);
+                        break;
                     }
                 }
-            } else {
-                let mut names = std::collections::BTreeSet::new();
-                for (name, _) in fields.iter() {
-                    if !names.insert(name) || !children.iter().any(|child| child.name == *name) {
-                        return Err(fail("undeclared or duplicate output field"));
+                if let Some(pos) = found {
+                    child_cursor = pos + 1;
+                    ordered_end = index + 1;
+                } else {
+                    break;
+                }
+            }
+            if ordered_end < fields.len() {
+                if fields.len() <= 12 {
+                    for (index, (name, _)) in fields.iter().enumerate().skip(ordered_end) {
+                        if fields[..index].iter().any(|(prev, _)| prev == name)
+                            || !children.iter().any(|child| child.name == *name)
+                        {
+                            return Err(fail("undeclared or duplicate output field"));
+                        }
+                    }
+                } else {
+                    let mut names = std::collections::BTreeSet::new();
+                    for (name, _) in fields.iter() {
+                        if !names.insert(name) || !children.iter().any(|child| child.name == *name)
+                        {
+                            return Err(fail("undeclared or duplicate output field"));
+                        }
                     }
                 }
             }
             let segment = node.segment_id().is_some();
             let mut output = Vec::with_capacity(fields.len());
+            let mut field_cursor = 0usize;
+            let mut visited = 0usize;
             for child_node in node.children() {
                 let child = child_node.schema();
-                path.push(child.name.as_str());
-                let value = instance.field(&child.name);
+                let value = if visited == fields.len() {
+                    None
+                } else if let Some((field_name, field_value)) = fields.get(field_cursor)
+                    && field_name == &child.name
+                {
+                    field_cursor += 1;
+                    visited += 1;
+                    Some(field_value)
+                } else if let Some((_, field_value)) = fields
+                    .iter()
+                    .find(|(field_name, _)| field_name == &child.name)
+                {
+                    visited += 1;
+                    Some(field_value)
+                } else {
+                    None
+                };
                 let id = child_node.segment_id();
+                if value.is_none()
+                    && child.repeating
+                    && child.item_count_range.is_none()
+                    && !(profile.envelope == EnvelopeProfile::RepeatingEnvelope
+                        && matches!(id, Some("ISA" | "GS")))
+                {
+                    continue;
+                }
+                path.push(child.name.as_str());
                 let completion_trailer =
                     profile.autocomplete.is_some() && matches!(id, Some("SE" | "GE" | "IEA"));
                 let step = match value {
@@ -199,6 +287,7 @@ fn private_view<'s>(
                         depth + 1,
                         path,
                         false,
+                        first_lexical_err,
                     )
                     .map(|mapped| {
                         output.push((child.name.clone(), mapped));
@@ -212,9 +301,9 @@ fn private_view<'s>(
                                 reason: "missing header for a repeating-interchange owner",
                             })
                         } else if !completion_trailer {
-                            wire::cardinality(child, 0, path).and_then(|()| budget.node(depth + 1))
+                            wire::cardinality(child, 0, path)
                         } else {
-                            budget.node(depth + 1)
+                            Ok(())
                         }
                     }
                     None if !segment

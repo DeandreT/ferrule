@@ -16,9 +16,11 @@ use ir::{Instance, SchemaKind, SchemaNode, Value};
 pub use mapping::X12SegmentLineEnding;
 
 use crate::autocomplete as envelope;
+pub use crate::segments::BorrowedX12Segment;
 use crate::segments::{
-    Segment, WriteOptions, WriteStyle, read_x12_segments, serialize_segments_with_encoding,
-    validate_instance_shape, write_segments_with_encoding_validated,
+    Segment, WriteOptions, WriteStyle, read_borrowed_x12_segments, read_x12_segments,
+    serialize_segment, serialize_segments_with_encoding, validate_instance_shape,
+    write_segments_with_encoding_validated, write_segments_with_sink_validated,
 };
 use crate::{EdiFormatError, read_bounded_input};
 
@@ -342,6 +344,13 @@ fn decode_release(text: &str, release: Option<char>) -> Result<String, EdiFormat
     Ok(decoded)
 }
 
+pub(crate) fn validate_isa_repetition_header(
+    isa11: &str,
+    isa12: &str,
+) -> Result<(), EdiFormatError> {
+    repetition_separator(isa11, isa12).map(|_| ())
+}
+
 fn repetition_separator(isa11: &str, isa12: &str) -> Result<Option<char>, EdiFormatError> {
     if isa12.len() != 5 || !isa12.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(EdiFormatError::InvalidEnvelopeElement {
@@ -416,6 +425,18 @@ pub fn from_str_with_separators(
     from_str_with_constraints(text, schema, lenient, separators, &[])
 }
 
+/// Reads pre-split borrowed X12 segments directly into an [`Instance`] tree
+/// shaped by `schema`, avoiding redundant tokenization and intermediate owned
+/// token allocations when the caller has already validated wire segments.
+pub fn from_borrowed_segments(
+    schema: &SchemaNode,
+    segments: &[BorrowedX12Segment<'_>],
+    lenient: bool,
+) -> Result<Instance, EdiFormatError> {
+    crate::refuse_json_tuple(schema)?;
+    read_borrowed_x12_segments(schema, segments, lenient, &[])
+}
+
 pub(crate) fn from_str_with_constraints(
     text: &str,
     schema: &SchemaNode,
@@ -424,6 +445,11 @@ pub(crate) fn from_str_with_constraints(
     constraints: &[mapping::EdiValueConstraint],
 ) -> Result<Instance, EdiFormatError> {
     crate::refuse_json_tuple(schema)?;
+    if separators.is_none_or(|s| s.release.is_none()) {
+        let tokenized = tokenizer::tokenize_borrowed(text, separators)?;
+        let borrowed = tokenized.as_borrowed_segments();
+        return read_borrowed_x12_segments(schema, &borrowed, lenient, constraints);
+    }
     let tokenized = tokenizer::tokenize(text, separators)?;
     read_x12_segments(
         schema,
@@ -631,10 +657,34 @@ fn to_string_with_selected_options(
         };
     // Completion consumes the mapped lexicals before physical encoding. Its
     // existing date/time/control normalization must run before width checks.
-    let mut out = if autocomplete.is_some() {
-        // Completion consumes the same legacy LF intermediate representation.
-        // The selected suffix/ceiling apply to the final completed segments,
-        // not to an intermediate spelling completion may shorten or expand.
+    if let Some(autocomplete) = autocomplete {
+        if separators.release.is_none() {
+            let mut completer = envelope::X12StreamCompleter::new(
+                autocomplete.current_datetime,
+                autocomplete.request_acknowledgement,
+                autocomplete.transaction_set,
+            )?;
+            let mut out = String::with_capacity(4096);
+            let mut stream_opts = options;
+            let final_opts = options;
+            let mut emit =
+                |segment_id: &str, elements: &mut [String]| -> Result<(), EdiFormatError> {
+                    encode(segment_id, elements, &final_opts)?;
+                    serialize_segment(segment_id, elements, &final_opts, &mut out)
+                };
+            write_segments_with_sink_validated(
+                schema,
+                instance,
+                &mut stream_opts,
+                &mut |segment_id, elements, _| {
+                    completer.push_segment(segment_id, elements, &mut emit)
+                },
+            )?;
+            completer.finish(&mut emit)?;
+            return Ok(out);
+        }
+        // Release-character escaping uses the legacy intermediate path so
+        // escaped envelope lexicals (e.g. `10?:30?:00`) decode before completion.
         let intermediate = WriteOptions {
             style: WriteStyle::Delimited {
                 line_ending: X12SegmentLineEnding::Lf,
@@ -642,11 +692,7 @@ fn to_string_with_selected_options(
             },
             ..options
         };
-        write_segments_with_encoding_validated(schema, instance, &intermediate, None)?
-    } else {
-        write_segments_with_encoding_validated(schema, instance, &options, Some(encode))?
-    };
-    if let Some(autocomplete) = autocomplete {
+        let out = write_segments_with_encoding_validated(schema, instance, &intermediate, None)?;
         let (segments, _) = tokenize_with_component_separator(&out, Some(separators))?;
         let completed = envelope::x12(
             segments,
@@ -654,9 +700,9 @@ fn to_string_with_selected_options(
             autocomplete.request_acknowledgement,
             autocomplete.transaction_set,
         )?;
-        out = serialize_segments_with_encoding(&completed, &options, Some(encode))?;
+        return serialize_segments_with_encoding(&completed, &options, Some(encode));
     }
-    Ok(out)
+    write_segments_with_encoding_validated(schema, instance, &options, Some(encode))
 }
 
 /// Encodes fixed-width interchange controls immediately before a segment is

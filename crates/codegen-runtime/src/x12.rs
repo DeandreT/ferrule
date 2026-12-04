@@ -188,11 +188,42 @@ struct Profile {
     implied: Vec<EdiImpliedDecimal>,
     lexical: Vec<EdiLexicalFormat>,
     lexical_trie: PathTrie<EdiLexicalKind>,
+    lexical_layout_valid: bool,
     constraints: PathTrie<EdiValueConstraint>,
     declared_ids: BTreeSet<String>,
     st_width: Option<usize>,
+    wire_nodes: Vec<wire::WireNode>,
     autocomplete: Option<X12Autocomplete>,
     line_ending: mapping::X12SegmentLineEnding,
+}
+
+fn check_lexical_layout(schema: &SchemaNode, lexical: &[EdiLexicalFormat]) -> bool {
+    let mut seen = BTreeSet::new();
+    for format in lexical {
+        let path = format.path();
+        if !seen.insert(path) {
+            return false;
+        }
+        let mut current = schema;
+        for (index, segment) in path.iter().enumerate() {
+            match &current.kind {
+                SchemaKind::Group { children, .. } => {
+                    let Some(next) = children.iter().find(|child| &child.name == segment) else {
+                        break;
+                    };
+                    current = next;
+                    if index + 1 == path.len() && matches!(current.kind, SchemaKind::Group { .. }) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        if path.is_empty() && matches!(current.kind, SchemaKind::Group { .. }) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Profiles of the descriptor-taking boundaries, decoded once per descriptor
@@ -290,6 +321,7 @@ impl Profile {
         for format in &lexical {
             lexical_trie.insert(format.path(), format.kind());
         }
+        let lexical_layout_valid = check_lexical_layout(&schema, &lexical);
         let mut pending = vec![(&schema, 0)];
         let mut count = 0;
         while let Some((node, depth)) = pending.pop() {
@@ -311,6 +343,7 @@ impl Profile {
             .segments()
             .find(|node| node.segment_id() == Some("ST"))
             .map(|node| children(node.schema()).len());
+        let wire_nodes = wire::compile_wire_nodes(&schema);
         let syntax = wire::Syntax::selected(
             value.separators().map_err(|e| descriptor(e.to_string()))?,
             version,
@@ -335,9 +368,11 @@ impl Profile {
             implied,
             lexical,
             lexical_trie,
+            lexical_layout_valid,
             constraints: indexed,
             declared_ids,
             st_width,
+            wire_nodes,
             autocomplete,
             line_ending,
         })
@@ -364,8 +399,8 @@ pub fn parse_x12(descriptor: &str, document: &str) -> Result<Instance, X12Bounda
         &profile,
         document,
         MAX_X12_MATERIALIZED_NAME_BYTES,
-        |filtered, schema, syntax| {
-            format_edi::x12::from_str_with_separators(filtered, schema, false, Some(syntax))
+        |segments, schema| {
+            format_edi::x12::from_borrowed_segments(schema, segments, false)
                 .map_err(X12BoundaryError::Native)
         },
     )
@@ -380,14 +415,17 @@ fn parse_admitted<F>(
     decode: F,
 ) -> Result<Instance, X12BoundaryError>
 where
-    F: FnOnce(&str, &SchemaNode, format_edi::x12::Separators) -> Result<Instance, X12BoundaryError>,
+    F: FnOnce(
+        &[format_edi::x12::BorrowedX12Segment<'_>],
+        &SchemaNode,
+    ) -> Result<Instance, X12BoundaryError>,
 {
     let wire = wire::Document::read(document, profile)?;
-    wire.validate_with_name_limit(profile, name_limit)?;
     // Native leniency may skip a declared segment with a bad fixed qualifier.
-    // Remove only globally undeclared IDs after strict validation, then read strictly.
-    let filtered = wire.native_input(profile)?;
-    let mut instance = decode(&filtered, &profile.schema, wire.syntax.native())?;
+    // Keep only validated declared segments and feed them directly to the
+    // borrowed native reader without re-tokenizing.
+    let segments = wire.validate_and_borrow(profile, name_limit)?;
+    let mut instance = decode(&segments, &profile.schema)?;
     format_edi::apply_implied_decimals(&mut instance, &profile.implied)?;
     Ok(instance)
 }

@@ -6,6 +6,209 @@ use super::*;
 use crate::source_validation::SourceValidation;
 use mapping::EdiValueConstraint;
 
+/// A borrowed X12 wire segment whose element slices reference the original input text.
+#[derive(Debug, Clone, Copy)]
+pub struct BorrowedX12Segment<'a> {
+    pub id: &'a str,
+    pub elements: &'a [&'a str],
+    pub component: char,
+    pub repetition: Option<char>,
+}
+
+trait SegmentView {
+    fn id(&self) -> &str;
+    fn matches_trigger(&self, trigger: &SchemaNode) -> bool;
+    fn read_element(
+        &self,
+        element_schema: &SchemaNode,
+        element_index: usize,
+        syntax: ReadSyntax,
+        validation: &mut SourceValidation<'_>,
+    ) -> Result<Instance, EdiFormatError>;
+}
+
+impl SegmentView for Segment {
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+
+    fn matches_trigger(&self, trigger: &SchemaNode) -> bool {
+        segment_matches(trigger, self)
+    }
+
+    fn read_element(
+        &self,
+        element_schema: &SchemaNode,
+        element_index: usize,
+        syntax: ReadSyntax,
+        validation: &mut SourceValidation<'_>,
+    ) -> Result<Instance, EdiFormatError> {
+        static EMPTY_REPEATS: Vec<Vec<String>> = Vec::new();
+        static EMPTY_COMPONENTS: Vec<String> = Vec::new();
+        let repeats = self.elements.get(element_index).unwrap_or(&EMPTY_REPEATS);
+        if element_schema.repeating {
+            let mut items = Vec::with_capacity(repeats.len());
+            for (index, components) in repeats.iter().enumerate() {
+                let mark = validation.enter(&element_schema.name, Some(index + 1));
+                let item = read_one_repeat(
+                    element_schema,
+                    components,
+                    &self.id,
+                    element_index,
+                    syntax,
+                    validation,
+                );
+                validation.leave(mark);
+                items.push(item?);
+            }
+            Ok(Instance::Repeated(items))
+        } else {
+            let components = repeats.first().unwrap_or(&EMPTY_COMPONENTS);
+            let mark = validation.enter(&element_schema.name, None);
+            let item = read_one_repeat(
+                element_schema,
+                components,
+                &self.id,
+                element_index,
+                syntax,
+                validation,
+            );
+            validation.leave(mark);
+            item
+        }
+    }
+}
+
+impl SegmentView for BorrowedX12Segment<'_> {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn matches_trigger(&self, trigger: &SchemaNode) -> bool {
+        if schema_segment_id(&trigger.name) != Some(self.id) {
+            return false;
+        }
+        let SchemaKind::Group { children, .. } = &trigger.kind else {
+            return false;
+        };
+        let is_isa = self.id == "ISA";
+        children.iter().enumerate().all(|(i, child)| {
+            let raw_elem = self.elements.get(i).copied();
+            let first_repeat = raw_elem.map(|elem| {
+                if is_isa {
+                    elem
+                } else if let Some(rep) = self.repetition {
+                    elem.split(rep).next().unwrap_or("")
+                } else {
+                    elem
+                }
+            });
+            match &child.kind {
+                SchemaKind::Scalar { .. } => {
+                    let first_comp = first_repeat.map(|rep| {
+                        if is_isa {
+                            rep
+                        } else {
+                            rep.split(self.component).next().unwrap_or("")
+                        }
+                    });
+                    child
+                        .fixed
+                        .as_deref()
+                        .is_none_or(|fixed| first_comp == Some(fixed))
+                }
+                SchemaKind::ScalarUnion { .. } => false,
+                SchemaKind::Group {
+                    children: component_schemas,
+                    ..
+                } => component_schemas.iter().enumerate().all(|(j, comp)| {
+                    let raw_comp = first_repeat.and_then(|rep| {
+                        if is_isa {
+                            (j == 0).then_some(rep)
+                        } else {
+                            rep.split(self.component).nth(j)
+                        }
+                    });
+                    comp.fixed
+                        .as_deref()
+                        .is_none_or(|fixed| raw_comp == Some(fixed))
+                }),
+            }
+        })
+    }
+
+    fn read_element(
+        &self,
+        element_schema: &SchemaNode,
+        element_index: usize,
+        syntax: ReadSyntax,
+        validation: &mut SourceValidation<'_>,
+    ) -> Result<Instance, EdiFormatError> {
+        let is_isa = self.id == "ISA";
+        let raw_elem = self.elements.get(element_index).copied();
+        if element_schema.repeating {
+            let Some(raw) = raw_elem else {
+                return Ok(Instance::Repeated(Vec::new()));
+            };
+            let mut items = Vec::new();
+            if let Some(rep) = self.repetition.filter(|_| !is_isa) {
+                for (index, repeat_raw) in raw.split(rep).enumerate() {
+                    let mark = validation.enter(&element_schema.name, Some(index + 1));
+                    let item = read_one_repeat_borrowed(
+                        element_schema,
+                        repeat_raw,
+                        false,
+                        self.component,
+                        self.id,
+                        element_index,
+                        syntax,
+                        validation,
+                    );
+                    validation.leave(mark);
+                    items.push(item?);
+                }
+            } else {
+                let mark = validation.enter(&element_schema.name, Some(1));
+                let item = read_one_repeat_borrowed(
+                    element_schema,
+                    raw,
+                    is_isa,
+                    self.component,
+                    self.id,
+                    element_index,
+                    syntax,
+                    validation,
+                );
+                validation.leave(mark);
+                items.push(item?);
+            }
+            Ok(Instance::Repeated(items))
+        } else {
+            let first_repeat = match raw_elem {
+                None => "",
+                Some(raw) if is_isa => raw,
+                Some(raw) => match self.repetition {
+                    Some(rep) => raw.split(rep).next().unwrap_or(""),
+                    None => raw,
+                },
+            };
+            let mark = validation.enter(&element_schema.name, None);
+            let item = read_one_repeat_borrowed(
+                element_schema,
+                first_repeat,
+                is_isa,
+                self.component,
+                self.id,
+                element_index,
+                syntax,
+                validation,
+            );
+            validation.leave(mark);
+            item
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TriggerPlan<'a> {
     node: &'a SchemaNode,
@@ -26,14 +229,14 @@ fn trigger_has_fixed(node: &SchemaNode) -> bool {
     })
 }
 
-fn segment_matches_plan(trigger: TriggerPlan<'_>, segment: &Segment) -> bool {
-    if trigger.segment_id != segment.id.as_str() {
+fn segment_matches_plan<S: SegmentView>(trigger: TriggerPlan<'_>, segment: &S) -> bool {
+    if trigger.segment_id != segment.id() {
         return false;
     }
     if !trigger.has_fixed {
         return true;
     }
-    segment_matches(trigger.node, segment)
+    segment.matches_trigger(trigger.node)
 }
 
 #[derive(Default)]
@@ -74,16 +277,16 @@ impl<'a> ReadPlanCache<'a> {
     }
 }
 
-struct Cursor<'a, 's> {
-    segments: &'a [Segment],
+struct Cursor<'a, 's, S> {
+    segments: &'a [S],
     component_joins: Option<&'a [char]>,
     pos: usize,
     validation: SourceValidation<'a>,
     plan: ReadPlanCache<'s>,
 }
 
-impl Cursor<'_, '_> {
-    fn peek(&self) -> Option<&Segment> {
+impl<S> Cursor<'_, '_, S> {
+    fn peek(&self) -> Option<&S> {
         self.segments.get(self.pos)
     }
 }
@@ -165,6 +368,27 @@ pub(crate) fn read_x12_segments(
     )
 }
 
+/// Reads pre-split borrowed X12 wire segments without intermediate owned token trees.
+pub(crate) fn read_borrowed_x12_segments(
+    schema: &SchemaNode,
+    segments: &[BorrowedX12Segment<'_>],
+    lenient: bool,
+    constraints: &[EdiValueConstraint],
+) -> Result<Instance, EdiFormatError> {
+    read_segments_with_syntax(
+        schema,
+        segments,
+        ReadSyntax {
+            component_join: ':',
+            subcomponent: None,
+            subcomponent_escape: None,
+        },
+        lenient,
+        None,
+        constraints,
+    )
+}
+
 /// HL7 literal subcomponent escapes are decoded after structural splitting.
 pub(crate) fn read_segments_with_subcomponent_escape(
     schema: &SchemaNode,
@@ -196,9 +420,9 @@ struct ReadSyntax {
     subcomponent_escape: Option<char>,
 }
 
-fn read_segments_with_syntax(
+fn read_segments_with_syntax<S: SegmentView>(
     schema: &SchemaNode,
-    segments: &[Segment],
+    segments: &[S],
     syntax: ReadSyntax,
     lenient: bool,
     component_joins: Option<&[char]>,
@@ -220,7 +444,7 @@ fn read_segments_with_syntax(
             .filter(|_| !lenient)
             .map(|segment| EdiFormatError::TrailingSegment {
                 index: cursor.pos,
-                id: segment.id.clone(),
+                id: segment.id().to_string(),
             });
     cursor.validation.finish()?;
     let instance = instance?;
@@ -230,7 +454,10 @@ fn read_segments_with_syntax(
     Ok(instance)
 }
 
-fn skip_unmatched(cursor: &mut Cursor<'_, '_>, expectations: &[TriggerPlan<'_>]) {
+fn skip_unmatched<S: SegmentView>(
+    cursor: &mut Cursor<'_, '_, S>,
+    expectations: &[TriggerPlan<'_>],
+) {
     while let Some(segment) = cursor.peek() {
         if expectations
             .iter()
@@ -242,9 +469,9 @@ fn skip_unmatched(cursor: &mut Cursor<'_, '_>, expectations: &[TriggerPlan<'_>])
     }
 }
 
-fn read_node<'s>(
+fn read_node<'s, S: SegmentView>(
     node: &'s SchemaNode,
-    cursor: &mut Cursor<'_, 's>,
+    cursor: &mut Cursor<'_, 's, S>,
     syntax: ReadSyntax,
     is_root: bool,
     lenient: bool,
@@ -322,9 +549,10 @@ fn read_node<'s>(
                                 .map(|trigger| describe_trigger(trigger.node))
                                 .collect::<Vec<_>>()
                                 .join(" or "),
-                            found: cursor
-                                .peek()
-                                .map_or_else(|| "end of interchange".to_string(), |s| s.id.clone()),
+                            found: cursor.peek().map_or_else(
+                                || "end of interchange".to_string(),
+                                |s| s.id().to_string(),
+                            ),
                         });
                     }
                 }
@@ -334,10 +562,10 @@ fn read_node<'s>(
     }
 }
 
-fn read_segment(
+fn read_segment<S: SegmentView>(
     node: &SchemaNode,
     element_schemas: &[SchemaNode],
-    cursor: &mut Cursor<'_, '_>,
+    cursor: &mut Cursor<'_, '_, S>,
     syntax: ReadSyntax,
 ) -> Result<Instance, EdiFormatError> {
     let syntax = ReadSyntax {
@@ -357,55 +585,88 @@ fn read_segment(
                 expected: describe_trigger(node),
                 found: "end of interchange".to_string(),
             })?;
-    if schema_segment_id(&node.name) != Some(segment.id.as_str()) {
+    if schema_segment_id(&node.name) != Some(segment.id()) {
         return Err(EdiFormatError::UnexpectedSegment {
             index: cursor.pos,
             expected: describe_trigger(node),
-            found: segment.id.clone(),
+            found: segment.id().to_string(),
         });
     }
-    static EMPTY_REPEATS: Vec<Vec<String>> = Vec::new();
-    static EMPTY_COMPONENTS: Vec<String> = Vec::new();
     let mut fields = Vec::with_capacity(element_schemas.len());
     for (i, element_schema) in element_schemas.iter().enumerate() {
-        let repeats = segment.elements.get(i).unwrap_or(&EMPTY_REPEATS);
-        // A non-repeating field still reads only the first wire repetition.
-        let instance = if element_schema.repeating {
-            let mut items = Vec::with_capacity(repeats.len());
-            for (index, components) in repeats.iter().enumerate() {
-                let mark = cursor
-                    .validation
-                    .enter(&element_schema.name, Some(index + 1));
-                let item = read_one_repeat(
-                    element_schema,
-                    components,
-                    &segment.id,
-                    i,
-                    syntax,
-                    &mut cursor.validation,
-                );
-                cursor.validation.leave(mark);
-                items.push(item?);
-            }
-            Instance::Repeated(items)
-        } else {
-            let components = repeats.first().unwrap_or(&EMPTY_COMPONENTS);
-            let mark = cursor.validation.enter(&element_schema.name, None);
-            let item = read_one_repeat(
-                element_schema,
-                components,
-                &segment.id,
-                i,
-                syntax,
-                &mut cursor.validation,
-            );
-            cursor.validation.leave(mark);
-            item?
-        };
+        let instance = segment.read_element(element_schema, i, syntax, &mut cursor.validation)?;
         fields.push((element_schema.name.clone(), instance));
     }
     cursor.pos += 1;
     Ok(Instance::Group(fields.into()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_one_repeat_borrowed(
+    element_schema: &SchemaNode,
+    repeat_raw: &str,
+    is_isa: bool,
+    component_sep: char,
+    segment_id: &str,
+    element_index: usize,
+    syntax: ReadSyntax,
+    validation: &mut SourceValidation<'_>,
+) -> Result<Instance, EdiFormatError> {
+    match &element_schema.kind {
+        SchemaKind::Scalar { ty } => {
+            // For X12 without a release character, splitting on component_sep
+            // and re-joining with component_sep reproduces `repeat_raw` verbatim.
+            validation.check(repeat_raw);
+            Ok(Instance::Scalar(parse_element(
+                segment_id,
+                element_index + 1,
+                *ty,
+                repeat_raw,
+            )?))
+        }
+        SchemaKind::ScalarUnion { .. } => Err(EdiFormatError::UnsupportedSchema(format!(
+            "EDI element `{}` cannot preserve a heterogeneous scalar union",
+            element_schema.name
+        ))),
+        SchemaKind::Group { children, .. } => {
+            let mut parts = Vec::with_capacity(children.len());
+            if is_isa {
+                for (j, component_schema) in children.iter().enumerate() {
+                    let raw = if j == 0 { repeat_raw } else { "" };
+                    let mark = validation.enter(&component_schema.name, None);
+                    let item = read_nested_component(
+                        component_schema,
+                        raw,
+                        syntax.subcomponent,
+                        syntax,
+                        segment_id,
+                        element_index,
+                        validation,
+                    );
+                    validation.leave(mark);
+                    parts.push((component_schema.name.clone(), item?));
+                }
+            } else {
+                let mut components = repeat_raw.split(component_sep);
+                for component_schema in children {
+                    let raw = components.next().unwrap_or("");
+                    let mark = validation.enter(&component_schema.name, None);
+                    let item = read_nested_component(
+                        component_schema,
+                        raw,
+                        syntax.subcomponent,
+                        syntax,
+                        segment_id,
+                        element_index,
+                        validation,
+                    );
+                    validation.leave(mark);
+                    parts.push((component_schema.name.clone(), item?));
+                }
+            }
+            Ok(Instance::Group(parts.into()))
+        }
+    }
 }
 
 fn read_one_repeat(
