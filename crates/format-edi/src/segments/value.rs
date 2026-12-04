@@ -19,7 +19,7 @@ pub(super) fn write_component(
     match &schema.kind {
         SchemaKind::Scalar { .. } => {
             let text = scalar_or_fixed(schema, instance.and_then(Instance::as_scalar))?;
-            escape(&text, &schema.name, opts, None)
+            escape_owned(text, &schema.name, opts, None)
         }
         SchemaKind::ScalarUnion { .. } => Err(EdiFormatError::UnsupportedSchema(format!(
             "EDI component `{}` cannot preserve a heterogeneous scalar union",
@@ -106,31 +106,126 @@ fn semantically_equal(schema: &SchemaNode, left: &str, right: &str) -> bool {
     }
 }
 
+/// Validates a scalar value against `schema` without allocating the serialized
+/// string when no fixed-value comparison is required.
+pub(crate) fn validate_scalar_or_fixed(
+    schema: &SchemaNode,
+    value: Option<&Value>,
+) -> Result<(), EdiFormatError> {
+    if schema.fixed.is_some() {
+        return scalar_or_fixed(schema, value).map(|_| ());
+    }
+    let missing = value.is_none_or(|value| {
+        matches!(value, Value::Null | Value::JsonNull(_))
+            || matches!(value, Value::String(text) if text.is_empty())
+    });
+    if missing {
+        return Ok(());
+    }
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let SchemaKind::Scalar { ty } = schema.kind else {
+        return Err(EdiFormatError::UnsupportedSchema(schema.name.clone()));
+    };
+    let incompatible = |got| EdiFormatError::ValueType {
+        element: schema.name.clone(),
+        expected: ty,
+        got,
+    };
+    match (ty, value) {
+        (_, Value::Null | Value::JsonNull(_)) => Ok(()),
+        (ScalarType::String, Value::Bool(_) | Value::Int(_) | Value::String(_)) => Ok(()),
+        (ScalarType::String, Value::Float(value)) if value.is_finite() => Ok(()),
+        (ScalarType::String, Value::Float(_)) => Err(EdiFormatError::NonFiniteFloat {
+            element: schema.name.clone(),
+        }),
+        (ScalarType::Int, Value::Int(_)) => Ok(()),
+        (ScalarType::Int, Value::String(value)) => value
+            .trim()
+            .parse::<i64>()
+            .map(|_| ())
+            .map_err(|_| incompatible("string")),
+        (ScalarType::Float, Value::Float(value)) if value.is_finite() => Ok(()),
+        (ScalarType::Float, Value::Float(_)) => Err(EdiFormatError::NonFiniteFloat {
+            element: schema.name.clone(),
+        }),
+        (ScalarType::Float, Value::Int(value)) if ir::i64_to_exact_f64(*value).is_some() => Ok(()),
+        (ScalarType::Float, Value::Int(_)) => Err(incompatible("int outside the exact f64 range")),
+        (ScalarType::Float, Value::String(value)) => value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|_| ())
+            .ok_or_else(|| incompatible("string")),
+        (ScalarType::Bool, Value::Bool(_)) => Ok(()),
+        (ScalarType::Bool, Value::String(value)) => value
+            .trim()
+            .parse::<bool>()
+            .map(|_| ())
+            .map_err(|_| incompatible("string")),
+        (_, other) => Err(incompatible(other.type_name())),
+    }
+}
+
+pub(super) fn escape_owned(
+    text: String,
+    element: &str,
+    opts: &WriteOptions,
+    allowed_reserved: Option<char>,
+) -> Result<String, EdiFormatError> {
+    if opts.release.is_none() && !matches!(opts.style, WriteStyle::Hl7 { .. }) {
+        validate_unescaped(&text, element, opts, allowed_reserved)?;
+        return Ok(text);
+    }
+    escape(&text, element, opts, allowed_reserved)
+}
+
+pub(super) fn validate_unescaped(
+    text: &str,
+    element: &str,
+    opts: &WriteOptions,
+    allowed_reserved: Option<char>,
+) -> Result<(), EdiFormatError> {
+    if let Some(allowed) = allowed_reserved
+        && text.len() == allowed.len_utf8()
+        && text.starts_with(allowed)
+    {
+        return Ok(());
+    }
+    if let Some(delimiter) = text.chars().find(|character| {
+        *character == opts.element
+            || *character == opts.component
+            || *character == opts.terminator
+            || (matches!(opts.style, WriteStyle::Assigned) && *character == '=')
+            || opts.repetition == Some(*character)
+    }) {
+        return Err(EdiFormatError::UnescapableDelimiter {
+            element: element.to_string(),
+            delimiter,
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn escape(
     text: &str,
     element: &str,
     opts: &WriteOptions,
     allowed_reserved: Option<char>,
 ) -> Result<String, EdiFormatError> {
-    if text.chars().count() == 1 && text.chars().next() == allowed_reserved {
+    if let Some(allowed) = allowed_reserved
+        && text.len() == allowed.len_utf8()
+        && text.starts_with(allowed)
+    {
         return Ok(text.to_string());
     }
     if matches!(opts.style, WriteStyle::Hl7 { .. }) {
         return escape_hl7(text, opts);
     }
     let Some(release) = opts.release else {
-        if let Some(delimiter) = text.chars().find(|character| {
-            *character == opts.element
-                || *character == opts.component
-                || *character == opts.terminator
-                || (matches!(opts.style, WriteStyle::Assigned) && *character == '=')
-                || opts.repetition == Some(*character)
-        }) {
-            return Err(EdiFormatError::UnescapableDelimiter {
-                element: element.to_string(),
-                delimiter,
-            });
-        }
+        validate_unescaped(text, element, opts, allowed_reserved)?;
         return Ok(text.to_string());
     };
     let mut out = String::with_capacity(text.len());

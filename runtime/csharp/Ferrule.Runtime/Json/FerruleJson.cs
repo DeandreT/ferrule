@@ -57,17 +57,95 @@ public static partial class FerruleJson
             );
         }
 
-        string text;
-        try
+        if (!System.Text.Unicode.Utf8.IsValid(document))
         {
-            text = StrictUtf8.GetString(document);
-        }
-        catch (DecoderFallbackException error)
-        {
-            throw Boundary("JSON input is not UTF-8.", error);
+            try
+            {
+                _ = StrictUtf8.GetCharCount(document);
+            }
+            catch (DecoderFallbackException error)
+            {
+                throw Boundary("JSON input is not UTF-8.", error);
+            }
+            throw Boundary("JSON input is not UTF-8.");
         }
 
-        return ParseCore(schemaJson, text, enforceHostLimits: true, embedded);
+        if (!embedded || !PreparedEmbeddedSchemas.TryGetValue(schemaJson, out var schema))
+        {
+            RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
+            schema = PreparedSchema(schemaJson, embedded);
+        }
+
+        var utf8 =
+            document.Length >= 3
+            && document[0] == 0xEF
+            && document[1] == 0xBB
+            && document[2] == 0xBF
+                ? document.AsMemory(3)
+                : document.AsMemory();
+        try
+        {
+#if FERRULE_JSON_PROJECTION_INSTRUMENTATION
+            Interlocked.Increment(ref _documentDomDecodeAttempts);
+#endif
+            using var parsed = JsonDocument.Parse(
+                utf8,
+                new JsonDocumentOptions
+                {
+                    MaxDepth = MaximumParsedDepth,
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    AllowTrailingCommas = false,
+                }
+            );
+            ValidateInputJsonScalarsUtf8(schema, parsed.RootElement, utf8.Span);
+            return ReadParsedDocument(schema, parsed.RootElement);
+        }
+        catch (FerruleRuntimeException)
+        {
+            throw;
+        }
+        catch (Exception error)
+            when (error
+                    is JsonException
+                        or FormatException
+                        or InvalidOperationException
+                        or OverflowException
+            )
+        {
+            throw Boundary("JSON input is invalid.", error);
+        }
+    }
+
+    private static FerruleInstance ReadParsedDocument(JsonSchemaNode schema, JsonElement root)
+    {
+        var budget = new NodeBudget();
+        // A non-repeating tuple root is itself the array, not root rows.
+        if (
+            !schema.Repeating
+            && !schema.IsScalar
+            && !schema.JsonAny
+            && schema.JsonTuple is null
+            && root.ValueKind == JsonValueKind.Array
+        )
+        {
+            budget.Visit(0);
+            var length = root.GetArrayLength();
+            if (length == 0)
+            {
+                return FerruleRepeated.Empty;
+            }
+            var rows = new FerruleInstance[length];
+            var index = 0;
+            foreach (var row in root.EnumerateArray())
+            {
+                budget.Visit(1);
+                rows[index++] = ReadSingleNode(schema, row, budget, 1);
+            }
+
+            return FerruleRepeated.FromOwnedItems(rows);
+        }
+
+        return ReadNode(schema, root, budget, 0);
     }
 
     public static FerruleInstance Parse(string schemaJson, string document) =>
@@ -124,28 +202,7 @@ public static partial class FerruleJson
                 }
             );
             ValidateInputJsonScalars(schema, parsed.RootElement);
-            var budget = new NodeBudget();
-            // A non-repeating tuple root is itself the array, not root rows.
-            if (
-                !schema.Repeating
-                && !schema.IsScalar
-                && !schema.JsonAny
-                && schema.JsonTuple is null
-                && parsed.RootElement.ValueKind == JsonValueKind.Array
-            )
-            {
-                budget.Visit(0);
-                var rows = new List<FerruleInstance>();
-                foreach (var row in parsed.RootElement.EnumerateArray())
-                {
-                    budget.Visit(1);
-                    rows.Add(ReadSingleNode(schema, row, budget, 1));
-                }
-
-                return new FerruleRepeated(rows);
-            }
-
-            return ReadNode(schema, parsed.RootElement, budget, 0);
+            return ReadParsedDocument(schema, parsed.RootElement);
         }
         catch (FerruleRuntimeException)
         {
@@ -263,8 +320,11 @@ public static partial class FerruleJson
     {
         ArgumentNullException.ThrowIfNull(schemaJson);
         ArgumentNullException.ThrowIfNull(instance);
-        RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
-        var schema = PreparedSchema(schemaJson, embedded);
+        if (!embedded || !PreparedEmbeddedSchemas.TryGetValue(schemaJson, out var schema))
+        {
+            RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
+            schema = PreparedSchema(schemaJson, embedded);
+        }
         try
         {
             var buffer = new ArrayBufferWriter<byte>();
@@ -273,7 +333,7 @@ public static partial class FerruleJson
                     buffer,
                     new JsonWriterOptions
                     {
-                        Indented = !compact,
+                        Indented = false,
                         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
                         MaxDepth = MaximumDepth,
                         SkipValidation = false,
@@ -1741,16 +1801,23 @@ public static partial class FerruleJson
         if (schema.Repeating)
         {
             RequireKind(element, JsonValueKind.Array, schema.Name, "array");
-            ValidateItemCount(schema, element.GetArrayLength());
+            var length = element.GetArrayLength();
+            ValidateItemCount(schema, length);
             ValidateUniqueInputItems(schema, element, budget);
-            var items = new List<FerruleInstance>();
+            if (length == 0)
+            {
+                ValidateContainsInputItems(schema, element, budget, depth + 1);
+                return FerruleRepeated.Empty;
+            }
+            var items = new FerruleInstance[length];
+            var index = 0;
             foreach (var item in element.EnumerateArray())
             {
-                items.Add(ReadSingleNode(schema, item, budget, depth + 1));
+                items[index++] = ReadSingleNode(schema, item, budget, depth + 1);
             }
             ValidateContainsInputItems(schema, element, budget, depth + 1);
 
-            return new FerruleRepeated(items);
+            return FerruleRepeated.FromOwnedItems(items);
         }
 
         return ReadSingleNode(schema, element, budget, depth);
@@ -1813,7 +1880,7 @@ public static partial class FerruleJson
         }
 
         RequireKind(element, JsonValueKind.Object, schema.Name, "object");
-        var properties = OrderedProperties(element);
+        var properties = OrderedProperties(element, out var propertyIndexes);
         ValidatePropertyCount(schema, properties.Count);
         ValidatePropertyNames(schema, properties, budget);
         ValidateRequired(schema, properties);
@@ -1821,11 +1888,13 @@ public static partial class FerruleJson
         ValidatePatternProperties(schema, properties, budget);
         ValidatePropertyDependencies(schema, properties);
         ValidateAlternatives(schema, properties, budget);
-        var fields = new List<FerruleField>();
+        FerruleGroup result;
         if (schema.Dynamic is { } dynamic)
         {
-            foreach (var property in properties)
+            var fields = new List<FerruleField>(properties.Count + schema.Children.Count);
+            for (var index = 0; index < properties.Count; index++)
             {
+                var property = properties[index];
                 var child = schema.Child(property.Name) ?? dynamic;
                 fields.Add(
                     new FerruleField(
@@ -1835,38 +1904,34 @@ public static partial class FerruleJson
                 );
             }
 
-            foreach (var child in schema.Children)
+            for (var index = 0; index < schema.Children.Count; index++)
             {
-                if (
-                    !properties.Any(property =>
-                        string.Equals(property.Name, child.Name, StringComparison.Ordinal)
-                    )
-                )
+                var child = schema.Children[index];
+                if (!TryFindProperty(properties, propertyIndexes, child.Name, out _))
                 {
                     fields.Add(new FerruleField(child.Name, Missing(child)));
                 }
             }
+            result = FerruleGroup.FromSchemaFields(fields);
         }
         else
         {
-            foreach (var child in schema.Children)
+            var fields = new FerruleField[schema.Children.Count];
+            for (var index = 0; index < schema.Children.Count; index++)
             {
-                var property = properties.Find(candidate =>
-                    string.Equals(candidate.Name, child.Name, StringComparison.Ordinal)
-                );
-                fields.Add(
-                    new FerruleField(
-                        child.Name,
-                        property is null
-                            ? Missing(child)
-                            : ReadNode(child, property.Value, budget, depth + 1)
-                    )
+                var child = schema.Children[index];
+                fields[index] = new FerruleField(
+                    child.Name,
+                    TryFindProperty(properties, propertyIndexes, child.Name, out var property)
+                        ? ReadNode(child, property.Value, budget, depth + 1)
+                        : Missing(child)
                 );
             }
+            result = FerruleGroup.FromOwnedFields(fields, schemaDeclarations: true);
         }
 
         ValidateDependentSchemas(schema, properties, element, budget, depth);
-        return FerruleGroup.FromSchemaFields(fields);
+        return result;
     }
 
     private static FerruleValue ReadScalar(
@@ -1946,23 +2011,39 @@ public static partial class FerruleJson
         bool outputNormalizedNumbers
     )
     {
-        if (TryGetSerdeInt64(element, out var integer))
+        if (
+            element.ValueKind == JsonValueKind.Number
+            && TryParseSerdeNumber(element.GetRawText(), out var parsed)
+        )
         {
-            if (TryExactDouble(integer, out var converted))
+            if (parsed.Kind == SerdeNumberKind.Signed)
             {
-                return FerruleValue.FromDouble(converted);
+                if (TryExactDouble(parsed.SignedValue, out var converted))
+                {
+                    return FerruleValue.FromDouble(converted);
+                }
+
+                throw Shape(name, "number", "integer outside the exact double range");
+            }
+            if (parsed.Kind == SerdeNumberKind.Unsigned)
+            {
+                if (TryExactDouble(parsed.UnsignedValue, out var converted))
+                {
+                    return FerruleValue.FromDouble(converted);
+                }
+
+                throw Shape(name, "number", "integer outside the exact double range");
+            }
+            if (outputNormalizedNumbers)
+            {
+                if (element.TryGetDouble(out var normalized) && double.IsFinite(normalized))
+                {
+                    return FerruleValue.FromDouble(normalized);
+                }
+                throw Shape(name, "finite number", "non-finite number");
             }
 
-            throw Shape(name, "number", "integer outside the exact double range");
-        }
-        if (TryGetSerdeUInt64(element, out var unsignedInteger))
-        {
-            if (TryExactDouble(unsignedInteger, out var converted))
-            {
-                return FerruleValue.FromDouble(converted);
-            }
-
-            throw Shape(name, "number", "integer outside the exact double range");
+            return FerruleValue.FromDouble(parsed.FloatValue);
         }
 
         if (outputNormalizedNumbers)
@@ -1971,18 +2052,8 @@ public static partial class FerruleJson
             {
                 return FerruleValue.FromDouble(normalized);
             }
-            throw Shape(name, "finite number", "non-finite number");
         }
-
-        if (
-            !TryParseSerdeNumber(element.GetRawText(), out var parsed)
-            || parsed.Kind != SerdeNumberKind.Float
-        )
-        {
-            throw Shape(name, "finite number", "non-finite number");
-        }
-
-        return FerruleValue.FromDouble(parsed.FloatValue);
+        throw Shape(name, "finite number", "non-finite number");
     }
 
     private static FerruleInstance Missing(JsonSchemaNode schema)
@@ -3407,25 +3478,92 @@ public static partial class FerruleJson
             _ => false,
         };
 
-    private static List<JsonProperty> OrderedProperties(JsonElement element)
+    private static List<JsonProperty> OrderedProperties(JsonElement element) =>
+        OrderedProperties(element, out _);
+
+    private static List<JsonProperty> OrderedProperties(
+        JsonElement element,
+        out Dictionary<string, int>? indexes
+    )
     {
         var properties = new List<JsonProperty>();
-        var indexes = new Dictionary<string, int>(StringComparer.Ordinal);
+        indexes = null;
         foreach (var property in element.EnumerateObject())
         {
-            var item = new JsonProperty(property.Name, property.Value);
-            if (indexes.TryGetValue(property.Name, out var index))
+            var name = property.Name;
+            var item = new JsonProperty(name, property.Value);
+            if (indexes is not null)
             {
-                properties[index] = item;
+                if (indexes.TryGetValue(name, out var index))
+                {
+                    properties[index] = item;
+                }
+                else
+                {
+                    indexes.Add(name, properties.Count);
+                    properties.Add(item);
+                }
             }
             else
             {
-                indexes.Add(property.Name, properties.Count);
-                properties.Add(item);
+                var found = -1;
+                for (var i = 0; i < properties.Count; i++)
+                {
+                    if (string.Equals(properties[i].Name, name, StringComparison.Ordinal))
+                    {
+                        found = i;
+                        break;
+                    }
+                }
+                if (found >= 0)
+                {
+                    properties[found] = item;
+                }
+                else
+                {
+                    properties.Add(item);
+                    if (properties.Count > 8)
+                    {
+                        indexes = new Dictionary<string, int>(16, StringComparer.Ordinal);
+                        for (var i = 0; i < properties.Count; i++)
+                        {
+                            indexes[properties[i].Name] = i;
+                        }
+                    }
+                }
             }
         }
 
         return properties;
+    }
+
+    private static bool TryFindProperty(
+        List<JsonProperty> properties,
+        Dictionary<string, int>? indexes,
+        string name,
+        out JsonProperty property
+    )
+    {
+        if (indexes is not null)
+        {
+            if (indexes.TryGetValue(name, out var index))
+            {
+                property = properties[index];
+                return true;
+            }
+            property = default!;
+            return false;
+        }
+        for (var i = 0; i < properties.Count; i++)
+        {
+            if (string.Equals(properties[i].Name, name, StringComparison.Ordinal))
+            {
+                property = properties[i];
+                return true;
+            }
+        }
+        property = default!;
+        return false;
     }
 
     private static string[] RequiredStrings(JsonElement element, string name)
@@ -3587,6 +3725,74 @@ public static partial class FerruleJson
             when (error is InvalidOperationException or FormatException or OverflowException)
         {
             throw new JsonException("JSON scalar is invalid.", error);
+        }
+    }
+
+    private static void ValidateUtf8JsonScalars(ReadOnlySpan<byte> utf8)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(
+                utf8,
+                new JsonReaderOptions
+                {
+                    MaxDepth = MaximumParsedDepth,
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    AllowTrailingCommas = false,
+                }
+            );
+            while (reader.Read())
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.String:
+                    case JsonTokenType.PropertyName:
+                        if (reader.HasValueSequence || reader.ValueSpan.IndexOf((byte)'\\') >= 0)
+                        {
+                            _ = reader.GetString();
+                        }
+                        break;
+                    case JsonTokenType.Number:
+                        if (!TryParseSerdeNumberUtf8(reader.ValueSpan, out _))
+                        {
+                            throw new JsonException(
+                                "JSON number is outside the finite number range."
+                            );
+                        }
+                        break;
+                }
+            }
+        }
+        catch (Exception error)
+            when (error is InvalidOperationException or FormatException or OverflowException)
+        {
+            throw new JsonException("JSON scalar is invalid.", error);
+        }
+    }
+
+    private static void ValidateInputJsonScalarsUtf8(
+        JsonSchemaNode schema,
+        JsonElement element,
+        ReadOnlySpan<byte> utf8
+    )
+    {
+        var hasUniqueItems = ContainsJsonUniqueItems(schema);
+        var checkedUniqueItems = hasUniqueItems && ContainsJsonTuple(schema);
+        if (checkedUniqueItems)
+        {
+            ValidateInputRawUniqueItems(schema, element);
+        }
+        try
+        {
+            ValidateUtf8JsonScalars(utf8);
+        }
+        catch (JsonException)
+        {
+            if (hasUniqueItems && !checkedUniqueItems)
+            {
+                ValidateInputRawUniqueItems(schema, element);
+            }
+            throw;
         }
     }
 

@@ -61,10 +61,11 @@ fn reserve<'a>(
         created_nodes: 0,
         created_names: 0,
     };
+    let mut path = Vec::with_capacity(16);
     reservation.node(
         SchemaCursor::root(&profile.schema),
         Some(document),
-        &mut Vec::new(),
+        &mut path,
         0,
         false,
     )?;
@@ -106,6 +107,29 @@ fn charge(
     resource(resource_name, *total, maximum)
 }
 
+fn usize_text_len(mut value: usize) -> usize {
+    let mut len = 0;
+    loop {
+        len += 1;
+        value /= 10;
+        if value == 0 {
+            return len;
+        }
+    }
+}
+
+fn i64_text_len(value: i64) -> usize {
+    let mut len = usize::from(value < 0);
+    let mut magnitude = value.unsigned_abs();
+    loop {
+        len += 1;
+        magnitude /= 10;
+        if magnitude == 0 {
+            return len;
+        }
+    }
+}
+
 impl Reservation<'_> {
     fn add(&mut self, bytes: usize) -> Result<(), X12BoundaryError> {
         charge(
@@ -116,11 +140,11 @@ impl Reservation<'_> {
         )
     }
 
-    fn node(
+    fn node<'s>(
         &mut self,
-        node: SchemaCursor<'_>,
+        node: SchemaCursor<'s>,
         value: Option<&Instance>,
-        path: &mut Vec<String>,
+        path: &mut Vec<&'s str>,
         depth: usize,
         item: bool,
     ) -> Result<(), X12BoundaryError> {
@@ -211,9 +235,10 @@ impl Reservation<'_> {
                     if supplied.is_some() {
                         self.budget.name(&child.name, self.limits.names)?;
                     }
-                    path.push(child.name.clone());
-                    self.node(child_node, supplied, path, depth + 1, false)?;
+                    path.push(child.name.as_str());
+                    let result = self.node(child_node, supplied, path, depth + 1, false);
                     path.pop();
+                    result?;
                 }
                 if let Some(id) = id {
                     self.finish_segment(id);
@@ -224,7 +249,7 @@ impl Reservation<'_> {
         }
     }
 
-    fn bad(&self, path: &[String], reason: &'static str) -> X12BoundaryError {
+    fn bad(&self, path: &[&str], reason: &'static str) -> X12BoundaryError {
         X12BoundaryError::Value {
             path: path.join("/"),
             reason,
@@ -251,9 +276,9 @@ impl Reservation<'_> {
         match (id, index) {
             (Some("GS"), 3) => 8,
             (Some("GS"), 4) => 6,
-            (Some("GS"), 5) => self.groups.to_string().len(),
+            (Some("GS"), 5) => usize_text_len(self.groups),
             (Some("ST"), 0) => 3,
-            (Some("ST"), 1) => self.transactions.to_string().len().max(4),
+            (Some("ST"), 1) => usize_text_len(self.transactions).max(4),
             (Some("SE" | "GE" | "IEA"), _) => 9,
             _ => 0,
         }
@@ -263,7 +288,7 @@ impl Reservation<'_> {
         &mut self,
         schema: &SchemaNode,
         value: Option<&Value>,
-        path: &[String],
+        path: &[&str],
         minimum: usize,
     ) -> Result<usize, X12BoundaryError> {
         if let Some(Value::String(text)) = value {
@@ -283,40 +308,11 @@ impl Reservation<'_> {
         let mut length = schema.fixed.as_ref().map_or(0, String::len);
         if !missing {
             let value = value.expect("nonmissing scalar");
-            let lexical = self
-                .profile
-                .lexical
-                .iter()
-                .find(|format| format.path() == path);
             let formatted;
-            let value = if let Some(format) = lexical {
-                // Reuse the native lexical primitive on one bounded temporary
-                // scalar. Its tiny temporary names/config path are charged too.
-                self.budget.name("v", self.limits.names)?;
-                self.budget.name("v", self.limits.names)?;
-                let mut temporary =
-                    Instance::Group(vec![("v".into(), Instance::Scalar(value.clone()))].into());
-                let selected = EdiLexicalFormat::new(vec!["v".into()], format.kind())
-                    .ok_or_else(|| descriptor("invalid lexical format"))?;
-                format_edi::apply_output_lexical_formats(&mut temporary, &[selected]).map_err(
-                    |error| match error {
-                        format_edi::EdiFormatError::LexicalFormatValue {
-                            value, reason, ..
-                        } => X12BoundaryError::Native(
-                            format_edi::EdiFormatError::LexicalFormatValue {
-                                path: path.join("/"),
-                                value,
-                                reason,
-                            },
-                        ),
-                        other => X12BoundaryError::Native(other),
-                    },
-                )?;
-                formatted = temporary;
-                formatted
-                    .field("v")
-                    .and_then(Instance::as_scalar)
-                    .ok_or_else(|| descriptor("native scalar formatting changed shape"))?
+            let value = if let Some(&kind) = self.profile.lexical_trie.get(path) {
+                formatted = format_edi::format_output_lexical_scalar(value, kind, path)
+                    .map_err(X12BoundaryError::Native)?;
+                &formatted
             } else {
                 value
             };
@@ -324,10 +320,7 @@ impl Reservation<'_> {
                 Value::String(text) => match schema.kind {
                     SchemaKind::Scalar {
                         ty: ir::ScalarType::Int,
-                    } => text
-                        .trim()
-                        .parse::<i64>()
-                        .map_or(text.len(), |n| n.to_string().len()),
+                    } => text.trim().parse::<i64>().map_or(text.len(), i64_text_len),
                     SchemaKind::Scalar {
                         ty: ir::ScalarType::Float,
                     } => text
@@ -336,9 +329,15 @@ impl Reservation<'_> {
                         .map_or(text.len(), |n| n.to_string().len()),
                     _ => text.len(),
                 },
-                Value::Int(n) => n.to_string().len(),
+                Value::Int(n) => i64_text_len(*n),
                 Value::Float(n) => n.to_string().len(),
-                Value::Bool(n) => n.to_string().len(),
+                Value::Bool(n) => {
+                    if *n {
+                        4
+                    } else {
+                        5
+                    }
+                }
                 _ => 0,
             };
             length = length.max(size);
@@ -351,9 +350,9 @@ impl Reservation<'_> {
     fn begin_segment(&mut self, id: &str) {
         match id {
             "ISA" => self.interchange_groups = 0,
-            "GS" => self.group = Some((0, self.groups.to_string().len())),
+            "GS" => self.group = Some((0, usize_text_len(self.groups))),
             "ST" => {
-                self.transaction = Some((self.segments, self.transactions.to_string().len().max(4)))
+                self.transaction = Some((self.segments, usize_text_len(self.transactions).max(4)))
             }
             _ => {}
         }
@@ -379,7 +378,7 @@ impl Reservation<'_> {
     fn created_trailer(
         &mut self,
         node: SchemaCursor<'_>,
-        path: &[String],
+        path: &[&str],
         depth: usize,
     ) -> Result<(), X12BoundaryError> {
         let id = node
@@ -416,9 +415,7 @@ impl Reservation<'_> {
             self.limits.names,
         )?;
         charge(&mut self.created_nodes, 3, "x12_nodes", MAX_X12_NODES)?;
-        let bytes = count
-            .to_string()
-            .len()
+        let bytes = usize_text_len(count)
             .checked_add(control)
             .ok_or_else(|| self.bad(path, "completion text overflow"))?;
         charge(

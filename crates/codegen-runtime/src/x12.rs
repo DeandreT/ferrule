@@ -5,14 +5,14 @@
 //! reader/writer from losing undeclared data or accepting invalid envelope owners.
 //! All operations are eager; document/traversal ceilings are not an RSS bound.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
 use ir::{Instance, SchemaKind, SchemaNode, Value};
 use mapping::{
-    EdiImpliedDecimal, EdiLexicalFormat, EdiValueConstraint, X12Autocomplete,
+    EdiImpliedDecimal, EdiLexicalFormat, EdiLexicalKind, EdiValueConstraint, X12Autocomplete,
     X12DescriptorEnvelope, X12DescriptorSeparators, X12DescriptorView,
 };
 
@@ -140,6 +140,45 @@ enum EnvelopeProfile {
     RepeatingEnvelope,
 }
 
+struct PathTrie<V> {
+    value: Option<V>,
+    children: BTreeMap<String, PathTrie<V>>,
+}
+
+impl<V> Default for PathTrie<V> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            children: BTreeMap::new(),
+        }
+    }
+}
+
+impl<V> PathTrie<V> {
+    fn is_empty(&self) -> bool {
+        self.value.is_none() && self.children.is_empty()
+    }
+
+    fn insert(&mut self, path: &[String], value: V) -> Option<V> {
+        let mut node = self;
+        for segment in path {
+            node = node.children.entry(segment.clone()).or_default();
+        }
+        node.value.replace(value)
+    }
+
+    fn get(&self, path: &[&str]) -> Option<&V> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut node = self;
+        for segment in path {
+            node = node.children.get(*segment)?;
+        }
+        node.value.as_ref()
+    }
+}
+
 struct Profile {
     schema: SchemaNode,
     version: &'static str,
@@ -148,7 +187,10 @@ struct Profile {
     lenient: bool,
     implied: Vec<EdiImpliedDecimal>,
     lexical: Vec<EdiLexicalFormat>,
-    constraints: BTreeMap<Vec<String>, EdiValueConstraint>,
+    lexical_trie: PathTrie<EdiLexicalKind>,
+    constraints: PathTrie<EdiValueConstraint>,
+    declared_ids: BTreeSet<String>,
+    st_width: Option<usize>,
     autocomplete: Option<X12Autocomplete>,
     line_ending: mapping::X12SegmentLineEnding,
 }
@@ -168,7 +210,7 @@ fn descriptor(message: impl Into<String>) -> X12BoundaryError {
 }
 
 impl Profile {
-    fn is_acknowledgment(&self, path: &[String]) -> bool {
+    fn is_acknowledgment(&self, path: &[&str]) -> bool {
         if self.envelope != EnvelopeProfile::RepeatingEnvelope || !(3..=4).contains(&path.len()) {
             return false;
         }
@@ -193,7 +235,7 @@ impl Profile {
             message
         };
         children(owner).last().is_some_and(|branch| {
-            branch.name.starts_with("ParserErrors_") && path.last() == Some(&branch.name)
+            branch.name.starts_with("ParserErrors_") && path.last() == Some(&branch.name.as_str())
         })
     }
     fn parse(text: &str) -> Result<Self, X12BoundaryError> {
@@ -237,14 +279,16 @@ impl Profile {
             .autocomplete()
             .map_err(|e| descriptor(e.to_string()))?;
         let constraints = value.constraints().map_err(|e| descriptor(e.to_string()))?;
-        let mut indexed = BTreeMap::new();
+        let mut indexed = PathTrie::default();
         for constraint in constraints {
-            if indexed
-                .insert(constraint.path().to_vec(), constraint)
-                .is_some()
-            {
+            let path = constraint.path().to_vec();
+            if indexed.insert(&path, constraint).is_some() {
                 return Err(descriptor("duplicate constraint"));
             }
+        }
+        let mut lexical_trie = PathTrie::default();
+        for format in &lexical {
+            lexical_trie.insert(format.path(), format.kind());
         }
         let mut pending = vec![(&schema, 0)];
         let mut count = 0;
@@ -258,6 +302,15 @@ impl Profile {
             }
         }
         validate_native_schema(SchemaCursor::root(&schema))?;
+        let declared_ids: BTreeSet<String> = SchemaCursor::root(&schema)
+            .segments()
+            .filter_map(SchemaCursor::segment_id)
+            .map(str::to_owned)
+            .collect();
+        let st_width = SchemaCursor::root(&schema)
+            .segments()
+            .find(|node| node.segment_id() == Some("ST"))
+            .map(|node| children(node.schema()).len());
         let syntax = wire::Syntax::selected(
             value.separators().map_err(|e| descriptor(e.to_string()))?,
             version,
@@ -281,7 +334,10 @@ impl Profile {
             lenient,
             implied,
             lexical,
+            lexical_trie,
             constraints: indexed,
+            declared_ids,
+            st_width,
             autocomplete,
             line_ending,
         })

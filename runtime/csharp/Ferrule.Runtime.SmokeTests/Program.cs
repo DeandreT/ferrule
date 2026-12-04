@@ -94,6 +94,7 @@ internal static partial class Program
             ("X12 schema and value refusals", X12SchemaAndValueRefusals),
             ("X12 shared loop instance budget", X12SharedLoopInstanceBudget),
             ("X12 output byte preflight", X12OutputBytePreflight),
+            ("runtime optimization edge cases", RuntimeOptimizationEdgeCases),
             ("EDI source exact lexical constraints", EdiSourceLexicalConstraints),
             ("EDI source projected family decoding", EdiSourceProjectionAndFamilies),
             ("EDI X12 ISA11 version boundary", EdiX12Isa11VersionBoundary),

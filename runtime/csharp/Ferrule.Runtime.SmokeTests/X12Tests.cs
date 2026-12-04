@@ -632,4 +632,216 @@ internal static partial class Program
                 "The finite X12 refusal fixture materialized a large output buffer."
             );
     }
+
+    private static void RuntimeOptimizationEdgeCases()
+    {
+        // Unboxed FerruleValue primitive round-trips, equality, and mismatch errors.
+        Equal(true, FerruleValue.FromBoolean(true).BooleanValue);
+        Equal(false, FerruleValue.FromBoolean(false).BooleanValue);
+        Equal(long.MinValue, FerruleValue.FromInt64(long.MinValue).Int64Value);
+        Equal(long.MaxValue, FerruleValue.FromInt64(long.MaxValue).Int64Value);
+        Equal(true, FerruleValue.FromDouble(-0.0) == FerruleValue.FromDouble(0.0));
+        Equal(false, FerruleValue.FromDouble(double.NaN) == FerruleValue.FromDouble(double.NaN));
+        Equal(
+            FerruleValue.FromDouble(-0.0).GetHashCode(),
+            FerruleValue.FromDouble(0.0).GetHashCode()
+        );
+        Error(FerruleRuntimeError.ValueKindMismatch, () =>
+            _ = FerruleValue.FromInt64(1).DoubleValue
+        );
+        Error(FerruleRuntimeError.ValueKindMismatch, () =>
+            _ = FerruleValue.FromBoolean(true).Int64Value
+        );
+
+        // Small (<=12) and large (>12) FerruleGroup duplicate rules and schema-field first-slot lookup.
+        Error(FerruleRuntimeError.DuplicateField, () =>
+            _ = new FerruleGroup([
+                Field("A", Scalar(FerruleValue.FromInt64(1))),
+                Field("B", Scalar(FerruleValue.FromInt64(2))),
+                Field("A", Scalar(FerruleValue.FromInt64(3))),
+            ])
+        );
+        var largeFields = Enumerable
+            .Range(0, 15)
+            .Select(i => Field($"F{i}", Scalar(FerruleValue.FromInt64(i))))
+            .ToList();
+        var largeGroup = new FerruleGroup(largeFields);
+        Equal(
+            true,
+            largeGroup.TryGetField("F14", out var f14)
+                && ((FerruleScalar)f14).Value.Int64Value == 14
+        );
+        largeFields.Add(Field("F0", Scalar(FerruleValue.FromInt64(99))));
+        Error(FerruleRuntimeError.DuplicateField, () => _ = new FerruleGroup(largeFields));
+        var dupSchemaSmall = FerruleGroup.FromSchemaFields([
+            Field("X", Scalar(FerruleValue.FromInt64(10))),
+            Field("X", Scalar(FerruleValue.FromInt64(20))),
+        ]);
+        Equal(
+            true,
+            dupSchemaSmall.TryGetField("X", out var firstSmall)
+                && ((FerruleScalar)firstSmall).Value.Int64Value == 10
+        );
+        var emptyGroup = new FerruleGroup([]);
+        Equal(0, emptyGroup.Fields.Count);
+        Equal(false, emptyGroup.TryGetField("Missing", out _));
+        try
+        {
+            emptyGroup.TryGetField(null!, out _);
+            throw new InvalidOperationException("Expected ArgumentNullException for null key.");
+        }
+        catch (ArgumentNullException) { }
+
+        // JSON UTF-8 byte route: BOM, lone surrogate escape refusal, >8 property duplicate last-wins.
+        var jsonSchema = new JsonObject
+        {
+            ["name"] = "Obj",
+            ["kind"] = new JsonObject
+            {
+                ["kind"] = "group",
+                ["children"] = new JsonArray(
+                    Enumerable
+                        .Range(0, 10)
+                        .Select(i =>
+                            (JsonNode)X12ScalarSchema($"k{i}", i == 9 ? "float" : "string")
+                        )
+                        .ToArray()
+                ),
+            },
+        }.ToJsonString();
+        var bomPayload = Encoding
+            .UTF8.GetPreamble()
+            .Concat(
+                Encoding.UTF8.GetBytes(
+                    "{\"k0\":\"a\",\"k1\":\"b\",\"k2\":\"c\",\"k3\":\"d\",\"k4\":\"e\",\"k5\":\"f\",\"k6\":\"g\",\"k7\":\"h\",\"k8\":\"i\",\"k9\":1.5,\"k0\":\"z\"}"
+                )
+            )
+            .ToArray();
+        var parsedJson = (FerruleGroup)FerruleJson.ParseEmbeddedBytes(jsonSchema, bomPayload);
+        Equal(
+            true,
+            parsedJson.TryGetField("k0", out var k0) && ((FerruleScalar)k0).Value.StringValue == "z"
+        );
+        Equal(
+            true,
+            parsedJson.TryGetField("k9", out var k9) && ((FerruleScalar)k9).Value.DoubleValue == 1.5
+        );
+        Error(FerruleRuntimeError.JsonBoundary, () =>
+            FerruleJson.ParseEmbeddedBytes(
+                jsonSchema,
+                Encoding.UTF8.GetBytes("{\"k0\":\"\\uD800\"}")
+            )
+        );
+        Error(FerruleRuntimeError.JsonBoundary, () =>
+            FerruleJson.ParseEmbeddedBytes(jsonSchema, Encoding.UTF8.GetBytes("{\"k9\":1e400}"))
+        );
+
+        // X12 lexical + autocomplete copy-on-write leaves caller instance unchanged and reports errors.
+        var qtySeg = X12GroupSchema(
+            "QTY",
+            X12ScalarSchema("QTY01"),
+            X12ScalarSchema("QTY02", "int")
+        );
+        qtySeg["repeating"] = true;
+        var dtmSeg = X12GroupSchema("DTM", X12ScalarSchema("DTM01"), X12ScalarSchema("DTM02"));
+        dtmSeg["repeating"] = true;
+        var root = X12RootSchema(dtmSeg, qtySeg);
+        var desc = new JsonObject
+        {
+            ["version"] = "004010",
+            ["schema"] = root.ToJsonString(),
+            ["separators"] = null,
+            ["constraints"] = new JsonArray(),
+            ["lexical_formats"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["path"] = new JsonArray("DTM", "DTM02"),
+                    ["kind"] = "compact_date8",
+                },
+                new JsonObject
+                {
+                    ["path"] = new JsonArray("QTY", "QTY02"),
+                    ["kind"] = new JsonObject
+                    {
+                        ["decimal"] = new JsonObject { ["max_chars"] = 6 },
+                    },
+                },
+            },
+            ["autocomplete"] = new JsonObject
+            {
+                ["request_acknowledgement"] = false,
+                ["transaction_set"] = "846",
+            },
+        }.ToJsonString();
+        var ctx = new FerruleExecutionContext("test.mfd", "test.mfd", "2026-12-03T08:15:30Z");
+        var doc = Group(
+            Field(
+                "ISA",
+                Group(
+                    Field("ISA06", Scalar(Text("SENDER"))),
+                    Field("ISA08", Scalar(Text("RECEIVER"))),
+                    Field("ISA11", Scalar(Text("U"))),
+                    Field("ISA12", Scalar(Text("00401"))),
+                    Field("ISA16", Scalar(Text(":")))
+                )
+            ),
+            Field(
+                "GS",
+                Group(
+                    Field("GS01", Scalar(Text("IB"))),
+                    Field("GS02", Scalar(Text("SENDER"))),
+                    Field("GS03", Scalar(Text("RECEIVER"))),
+                    Field("GS07", Scalar(Text("X"))),
+                    Field("GS08", Scalar(Text("004010")))
+                )
+            ),
+            Field("ST", Group()),
+            Field(
+                "DTM",
+                new FerruleRepeated([
+                    Group(
+                        Field("DTM01", Scalar(Text("036"))),
+                        Field("DTM02", Scalar(Text("2026-12-03")))
+                    ),
+                ])
+            ),
+            Field(
+                "QTY",
+                new FerruleRepeated([
+                    Group(
+                        Field("QTY01", Scalar(Text("33"))),
+                        Field("QTY02", Scalar(FerruleValue.FromInt64(42)))
+                    ),
+                ])
+            )
+        );
+        var wire = FerruleX12.SerializeEmbedded(desc, doc, ctx);
+        Equal(true, wire.Contains("DTM*036*20261203~\n", StringComparison.Ordinal));
+        Equal(true, wire.Contains("QTY*33*42~\n", StringComparison.Ordinal));
+        Equal(true, wire.Contains("SE*4*0001~\n", StringComparison.Ordinal));
+        // Input instance was not mutated by lexical formatting or trailer completion.
+        Equal(false, doc.TryGetField("SE", out _));
+        var dtmOut = (FerruleGroup)((FerruleRepeated)doc.Fields[3].Value).Items[0];
+        Equal(
+            true,
+            dtmOut.TryGetField("DTM02", out var origDate)
+                && ((FerruleScalar)origDate).Value.StringValue == "2026-12-03"
+        );
+        // Invalid lexical value still throws Value error with exact path.
+        var badDoc = X12Replace(
+            doc,
+            "QTY",
+            new FerruleRepeated([
+                Group(
+                    Field("QTY01", Scalar(Text("33"))),
+                    Field("QTY02", Scalar(FerruleValue.FromInt64(1234567)))
+                ),
+            ])
+        );
+        var err = X12Error(FerruleX12Error.Value, () =>
+            FerruleX12.SerializeEmbedded(desc, badDoc, ctx)
+        );
+        Equal("QTY/QTY02", err.FieldPath);
+    }
 }

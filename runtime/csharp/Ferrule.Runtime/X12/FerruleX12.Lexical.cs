@@ -10,15 +10,14 @@ public static partial class FerruleX12
         byte minimum,
         byte maximum,
         byte characters
-    ) => FormatLexical(value, new LexicalFormat(kind, minimum, maximum, characters), []);
+    ) => FormatLexical(value, new LexicalFormat(kind, minimum, maximum, characters), null);
 
-    private static bool HasOutputLexical(Node node) =>
-        node.Lexical is not null || node.Children.Any(HasOutputLexical);
+    private static bool HasOutputLexical(Node node) => node.HasLexicalSubtree;
 
     private static FerruleInstance FormatOutputView(
         Node node,
         FerruleInstance instance,
-        string[] path,
+        List<PathEntry> path,
         Budget budget,
         int depth
     )
@@ -39,22 +38,32 @@ public static partial class FerruleX12
                 "X12 field"
             );
             FerruleValue formatted = FormatLexical(value, node.Lexical, path);
-            return new FerruleScalar(formatted);
+            return formatted.Equals(value) ? instance : new FerruleScalar(formatted);
         }
         if (instance is not FerruleGroup group)
             return instance;
-        var fields = new List<FerruleField>();
-        foreach (FerruleField field in group.Fields)
+        IReadOnlyList<FerruleField> groupFields = group.Fields;
+        if (!node.HasLexicalSubtree && node.CachedSegmentId is not null && !node.HasRepeatingChild)
         {
-            Node? child = node.Children.FirstOrDefault(candidate => candidate.Name == field.Name);
+            for (int index = 0; index < groupFields.Count; index++)
+                budget.Visit(depth + 1);
+            return instance;
+        }
+        FerruleField[]? updatedFields = null;
+        for (int fieldIndex = 0; fieldIndex < groupFields.Count; fieldIndex++)
+        {
+            FerruleField field = groupFields[fieldIndex];
+            Node? child = node.TryFindChild(field.Name);
             if (child is null)
             {
                 budget.Visit(depth + 1);
-                fields.Add(field);
+                if (updatedFields is not null)
+                    updatedFields[fieldIndex] = field;
                 continue;
             }
-            string[] childPath = [.. path, child.Name];
+            path.Add(new(child.Name));
             FerruleInstance value = field.Value;
+            FerruleInstance formattedValue;
             if (child.Repeating && value is FerruleRepeated or FerruleMappedSequence)
             {
                 IReadOnlyList<FerruleInstance> items = value is FerruleRepeated repeated
@@ -62,28 +71,67 @@ public static partial class FerruleX12
                     : ((FerruleMappedSequence)value).Items;
                 if (items.Count > MaximumLoopInstances)
                     throw Limit("X12 output loop instance limit exceeded.");
-                var formatted = new List<FerruleInstance>();
-                foreach (FerruleInstance item in items)
+                FerruleInstance[]? formattedItems = null;
+                for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
                     budget.Loop();
-                    formatted.Add(FormatOutputView(child, item, childPath, budget, depth + 1));
+                    FerruleInstance item = items[itemIndex];
+                    FerruleInstance formattedItem = FormatOutputView(
+                        child,
+                        item,
+                        path,
+                        budget,
+                        depth + 1
+                    );
+                    if (formattedItems is not null)
+                        formattedItems[itemIndex] = formattedItem;
+                    else if (!ReferenceEquals(formattedItem, item))
+                    {
+                        formattedItems = new FerruleInstance[items.Count];
+                        for (int copyIndex = 0; copyIndex < itemIndex; copyIndex++)
+                            formattedItems[copyIndex] = items[copyIndex];
+                        formattedItems[itemIndex] = formattedItem;
+                    }
                 }
-                value =
-                    value is FerruleRepeated
-                        ? new FerruleRepeated(formatted)
-                        : new FerruleMappedSequence(formatted);
+                formattedValue =
+                    formattedItems is null ? value
+                    : value is FerruleRepeated ? FerruleRepeated.FromOwnedItems(formattedItems)
+                    : new FerruleMappedSequence(formattedItems);
             }
             else
-                value = FormatOutputView(child, value, childPath, budget, depth + 1);
-            fields.Add(new FerruleField(field.Name, value));
+                formattedValue = FormatOutputView(child, value, path, budget, depth + 1);
+            path.RemoveAt(path.Count - 1);
+            if (updatedFields is not null)
+                updatedFields[fieldIndex] = ReferenceEquals(formattedValue, value)
+                    ? field
+                    : new FerruleField(field.Name, formattedValue);
+            else if (!ReferenceEquals(formattedValue, value))
+            {
+                updatedFields = new FerruleField[groupFields.Count];
+                for (int copyIndex = 0; copyIndex < fieldIndex; copyIndex++)
+                    updatedFields[copyIndex] = groupFields[copyIndex];
+                updatedFields[fieldIndex] = new FerruleField(field.Name, formattedValue);
+            }
         }
-        return group.CloneFields(fields);
+        return updatedFields is null ? instance : group.CloneOwnedFields(updatedFields);
+    }
+
+    private static int Int64TextLength(long value)
+    {
+        int length = value < 0 ? 1 : 0;
+        ulong magnitude = value < 0 ? unchecked((ulong)(-value)) : (ulong)value;
+        do
+        {
+            length++;
+            magnitude /= 10;
+        } while (magnitude != 0);
+        return length;
     }
 
     private static FerruleValue FormatLexical(
         FerruleValue value,
         LexicalFormat format,
-        string[] path
+        List<PathEntry>? path
     )
     {
         if (format.Kind == "decimal")
@@ -103,7 +151,9 @@ public static partial class FerruleX12
                 )
                     throw LexicalFailure(path);
                 if (text.Length <= format.MaximumChars)
-                    return FerruleValue.FromString(text);
+                    return ReferenceEquals(text, value.StringValue)
+                        ? value
+                        : FerruleValue.FromString(text);
                 if (FerruleValueMaps.RustFloatText(number) != text)
                     throw LexicalFailure(path);
                 text = FerruleValueMaps.RustFloatText(
@@ -115,10 +165,7 @@ public static partial class FerruleX12
             }
             if (value.Kind == FerruleValueKind.Int64)
             {
-                if (
-                    value.Int64Value.ToString(CultureInfo.InvariantCulture).Length
-                    > format.MaximumChars
-                )
+                if (Int64TextLength(value.Int64Value) > format.MaximumChars)
                     throw LexicalFailure(path);
                 return value;
             }
@@ -143,14 +190,14 @@ public static partial class FerruleX12
         };
         if (output is null)
             throw LexicalFailure(path);
-        return FerruleValue.FromString(output);
+        return ReferenceEquals(output, value.StringValue) ? value : FerruleValue.FromString(output);
     }
 
-    private static FerruleX12Exception LexicalFailure(string[] path) =>
+    private static FerruleX12Exception LexicalFailure(List<PathEntry>? path) =>
         Failure(
             FerruleX12Error.Value,
             "X12 lexical value cannot be formatted.",
-            path: string.Join('/', path)
+            path: path is null ? "" : FormatPath(path)
         );
 
     private static bool PlainDecimal(string value)
@@ -167,7 +214,7 @@ public static partial class FerruleX12
             && value.AsSpan(dot + 1).IndexOfAnyExceptInRange('0', '9') < 0;
     }
 
-    private static double CanonicalDecimal(double number, int maximumChars, string[] path)
+    private static double CanonicalDecimal(double number, int maximumChars, List<PathEntry>? path)
     {
         if (!double.IsFinite(number))
             throw LexicalFailure(path);
@@ -195,26 +242,37 @@ public static partial class FerruleX12
         throw LexicalFailure(path);
     }
 
-    private static bool Digits(string value) => value.Length > 0 && value.All(char.IsAsciiDigit);
+    private static bool Digits(string value) =>
+        value.Length > 0 && value.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
+
+    private static bool Digits(ReadOnlySpan<char> value) =>
+        value.Length > 0 && value.IndexOfAnyExceptInRange('0', '9') < 0;
+
+    private static int ParseTwoDigits(ReadOnlySpan<char> span) =>
+        (span[0] - '0') * 10 + (span[1] - '0');
+
+    private static int ParseFourDigits(ReadOnlySpan<char> span) =>
+        (span[0] - '0') * 1000 + (span[1] - '0') * 100 + (span[2] - '0') * 10 + (span[3] - '0');
 
     private static string? CompactDate(string value, bool shortDate)
     {
         int width = shortDate ? 6 : 8;
-        if (value.Length == width && Digits(value))
+        ReadOnlySpan<char> span = value.AsSpan();
+        if (span.Length == width && Digits(span))
             return value;
         if (
-            value.Length < 10
-            || value[4] != '-'
-            || value[7] != '-'
-            || !Digits(value[..4])
-            || !Digits(value[5..7])
-            || !Digits(value[8..10])
-            || !ValidTimezone(value[10..])
+            span.Length < 10
+            || span[4] != '-'
+            || span[7] != '-'
+            || !Digits(span[..4])
+            || !Digits(span.Slice(5, 2))
+            || !Digits(span.Slice(8, 2))
+            || !ValidTimezone(span[10..])
         )
             return null;
-        int year = int.Parse(value[..4], CultureInfo.InvariantCulture);
-        int month = int.Parse(value[5..7], CultureInfo.InvariantCulture);
-        int day = int.Parse(value[8..10], CultureInfo.InvariantCulture);
+        int year = ParseFourDigits(span[..4]);
+        int month = ParseTwoDigits(span.Slice(5, 2));
+        int day = ParseTwoDigits(span.Slice(8, 2));
         bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
         int maximumDay = month switch
         {
@@ -225,83 +283,147 @@ public static partial class FerruleX12
         };
         if (day < 1 || day > maximumDay)
             return null;
-        return value[(shortDate ? 2 : 0)..4] + value[5..7] + value[8..10];
+        return string.Create(width, (value, shortDate), static (destination, state) =>
+        {
+            ReadOnlySpan<char> source = state.value.AsSpan();
+            if (state.shortDate)
+            {
+                destination[0] = source[2];
+                destination[1] = source[3];
+                destination[2] = source[5];
+                destination[3] = source[6];
+                destination[4] = source[8];
+                destination[5] = source[9];
+            }
+            else
+            {
+                destination[0] = source[0];
+                destination[1] = source[1];
+                destination[2] = source[2];
+                destination[3] = source[3];
+                destination[4] = source[5];
+                destination[5] = source[6];
+                destination[6] = source[8];
+                destination[7] = source[9];
+            }
+        });
     }
 
     private static string? CompactTime(string value, int minimum, int maximum)
     {
-        if (value.Length >= minimum && value.Length <= maximum && Digits(value))
-            return ValidCompactClock(value) ? value : null;
+        ReadOnlySpan<char> span = value.AsSpan();
+        if (span.Length >= minimum && span.Length <= maximum && Digits(span))
+            return ValidCompactClock(span) ? value : null;
         if (
-            value.Length < 5
-            || value[2] != ':'
-            || !Digits(value[..2])
-            || !Digits(value[3..5])
-            || int.Parse(value[..2], CultureInfo.InvariantCulture) > 23
-            || int.Parse(value[3..5], CultureInfo.InvariantCulture) > 59
+            span.Length < 5
+            || span[2] != ':'
+            || !Digits(span[..2])
+            || !Digits(span.Slice(3, 2))
+            || ParseTwoDigits(span[..2]) > 23
+            || ParseTwoDigits(span.Slice(3, 2)) > 59
         )
             return null;
         int cursor = 5;
-        string second = "00";
-        if (cursor < value.Length && value[cursor] == ':')
+        int secondStart = -1;
+        if (cursor < span.Length && span[cursor] == ':')
         {
-            if (value.Length < cursor + 3 || !Digits(value[(cursor + 1)..(cursor + 3)]))
+            if (span.Length < cursor + 3 || !Digits(span.Slice(cursor + 1, 2)))
                 return null;
-            second = value[(cursor + 1)..(cursor + 3)];
+            secondStart = cursor + 1;
+            if (ParseTwoDigits(span.Slice(secondStart, 2)) > 59)
+                return null;
             cursor += 3;
         }
-        if (int.Parse(second, CultureInfo.InvariantCulture) > 59)
-            return null;
         int fractionStart = cursor;
-        bool fractional = cursor < value.Length && value[cursor] == '.';
+        bool fractional = cursor < span.Length && span[cursor] == '.';
         if (fractional)
         {
             fractionStart = ++cursor;
-            while (cursor < value.Length && char.IsAsciiDigit(value[cursor]))
+            while (cursor < span.Length && char.IsAsciiDigit(span[cursor]))
                 cursor++;
         }
-        if (!ValidTimezone(value[cursor..]))
+        if (!ValidTimezone(span[cursor..]))
             return null;
-        string fraction = fractional ? value[fractionStart..cursor] : "";
-        string compact = value[..2] + value[3..5] + second;
+        ReadOnlySpan<char> fraction = fractional ? span[fractionStart..cursor] : [];
+        ReadOnlySpan<char> secondSpan = secondStart >= 0 ? span.Slice(secondStart, 2) : "00";
+        int baseLen;
+        int retained = 0;
         if (maximum == 4)
         {
-            if (second != "00" || fraction.Any(character => character != '0'))
+            if (
+                (secondSpan[0] != '0' || secondSpan[1] != '0')
+                || fraction.IndexOfAnyExcept('0') >= 0
+            )
                 return null;
-            compact = compact[..4];
+            baseLen = 4;
         }
         else
         {
-            int retained = Math.Min(fraction.Length, Math.Max(0, maximum - 6));
-            if (fraction[retained..].Any(character => character != '0'))
+            retained = Math.Min(fraction.Length, Math.Max(0, maximum - 6));
+            if (fraction[retained..].IndexOfAnyExcept('0') >= 0)
                 return null;
-            compact += fraction[..retained];
+            baseLen = 6 + retained;
         }
-        compact = compact.PadRight(minimum, '0');
-        return compact.Length <= maximum ? compact : null;
+        int finalLen = Math.Max(baseLen, minimum);
+        if (finalLen > maximum)
+            return null;
+        return string.Create(
+            finalLen,
+            (value, secondStart, fractionStart, retained, maximum),
+            static (destination, state) =>
+            {
+                ReadOnlySpan<char> source = state.value.AsSpan();
+                destination[0] = source[0];
+                destination[1] = source[1];
+                destination[2] = source[3];
+                destination[3] = source[4];
+                int pos = 4;
+                if (state.maximum != 4)
+                {
+                    if (state.secondStart >= 0)
+                    {
+                        destination[4] = source[state.secondStart];
+                        destination[5] = source[state.secondStart + 1];
+                    }
+                    else
+                    {
+                        destination[4] = '0';
+                        destination[5] = '0';
+                    }
+                    pos = 6;
+                    if (state.retained > 0)
+                    {
+                        source.Slice(state.fractionStart, state.retained).CopyTo(destination[6..]);
+                        pos += state.retained;
+                    }
+                }
+                while (pos < destination.Length)
+                    destination[pos++] = '0';
+            }
+        );
     }
 
-    private static bool ValidCompactClock(string value) =>
+    private static bool ValidCompactClock(ReadOnlySpan<char> value) =>
         value.Length >= 4
         && Digits(value)
-        && int.Parse(value[..2], CultureInfo.InvariantCulture) <= 23
-        && int.Parse(value[2..4], CultureInfo.InvariantCulture) <= 59
-        && (value.Length < 6 || int.Parse(value[4..6], CultureInfo.InvariantCulture) <= 59);
+        && ParseTwoDigits(value[..2]) <= 23
+        && ParseTwoDigits(value.Slice(2, 2)) <= 59
+        && (value.Length < 6 || ParseTwoDigits(value.Slice(4, 2)) <= 59);
 
-    private static bool ValidTimezone(string value)
+    private static bool ValidTimezone(ReadOnlySpan<char> value)
     {
-        if (value.Length == 0 || value == "Z")
+        if (value.Length == 0 || value.Length == 1 && value[0] == 'Z')
             return true;
         if (
             value.Length != 6
             || value[0] is not ('+' or '-')
             || value[3] != ':'
-            || !Digits(value[1..3])
-            || !Digits(value[4..6])
+            || !Digits(value.Slice(1, 2))
+            || !Digits(value.Slice(4, 2))
         )
             return false;
-        int hour = int.Parse(value[1..3], CultureInfo.InvariantCulture);
-        int minute = int.Parse(value[4..6], CultureInfo.InvariantCulture);
+        int hour = ParseTwoDigits(value.Slice(1, 2));
+        int minute = ParseTwoDigits(value.Slice(4, 2));
         return hour <= 14 && minute <= 59 && (hour != 14 || minute == 0);
     }
 }

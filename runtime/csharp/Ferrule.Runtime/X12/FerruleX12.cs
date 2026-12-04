@@ -42,18 +42,16 @@ public static partial class FerruleX12
         RequireUtf8(document, MaximumDocumentBytes, "X12 input");
         Profile profile = PreparedProfile(descriptor, input: true);
         Syntax syntax = DiscoverSyntax(document, profile);
-        List<Segment> segments = Tokenize(
-            document,
-            syntax,
-            new HashSet<string>(
+        HashSet<string> repeatingIds = profile.RepeatingIds
+            ?? new HashSet<string>(
                 RepeatingSegmentIds(profile.Root, root: true),
                 StringComparer.Ordinal
-            ),
-            profile
-        );
+            );
+        List<Segment> segments = Tokenize(document, syntax, repeatingIds, profile);
         ValidateEnvelope(segments, profile, syntax);
         var cursor = new Cursor(segments, syntax, profile);
-        FerruleInstance result = ReadContainer(profile.Root, cursor, [], 0, [], root: true);
+        var path = new List<PathEntry>(16);
+        FerruleInstance result = ReadContainer(profile.Root, cursor, path, 0, [], root: true);
         if (cursor.Position != segments.Count)
             throw Failure(
                 FerruleX12Error.Schema,
@@ -123,15 +121,17 @@ public static partial class FerruleX12
         ArgumentNullException.ThrowIfNull(document);
         Profile profile = PreparedProfile(descriptor, input: false);
         Syntax syntax = profile.OutputSyntax;
+        var path = new List<PathEntry>(16);
         FerruleInstance outputView = HasOutputLexical(profile.Root)
-            ? FormatOutputView(profile.Root, document, [], new Budget(), 0)
+            ? FormatOutputView(profile.Root, document, path, new Budget(), 0)
             : document;
         // Repeating interchanges complete the written wire segments, as native completion does.
         if (profile.Autocomplete is not null && profile.RepeatingEnvelope is null)
             outputView = CompleteOutputView(profile, outputView, executionContext);
         var segments = new List<Segment>();
         var budget = new Budget();
-        WriteContainer(profile.Root, outputView, profile, [], segments, budget, 0, root: true);
+        path.Clear();
+        WriteContainer(profile.Root, outputView, profile, path, segments, budget, 0, root: true);
         if (profile.RepeatingEnvelope is not null)
         {
             if (profile.Autocomplete is not null)
@@ -150,7 +150,10 @@ public static partial class FerruleX12
                     value = value.PadRight(IsaWidths[index]);
                 segments[0].Elements[index] = value;
             }
-            if (segments[0].Elements[15] != syntax.Component.ToString())
+            if (
+                segments[0].Elements[15].Length != 1
+                || segments[0].Elements[15][0] != syntax.Component
+            )
                 throw Failure(
                     FerruleX12Error.Syntax,
                     "ISA16 must match the selected component separator."
@@ -165,34 +168,49 @@ public static partial class FerruleX12
                     segment.Elements[1] = segment.Elements[1].PadLeft(9, '0');
         }
         ValidateEnvelope(segments, profile, syntax);
-        var output = new StringBuilder();
+        int initialCapacity = (int)Math.Min(Math.Max(budget.OutputBytes, 64), MaximumDocumentBytes);
+        var output = new StringBuilder(initialCapacity);
         long bytes = 0;
-        foreach (Segment segment in segments)
+        bool appendLineBreak = syntax.Segment != '\n';
+        for (int segmentIndex = 0; segmentIndex < segments.Count; segmentIndex++)
         {
-            int last = segment.Elements.Length;
-            if (segment.Id != "ISA")
-                while (last > 0 && segment.Elements[last - 1].Length == 0)
+            Segment segment = segments[segmentIndex];
+            string[] elements = segment.Elements;
+            int last = elements.Length;
+            bool isIsa = segment.Id == "ISA";
+            if (!isIsa)
+                while (last > 0 && elements[last - 1].Length == 0)
                     last--;
             Add(segment.Id);
+            bool[]? repeating = segment.Repeating;
             for (int index = 0; index < last; index++)
             {
-                string text = segment.Elements[index];
+                string text = elements[index];
                 RequireOutputText(
                     text,
                     syntax,
-                    segment.Id == "ISA" && index == 15,
-                    segment.Id == "ISA" && index == 10,
-                    segment.Repeating?[index] == true
+                    isIsa && index == 15,
+                    isIsa && index == 10,
+                    repeating is not null && repeating[index]
                 );
-                Add(syntax.Element.ToString());
-                Add(text);
+                AddAsciiChar(syntax.Element);
+                if (text.Length > 0)
+                    Add(text);
             }
-            Add(syntax.Segment.ToString());
+            AddAsciiChar(syntax.Segment);
             // LF is already a segment terminator; other syntax uses one segment per line.
-            if (syntax.Segment != '\n')
-                Add("\n");
+            if (appendLineBreak)
+                AddAsciiChar('\n');
         }
         return new CompletedOutput(output, bytes);
+
+        void AddAsciiChar(char character)
+        {
+            bytes += 1;
+            if (bytes > MaximumDocumentBytes)
+                throw Limit("X12 output byte limit exceeded.");
+            output.Append(character);
+        }
 
         void Add(string text)
         {
@@ -325,6 +343,19 @@ public static partial class FerruleX12
             );
     }
 
+    private static bool IsValidSegmentId(string id)
+    {
+        if (id.Length is < 2 or > 3 || !char.IsAsciiLetterUpper(id[0]))
+            return false;
+        for (int index = 1; index < id.Length; index++)
+        {
+            char character = id[index];
+            if (!char.IsAsciiLetterUpper(character) && !char.IsAsciiDigit(character))
+                return false;
+        }
+        return true;
+    }
+
     private static List<Segment> Tokenize(
         string text,
         Syntax syntax,
@@ -332,7 +363,8 @@ public static partial class FerruleX12
         Profile profile
     )
     {
-        var segments = new List<Segment>();
+        var segments = new List<Segment>(Math.Min(Math.Max(text.Length / 24, 8), MaximumSegments));
+        var parts = new List<string>(24);
         int start = 0;
         int interchange = 1;
         while (start < text.Length)
@@ -367,39 +399,36 @@ public static partial class FerruleX12
                 );
             if (segments.Count == MaximumSegments)
                 throw Limit("X12 segment limit exceeded.");
-            var parts = new List<string>();
+            parts.Clear();
             int position = start;
             int componentSeparators = 0;
+            char elementSep = syntax.Element;
+            char componentSep = syntax.Component;
             for (int index = start; index <= end; index++)
             {
-                if (index == end || text[index] == syntax.Element)
+                if (index == end || text[index] == elementSep)
                 {
                     if (parts.Count > MaximumElements)
                         throw Limit("X12 element limit exceeded.");
-                    parts.Add(text[position..index]);
+                    parts.Add(position == index ? "" : text[position..index]);
                     position = index + 1;
                     componentSeparators = 0;
                 }
-                else if (char.IsControl(text[index]))
-                    throw Failure(
-                        FerruleX12Error.Syntax,
-                        "X12 contains a control character inside a segment.",
-                        segments.Count
-                    );
-                else if (
-                    text[index] == syntax.Component
-                    && ++componentSeparators >= MaximumElements
-                )
-                    throw Limit("X12 component limit exceeded.");
+                else
+                {
+                    char ch = text[index];
+                    if (char.IsControl(ch))
+                        throw Failure(
+                            FerruleX12Error.Syntax,
+                            "X12 contains a control character inside a segment.",
+                            segments.Count
+                        );
+                    if (ch == componentSep && ++componentSeparators >= MaximumElements)
+                        throw Limit("X12 component limit exceeded.");
+                }
             }
             string id = parts[0];
-            if (
-                id.Length is < 2 or > 3
-                || !char.IsAsciiLetterUpper(id[0])
-                || id.Any(character =>
-                    !char.IsAsciiLetterUpper(character) && !char.IsAsciiDigit(character)
-                )
-            )
+            if (!IsValidSegmentId(id))
                 throw Failure(
                     FerruleX12Error.Syntax,
                     "X12 segment identifiers must be two or three uppercase alphanumeric characters.",
@@ -415,7 +444,11 @@ public static partial class FerruleX12
                             "Repeated X12 element values are outside the selected profile.",
                             segments.Count
                         );
-            segments.Add(new(id, parts.Skip(1).ToArray(), ReadSyntax: syntax));
+            int elementCount = parts.Count - 1;
+            string[] elements = elementCount == 0 ? [] : new string[elementCount];
+            for (int index = 0; index < elementCount; index++)
+                elements[index] = parts[index + 1];
+            segments.Add(new(id, elements, ReadSyntax: syntax));
             start = end + 1;
         }
         return segments;
@@ -455,29 +488,67 @@ public static partial class FerruleX12
             ValidateGroupedEnvelope(segments, profile, syntax);
             return;
         }
-        string[] ids = ["ISA", "GS", "ST", "SE", "GE", "IEA"];
-        var indexes = new int[6];
-        for (int index = 0; index < ids.Length; index++)
+        int isaIdx = -1,
+            gsIdx = -1,
+            stIdx = -1,
+            seIdx = -1,
+            geIdx = -1,
+            ieaIdx = -1;
+        int isaCount = 0,
+            gsCount = 0,
+            stCount = 0,
+            seCount = 0,
+            geCount = 0,
+            ieaCount = 0;
+        for (int at = 0; at < segments.Count; at++)
         {
-            int[] matches = segments
-                .Select((segment, at) => (segment, at))
-                .Where(pair => pair.segment.Id == ids[index])
-                .Select(pair => pair.at)
-                .ToArray();
-            if (matches.Length != 1)
-                throw Failure(
-                    FerruleX12Error.Envelope,
-                    "The profile requires one interchange, group and transaction."
-                );
-            indexes[index] = matches[0];
+            switch (segments[at].Id)
+            {
+                case "ISA":
+                    isaIdx = at;
+                    isaCount++;
+                    break;
+                case "GS":
+                    gsIdx = at;
+                    gsCount++;
+                    break;
+                case "ST":
+                    stIdx = at;
+                    stCount++;
+                    break;
+                case "SE":
+                    seIdx = at;
+                    seCount++;
+                    break;
+                case "GE":
+                    geIdx = at;
+                    geCount++;
+                    break;
+                case "IEA":
+                    ieaIdx = at;
+                    ieaCount++;
+                    break;
+            }
         }
         if (
-            indexes[0] != 0
-            || indexes[1] != 1
-            || indexes[2] != 2
-            || indexes[3] != segments.Count - 3
-            || indexes[4] != segments.Count - 2
-            || indexes[5] != segments.Count - 1
+            isaCount != 1
+            || gsCount != 1
+            || stCount != 1
+            || seCount != 1
+            || geCount != 1
+            || ieaCount != 1
+        )
+            throw Failure(
+                FerruleX12Error.Envelope,
+                "The profile requires one interchange, group and transaction."
+            );
+        if (
+            isaIdx != 0
+            || gsIdx != 1
+            || stIdx != 2
+            || seIdx != segments.Count - 3
+            || geIdx != segments.Count - 2
+            || ieaIdx != segments.Count - 1
         )
             throw Failure(FerruleX12Error.Envelope, "X12 envelope ordering is invalid.");
         Segment isa = segments[0],
@@ -1025,8 +1096,7 @@ public static partial class FerruleX12
         {
             if (
                 branch is not null
-                && Triggers(branch)
-                    .Any(trigger => Matches(trigger, segment, segment.ReadSyntax ?? syntax))
+                && AnyTriggerMatches(branch.CachedTriggers, segment, segment.ReadSyntax ?? syntax)
             )
                 throw AcknowledgmentFailure(index, owner + "/" + branch.Name);
         }
@@ -1316,7 +1386,9 @@ public static partial class FerruleX12
         && (value.Length == 4 || int.Parse(value[4..6], CultureInfo.InvariantCulture) < 60);
 
     private static bool Digits(string text, int minimum, int maximum) =>
-        text.Length >= minimum && text.Length <= maximum && text.All(char.IsAsciiDigit);
+        text.Length >= minimum
+        && text.Length <= maximum
+        && text.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
 
     private static void RequireOutputText(
         string text,
@@ -1326,9 +1398,14 @@ public static partial class FerruleX12
         bool repeated = false
     )
     {
-        if (isaComponent && text == syntax.Component.ToString())
+        if (isaComponent && text.Length == 1 && text[0] == syntax.Component)
             return;
-        if (isaRepetition && syntax.Repetition is { } repetition && text == repetition.ToString())
+        if (
+            isaRepetition
+            && syntax.Repetition is { } repetition
+            && text.Length == 1
+            && text[0] == repetition
+        )
             return;
         // Composite elements have already been built from validated components.
         foreach (char character in text)
@@ -1372,6 +1449,7 @@ public static partial class FerruleX12
         private int nodes;
         private int loops;
         private long outputBytes;
+        internal long OutputBytes => outputBytes;
         internal long RemainingOutput => MaximumDocumentBytes - outputBytes;
 
         internal void Visit(int depth)

@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use super::*;
 
@@ -85,6 +87,7 @@ impl Segment<'_> {
 
 pub(super) struct Document<'a> {
     pub(super) syntax: Syntax,
+    source: &'a str,
     segments: Vec<Segment<'a>>,
 }
 
@@ -129,8 +132,11 @@ impl<'a> Document<'a> {
             }
             offset += width + 1;
         }
-        let mut segments = Vec::new();
+        let mut segments = Vec::with_capacity((text.len() / 24).min(MAX_X12_SEGMENTS));
         let mut remaining = text;
+        let elem_byte = syntax.element as u8;
+        let comp_byte = syntax.component as u8;
+        let rep_byte = syntax.repetition.map(|c| c as u8);
         while !remaining.is_empty() {
             if !segments.is_empty() {
                 remaining = remaining.trim_start_matches(['\r', '\n', ' ', '\t']);
@@ -147,18 +153,34 @@ impl<'a> Document<'a> {
                 })?;
             let raw = &remaining[..end];
             resource("x12_segments", index + 1, MAX_X12_SEGMENTS)?;
-            if raw.chars().any(char::is_control) {
-                return Err(X12BoundaryError::Syntax {
-                    segment: index,
-                    reason: "control character inside a segment",
-                });
+            let mut elem_count = 0usize;
+            if raw.is_ascii() {
+                for &b in raw.as_bytes() {
+                    if b < 0x20 || b == 0x7F {
+                        return Err(X12BoundaryError::Syntax {
+                            segment: index,
+                            reason: "control character inside a segment",
+                        });
+                    }
+                    if b == elem_byte {
+                        elem_count += 1;
+                    }
+                }
+            } else {
+                for ch in raw.chars() {
+                    if ch.is_control() {
+                        return Err(X12BoundaryError::Syntax {
+                            segment: index,
+                            reason: "control character inside a segment",
+                        });
+                    }
+                    if ch == syntax.element {
+                        elem_count += 1;
+                    }
+                }
             }
             // Count before collecting to bound punctuation-driven allocations.
-            resource(
-                "x12_elements",
-                raw.matches(syntax.element).count(),
-                MAX_ELEMENTS,
-            )?;
+            resource("x12_elements", elem_count, MAX_ELEMENTS)?;
             let mut parts = raw.split(syntax.element);
             let id = parts.next().unwrap_or_default();
             if segment_id(id) != Some(id) {
@@ -167,20 +189,24 @@ impl<'a> Document<'a> {
                     reason: "invalid segment identifier",
                 });
             }
-            let elements: Vec<_> = parts.collect();
-            for element in &elements {
-                resource(
-                    "x12_components",
-                    element.matches(syntax.component).count() + 1,
-                    MAX_ELEMENTS,
-                )?;
-                if let Some(repetition) = syntax.repetition {
-                    resource(
-                        "x12_repetitions",
-                        element.matches(repetition).count() + 1,
-                        MAX_X12_LOOP_INSTANCES,
-                    )?;
+            let mut elements = Vec::with_capacity(elem_count);
+            for element in parts {
+                let mut comps = 1usize;
+                let mut reps = 1usize;
+                for &b in element.as_bytes() {
+                    if b == comp_byte {
+                        comps += 1;
+                    } else if rep_byte == Some(b) {
+                        reps += 1;
+                    }
                 }
+                if comps > MAX_ELEMENTS {
+                    resource("x12_components", comps, MAX_ELEMENTS)?;
+                }
+                if syntax.repetition.is_some() && reps > MAX_X12_LOOP_INSTANCES {
+                    resource("x12_repetitions", reps, MAX_X12_LOOP_INSTANCES)?;
+                }
+                elements.push(element);
             }
             segments.push(Segment {
                 id,
@@ -189,26 +215,30 @@ impl<'a> Document<'a> {
             });
             remaining = &remaining[end + 1..];
         }
-        Ok(Self { syntax, segments })
+        Ok(Self {
+            syntax,
+            source: text,
+            segments,
+        })
     }
 
-    fn declared(profile: &Profile) -> BTreeSet<&str> {
-        SchemaCursor::root(&profile.schema)
-            .segments()
-            .filter_map(SchemaCursor::segment_id)
-            .collect()
-    }
-
-    pub(super) fn native_input(&self, profile: &Profile) -> Result<String, X12BoundaryError> {
-        let ids = Self::declared(profile);
-        let mut text = String::new();
+    pub(super) fn native_input(&self, profile: &Profile) -> Result<Cow<'a, str>, X12BoundaryError> {
+        if !profile.lenient
+            || self
+                .segments
+                .iter()
+                .all(|segment| profile.declared_ids.contains(segment.id))
+        {
+            return Ok(Cow::Borrowed(self.source));
+        }
+        let mut text = String::with_capacity(self.source.len());
         for segment in &self.segments {
-            if !profile.lenient || ids.contains(segment.id) {
+            if profile.declared_ids.contains(segment.id) {
                 text.push_str(segment.original);
                 input_size(text.len())?;
             }
         }
-        Ok(text)
+        Ok(Cow::Owned(text))
     }
 
     pub(super) fn validate(&self, profile: &Profile) -> Result<(), X12BoundaryError> {
@@ -221,12 +251,11 @@ impl<'a> Document<'a> {
         name_limit: usize,
     ) -> Result<(), X12BoundaryError> {
         self.envelopes(profile)?;
-        let declared = Self::declared(profile);
         let selected: Vec<_> = self
             .segments
             .iter()
             .enumerate()
-            .filter(|(_, segment)| !profile.lenient || declared.contains(segment.id))
+            .filter(|(_, segment)| !profile.lenient || profile.declared_ids.contains(segment.id))
             .collect();
         let mut reader = Reader {
             document: self,
@@ -236,10 +265,12 @@ impl<'a> Document<'a> {
             budget: Budget::default(),
             name_limit,
         };
+        let mut path = Vec::with_capacity(16);
+        let mut owner = Vec::with_capacity(16);
         reader.node(
             SchemaCursor::root(&profile.schema),
-            &mut Vec::new(),
-            &mut Vec::new(),
+            &mut path,
+            &mut owner,
             0,
         )?;
         if reader.position != reader.selected.len() {
@@ -256,20 +287,16 @@ impl<'a> Document<'a> {
         let mut transaction: Option<(usize, &Segment<'_>)> = None;
         let mut interchanges: usize = 0;
         for (index, segment) in self.segments.iter().enumerate() {
-            let path = owner_path(
-                profile,
-                if segment.id == "ISA" {
-                    interchanges
-                } else {
-                    interchanges.saturating_sub(1)
-                },
-                interchange.map_or(0, |(_, _, count)| count),
-                group.map_or(0, |(_, count)| count),
-                segment.id,
-            );
+            let ic_idx = if segment.id == "ISA" {
+                interchanges
+            } else {
+                interchanges.saturating_sub(1)
+            };
+            let grp_idx = interchange.map_or(0, |(_, _, count)| count);
+            let tx_idx = group.map_or(0, |(_, count)| count);
             let fail = |reason| X12BoundaryError::Envelope {
                 segment: index,
-                path: path.clone(),
+                path: owner_path(profile, ic_idx, grp_idx, tx_idx, segment.id),
                 reason,
             };
             let width = |count| {
@@ -305,11 +332,11 @@ impl<'a> Document<'a> {
                             reason: "ISA version/standards identifier disagrees with selected profile",
                         });
                     }
-                    if segment.field(15) != self.syntax.component.to_string()
+                    if !single_char(segment.field(15), self.syntax.component)
                         || self
                             .syntax
                             .repetition
-                            .is_some_and(|r| segment.field(10) != r.to_string())
+                            .is_some_and(|r| !single_char(segment.field(10), r))
                     {
                         return Err(fail("later ISA syntax differs from first interchange"));
                     }
@@ -343,7 +370,9 @@ impl<'a> Document<'a> {
                         return Err(fail("invalid GS identity, control, date or time"));
                     }
                     if profile.envelope != EnvelopeProfile::RepeatingEnvelope
-                        && segment.field(7) != format!("{}0", profile.version)
+                        && (segment.field(7).len() != profile.version.len() + 1
+                            || !segment.field(7).starts_with(profile.version)
+                            || !segment.field(7).ends_with('0'))
                     {
                         return Err(X12BoundaryError::UnsupportedProfile {
                             segment: index,
@@ -356,8 +385,9 @@ impl<'a> Document<'a> {
                     if group.is_none() || transaction.is_some() {
                         return Err(fail("transaction header has no open group owner"));
                     }
-                    let expected =
-                        st_width(&profile.schema).ok_or_else(|| descriptor("missing ST schema"))?;
+                    let expected = profile
+                        .st_width
+                        .ok_or_else(|| descriptor("missing ST schema"))?;
                     if !(2..=expected).contains(&segment.elements.len()) {
                         return Err(fail("transaction envelope element count is invalid"));
                     }
@@ -437,11 +467,28 @@ impl<'a> Document<'a> {
     }
 }
 
-fn st_width(schema: &SchemaNode) -> Option<usize> {
-    SchemaCursor::root(schema)
-        .segments()
-        .find(|node| node.segment_id() == Some("ST"))
-        .map(|node| children(node.schema()).len())
+fn single_char(text: &str, expected: char) -> bool {
+    text.len() == expected.len_utf8() && text.starts_with(expected)
+}
+
+#[derive(Clone, Copy)]
+struct OwnerSegment<'a> {
+    name: &'a str,
+    index: Option<usize>,
+}
+
+fn format_owner(owner: &[OwnerSegment<'_>]) -> String {
+    let mut out = String::new();
+    for (pos, seg) in owner.iter().enumerate() {
+        if pos > 0 {
+            out.push('/');
+        }
+        out.push_str(seg.name);
+        if let Some(index) = seg.index {
+            let _ = write!(out, "[{index}]");
+        }
+    }
+    out
 }
 
 fn owner_path(
@@ -586,11 +633,11 @@ impl Reader<'_, '_> {
         }
         false
     }
-    fn node(
+    fn node<'s>(
         &mut self,
-        node: SchemaCursor<'_>,
-        path: &mut Vec<String>,
-        owner: &mut Vec<String>,
+        node: SchemaCursor<'s>,
+        path: &mut Vec<&'s str>,
+        owner: &mut Vec<OwnerSegment<'s>>,
         depth: usize,
     ) -> Result<(), X12BoundaryError> {
         let schema = node.schema();
@@ -600,15 +647,19 @@ impl Reader<'_, '_> {
                 return Err(self.failure("missing declared segment or fixed qualifier mismatch"));
             }
             let segment = self.selected[self.position].1;
-            if segment.elements.len() > children(schema).len() {
+            let schema_children = children(schema);
+            if segment.elements.len() > schema_children.len() {
                 return Err(self.failure("undeclared elements would be lost by native parsing"));
             }
-            for (index, element) in children(schema).iter().enumerate() {
+            for (index, element) in schema_children.iter().enumerate() {
                 // Native read_segment clones every declared field name, including
                 // absent positions and empty repeated element collections.
                 self.budget.name(&element.name, self.name_limit)?;
-                path.push(element.name.clone());
-                owner.push(element.name.clone());
+                path.push(element.name.as_str());
+                owner.push(OwnerSegment {
+                    name: element.name.as_str(),
+                    index: None,
+                });
                 let result = self.element(
                     element,
                     segment.elements.get(index).copied(),
@@ -633,7 +684,7 @@ impl Reader<'_, '_> {
             // The container slot exists even when its repeating collection is
             // empty. Charge once for this occurrence, not once per schema.
             self.budget.name(&child.name, self.name_limit)?;
-            path.push(child.name.clone());
+            path.push(child.name.as_str());
             if child.repeating {
                 self.budget.node(depth + 1)?;
                 let mut count = 0;
@@ -644,7 +695,10 @@ impl Reader<'_, '_> {
                         ));
                     }
                     self.budget.loops(1)?;
-                    owner.push(format!("{}[{count}]", child.name));
+                    owner.push(OwnerSegment {
+                        name: child.name.as_str(),
+                        index: Some(count),
+                    });
                     let before = self.position;
                     self.node(child_node, path, owner, depth + 1)?;
                     owner.pop();
@@ -653,9 +707,12 @@ impl Reader<'_, '_> {
                     }
                     count += 1;
                 }
-                cardinality(child, count, owner)?;
+                cardinality_owner(child, count, owner)?;
             } else {
-                owner.push(child.name.clone());
+                owner.push(OwnerSegment {
+                    name: child.name.as_str(),
+                    index: None,
+                });
                 self.node(child_node, path, owner, depth + 1)?;
                 owner.pop();
             }
@@ -663,12 +720,12 @@ impl Reader<'_, '_> {
         }
         Ok(())
     }
-    fn element(
+    fn element<'s>(
         &mut self,
-        schema: &SchemaNode,
+        schema: &'s SchemaNode,
         raw: Option<&str>,
-        path: &[String],
-        owner: &mut Vec<String>,
+        path: &mut Vec<&'s str>,
+        owner: &mut Vec<OwnerSegment<'s>>,
         depth: usize,
         allowed_reserved: Option<char>,
     ) -> Result<(), X12BoundaryError> {
@@ -686,7 +743,7 @@ impl Reader<'_, '_> {
                     count += 1;
                 }
             }
-            cardinality(schema, count, owner)
+            cardinality_owner(schema, count, owner)
         } else {
             let raw = raw.unwrap_or("");
             if self
@@ -694,19 +751,19 @@ impl Reader<'_, '_> {
                 .syntax
                 .repetition
                 .is_some_and(|r| raw.contains(r))
-                && !allowed_reserved.is_some_and(|r| raw == r.to_string())
+                && !allowed_reserved.is_some_and(|r| single_char(raw, r))
             {
                 return Err(self.failure("undeclared repeating element would be truncated"));
             }
             self.single(schema, raw, path, owner, depth, allowed_reserved)
         }
     }
-    fn single(
+    fn single<'s>(
         &mut self,
-        schema: &SchemaNode,
+        schema: &'s SchemaNode,
         raw: &str,
-        path: &[String],
-        owner: &mut Vec<String>,
+        path: &mut Vec<&'s str>,
+        owner: &mut Vec<OwnerSegment<'s>>,
         depth: usize,
         allowed_reserved: Option<char>,
     ) -> Result<(), X12BoundaryError> {
@@ -714,7 +771,7 @@ impl Reader<'_, '_> {
             SchemaKind::Scalar { .. } => {
                 if raw.contains(self.document.syntax.component)
                     && !(allowed_reserved == Some(self.document.syntax.component)
-                        && raw == self.document.syntax.component.to_string())
+                        && single_char(raw, self.document.syntax.component))
                 {
                     return Err(self.failure("undeclared composite syntax"));
                 }
@@ -724,7 +781,7 @@ impl Reader<'_, '_> {
                         .is_some_and(|range| !range.contains_str(raw))
                 {
                     return Err(X12BoundaryError::Value {
-                        path: owner.join("/"),
+                        path: format_owner(owner),
                         reason: "fixed value or string length mismatch",
                     });
                 }
@@ -740,7 +797,7 @@ impl Reader<'_, '_> {
                             && !constraint.allowed_values().iter().any(|value| value == raw)
                     {
                         return Err(X12BoundaryError::Value {
-                            path: owner.join("/"),
+                            path: format_owner(owner),
                             reason: "lexical length or code-list constraint failed",
                         });
                     }
@@ -748,26 +805,35 @@ impl Reader<'_, '_> {
                 Ok(())
             }
             SchemaKind::Group { children, .. } => {
-                let parts: Vec<_> = raw.split(self.document.syntax.component).collect();
-                if parts.len() > children.len() {
-                    return Err(self.failure("undeclared composite components"));
+                let comp = self.document.syntax.component;
+                let mut part_count = 0usize;
+                for _ in raw.split(comp) {
+                    part_count += 1;
+                    if part_count > children.len() {
+                        return Err(self.failure("undeclared composite components"));
+                    }
                 }
-                for (index, child) in children.iter().enumerate() {
+                let mut parts = raw.split(comp);
+                for child in children {
                     // Native read_nested_component materializes missing slots.
                     self.budget.name(&child.name, self.name_limit)?;
-                    let mut path = path.to_vec();
-                    path.push(child.name.clone());
-                    owner.push(child.name.clone());
+                    path.push(child.name.as_str());
+                    owner.push(OwnerSegment {
+                        name: child.name.as_str(),
+                        index: None,
+                    });
                     self.budget.node(depth + 1)?;
-                    self.single(
+                    let result = self.single(
                         child,
-                        parts.get(index).copied().unwrap_or(""),
-                        &path,
+                        parts.next().unwrap_or(""),
+                        path,
                         owner,
                         depth + 1,
                         None,
-                    )?;
+                    );
+                    path.pop();
                     owner.pop();
+                    result?;
                 }
                 Ok(())
             }
@@ -776,10 +842,27 @@ impl Reader<'_, '_> {
     }
 }
 
+fn cardinality_owner(
+    schema: &SchemaNode,
+    count: usize,
+    owner: &[OwnerSegment<'_>],
+) -> Result<(), X12BoundaryError> {
+    if schema
+        .item_count_range
+        .is_some_and(|range| !range.contains_len(count))
+    {
+        return Err(X12BoundaryError::Value {
+            path: format_owner(owner),
+            reason: "declared item count interval failed",
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn cardinality(
     schema: &SchemaNode,
     count: usize,
-    owner: &[String],
+    owner: &[&str],
 ) -> Result<(), X12BoundaryError> {
     if schema
         .item_count_range

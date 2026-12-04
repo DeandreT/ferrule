@@ -1288,16 +1288,20 @@ public sealed partial class ScopeContext
 
                 if (next is FerruleRepeated repeatedField)
                 {
+                    IReadOnlyList<string>? sharedPath = observed is null
+                        ? nextPrefix.ToArray()
+                        : null;
                     for (var index = 0; index < repeatedField.Items.Count; index++)
                     {
                         var item = repeatedField.Items[index];
                         PushCollection(
                             item,
-                            nextPrefix,
+                            sharedPath ?? nextPrefix,
                             index + 1,
                             frames,
                             collections,
-                            observed: observed
+                            observed: observed,
+                            reusePath: sharedPath is not null
                         );
                         if (pathIndex + 1 == path.Count)
                         {
@@ -1353,6 +1357,8 @@ public sealed partial class ScopeContext
         BasicWalkObserver? observed = null
     )
     {
+        IReadOnlyList<FerruleInstance> frameList;
+        IReadOnlyList<CollectionIdentity> collectionList;
         if (observed is not null)
         {
             observed.BeforeCandidate(frames.Count, collections.Count, output.Count);
@@ -1360,18 +1366,48 @@ public sealed partial class ScopeContext
             observed.ReserveSlots((nuint)checked(_collections.Count + collections.Count));
             observed.ReserveSlots(5); // two Lists, two readonly wrappers and the exact legacy context
             observed.ReserveOutputCell();
+            var allFrames = new List<FerruleInstance>(_frames.Count + frames.Count);
+            allFrames.AddRange(_frames);
+            allFrames.AddRange(frames);
+            var allCollections = new List<CollectionIdentity>(
+                _collections.Count + collections.Count
+            );
+            allCollections.AddRange(_collections);
+            allCollections.AddRange(collections);
+            frameList = new ReadOnlyCollection<FerruleInstance>(allFrames);
+            collectionList = new ReadOnlyCollection<CollectionIdentity>(allCollections);
         }
-        var allFrames = new List<FerruleInstance>(_frames.Count + frames.Count);
-        allFrames.AddRange(_frames);
-        allFrames.AddRange(frames);
-        var allCollections = new List<CollectionIdentity>(_collections.Count + collections.Count);
-        allCollections.AddRange(_collections);
-        allCollections.AddRange(collections);
+        else
+        {
+            var allFrames = new FerruleInstance[_frames.Count + frames.Count];
+            for (var i = 0; i < _frames.Count; i++)
+                allFrames[i] = _frames[i];
+            var offset = _frames.Count;
+            foreach (var frame in frames)
+                allFrames[offset++] = frame;
+            frameList = Array.AsReadOnly(allFrames);
+
+            var totalCollections = _collections.Count + collections.Count;
+            if (totalCollections == 0)
+            {
+                collectionList = Array.Empty<CollectionIdentity>();
+            }
+            else
+            {
+                var allCollections = new CollectionIdentity[totalCollections];
+                for (var i = 0; i < _collections.Count; i++)
+                    allCollections[i] = _collections[i];
+                var collectionOffset = _collections.Count;
+                foreach (var collection in collections)
+                    allCollections[collectionOffset++] = collection;
+                collectionList = Array.AsReadOnly(allCollections);
+            }
+        }
         var candidate = new ScopeContext(
             _jsonProjections,
             _primarySource,
-            new ReadOnlyCollection<FerruleInstance>(allFrames),
-            new ReadOnlyCollection<CollectionIdentity>(allCollections),
+            frameList,
+            collectionList,
             _executionContext,
             _dynamicSourceLoader,
             _filterMapRunState,
@@ -1390,7 +1426,8 @@ public sealed partial class ScopeContext
         ICollection<FerruleInstance> frames,
         ICollection<CollectionIdentity> collections,
         string? documentPath = null,
-        BasicWalkObserver? observed = null
+        BasicWalkObserver? observed = null,
+        bool reusePath = false
     )
     {
         if (observed is not null)
@@ -1404,7 +1441,12 @@ public sealed partial class ScopeContext
         }
         frames.Add(item);
         collections.Add(
-            new CollectionIdentity(path.ToArray(), item, index, DocumentPath: documentPath)
+            new CollectionIdentity(
+                reusePath ? path : path.ToArray(),
+                item,
+                index,
+                DocumentPath: documentPath
+            )
         );
         observed?.CollectionPushed(item, path, index);
     }

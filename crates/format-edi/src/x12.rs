@@ -18,7 +18,7 @@ pub use mapping::X12SegmentLineEnding;
 use crate::autocomplete as envelope;
 use crate::segments::{
     Segment, WriteOptions, WriteStyle, read_x12_segments, serialize_segments_with_encoding,
-    validate_instance_shape, write_segments, write_segments_with_encoding,
+    validate_instance_shape, write_segments_with_encoding_validated,
 };
 use crate::{EdiFormatError, read_bounded_input};
 
@@ -642,9 +642,9 @@ fn to_string_with_selected_options(
             },
             ..options
         };
-        write_segments(schema, instance, &intermediate)?
+        write_segments_with_encoding_validated(schema, instance, &intermediate, None)?
     } else {
-        write_segments_with_encoding(schema, instance, &options, Some(encode))?
+        write_segments_with_encoding_validated(schema, instance, &options, Some(encode))?
     };
     if let Some(autocomplete) = autocomplete {
         let (segments, _) = tokenize_with_component_separator(&out, Some(separators))?;

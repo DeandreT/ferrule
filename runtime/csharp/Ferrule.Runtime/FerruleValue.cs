@@ -22,11 +22,20 @@ public enum FerruleValueKind
 /// </summary>
 public readonly struct FerruleValue : IEquatable<FerruleValue>
 {
+    private readonly long _bits;
     private readonly object? _payload;
+
+    private FerruleValue(FerruleValueKind kind, long bits)
+    {
+        Kind = kind;
+        _bits = bits;
+        _payload = null;
+    }
 
     private FerruleValue(FerruleValueKind kind, object? payload)
     {
         Kind = kind;
+        _bits = 0;
         _payload = payload;
     }
 
@@ -34,32 +43,39 @@ public readonly struct FerruleValue : IEquatable<FerruleValue>
 
     public static FerruleValue Null => default;
 
-    public static FerruleValue JsonNull => new(FerruleValueKind.JsonNull, null);
+    public static FerruleValue JsonNull => new(FerruleValueKind.JsonNull, 0L);
 
-    public static FerruleValue XmlNil => new(FerruleValueKind.XmlNil, null);
+    public static FerruleValue XmlNil => new(FerruleValueKind.XmlNil, 0L);
 
-    public static FerruleValue FromBoolean(bool value) => new(FerruleValueKind.Bool, value);
+    public static FerruleValue FromBoolean(bool value) =>
+        new(FerruleValueKind.Bool, value ? 1L : 0L);
 
     public static FerruleValue FromInt64(long value) => new(FerruleValueKind.Int64, value);
 
     /// <summary>Preserves the full IEEE-754 domain used by Rust <c>ir::Value</c>.</summary>
-    public static FerruleValue FromDouble(double value) => new(FerruleValueKind.Double, value);
+    public static FerruleValue FromDouble(double value) =>
+        new(FerruleValueKind.Double, BitConverter.DoubleToInt64Bits(value));
 
     public static FerruleValue FromDecimal(FerruleDecimal96 value) =>
-        new(FerruleValueKind.Decimal, value);
+        new(FerruleValueKind.Decimal, (object)value);
 
     public static FerruleValue FromString(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
         FerruleUnicode.RequireWellFormed(value, nameof(value));
-        return new(FerruleValueKind.String, value);
+        return new(FerruleValueKind.String, (object)value);
     }
 
-    public bool BooleanValue => Payload<bool>(FerruleValueKind.Bool);
+    public bool BooleanValue =>
+        Kind == FerruleValueKind.Bool ? _bits != 0 : throw KindMismatch(FerruleValueKind.Bool);
 
-    public long Int64Value => Payload<long>(FerruleValueKind.Int64);
+    public long Int64Value =>
+        Kind == FerruleValueKind.Int64 ? _bits : throw KindMismatch(FerruleValueKind.Int64);
 
-    public double DoubleValue => Payload<double>(FerruleValueKind.Double);
+    public double DoubleValue =>
+        Kind == FerruleValueKind.Double
+            ? BitConverter.Int64BitsToDouble(_bits)
+            : throw KindMismatch(FerruleValueKind.Double);
 
     public string StringValue => Payload<string>(FerruleValueKind.String);
 
@@ -122,14 +138,14 @@ public readonly struct FerruleValue : IEquatable<FerruleValue>
 
     public static bool operator !=(FerruleValue left, FerruleValue right) => !left.Equals(right);
 
+    private FerruleRuntimeException KindMismatch(FerruleValueKind expected) =>
+        new(FerruleRuntimeError.ValueKindMismatch, $"Expected a {expected} value, found {Kind}.");
+
     private T Payload<T>(FerruleValueKind expected)
     {
         if (Kind != expected || _payload is not T payload)
         {
-            throw new FerruleRuntimeException(
-                FerruleRuntimeError.ValueKindMismatch,
-                $"Expected a {expected} value, found {Kind}."
-            );
+            throw KindMismatch(expected);
         }
 
         return payload;
@@ -157,7 +173,12 @@ internal static class FerruleUnicode
 {
     internal static bool IsWellFormed(string value)
     {
-        for (var index = 0; index < value.Length; index++)
+        var firstSurrogate = value.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF');
+        if (firstSurrogate < 0)
+        {
+            return true;
+        }
+        for (var index = firstSurrogate; index < value.Length; index++)
         {
             var character = value[index];
             if (char.IsHighSurrogate(character))

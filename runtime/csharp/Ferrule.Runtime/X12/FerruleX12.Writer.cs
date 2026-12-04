@@ -4,11 +4,20 @@ namespace Ferrule.Runtime;
 
 public static partial class FerruleX12
 {
+    private static bool HasUndeclaredField(Node node, FerruleGroup group)
+    {
+        IReadOnlyList<FerruleField> fields = group.Fields;
+        for (int index = 0; index < fields.Count; index++)
+            if (node.FindChildIndex(fields[index].Name) < 0)
+                return true;
+        return false;
+    }
+
     private static void WriteContainer(
         Node node,
         FerruleInstance instance,
         Profile profile,
-        string[] path,
+        List<PathEntry> path,
         List<Segment> segments,
         Budget budget,
         int depth,
@@ -20,15 +29,15 @@ public static partial class FerruleX12
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 requires a group instance.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
-        if (group.Fields.Any(field => !node.Children.Any(child => child.Name == field.Name)))
+        if (HasUndeclaredField(node, group))
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 instance contains an undeclared field.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
-        string? id = root ? null : SegmentId(node.Name);
+        string? id = root ? null : node.CachedSegmentId;
         if (id is not null)
         {
             if (segments.Count == MaximumSegments)
@@ -55,14 +64,19 @@ public static partial class FerruleX12
                 throw Failure(
                     FerruleX12Error.Envelope,
                     "X12 control numbers must be supplied explicitly.",
-                    path: string.Join('/', path)
+                    path: FormatPath(path)
                 );
-            var elements = new string[node.Children.Length];
+            Node[] children = node.Children;
+            var elements = new string[children.Length];
             long textBytes = 0;
-            long wireBytes = id.Length + 1 + (syntax.Segment == '\n' ? 0 : 1);
+            int lineBreakBytes = syntax.Segment == '\n' ? 0 : 1;
+            long wireBytes = id.Length + 1 + lineBreakBytes;
+            bool isIsa = id == "ISA";
+            bool isEnvelopeSegment = repeatingEnvelope && IsEnvelope(id);
+            bool hasAutocomplete = repeatingEnvelope && profile.Autocomplete is not null;
             for (int index = 0; index < elements.Length; index++)
             {
-                Node child = node.Children[index];
+                Node child = children[index];
                 FerruleInstance? value = group.TryGetField(
                     child.Name,
                     out FerruleInstance? suppliedValue
@@ -72,7 +86,7 @@ public static partial class FerruleX12
                 // A modern ISA11 default is the explicitly selected physical
                 // syntax, never inferred from a supplied nonempty value.
                 if (
-                    id == "ISA"
+                    isIsa
                     && index == 10
                     && syntax.Repetition is { } repetition
                     && Unsupplied(value)
@@ -86,7 +100,7 @@ public static partial class FerruleX12
                     );
                 // Like the native writer, Repeating interchanges take an empty
                 // ISA12 from the selected version and an empty ISA16 from the syntax.
-                if (repeatingEnvelope && id == "ISA" && index is 11 or 15 && Unsupplied(value))
+                if (repeatingEnvelope && isIsa && index is 11 or 15 && Unsupplied(value))
                     value = new FerruleScalar(
                         FerruleValue.FromString(
                             child.Fixed is { Length: > 0 } fixedDefault ? fixedDefault
@@ -96,20 +110,15 @@ public static partial class FerruleX12
                     );
                 long remaining = Math.Max(
                     0,
-                    budget.RemainingOutput
-                        - id.Length
-                        - 1
-                        - (syntax.Segment == '\n' ? 0 : 1)
-                        - textBytes
-                        - index
-                        - 1
+                    budget.RemainingOutput - id.Length - 1 - lineBreakBytes - textBytes - index - 1
                 );
+                path.Add(new(child.Name));
                 string text = child.Repeating
                     ? WriteRepeatedElement(
                         child,
                         value,
                         profile,
-                        [.. path, child.Name],
+                        path,
                         budget,
                         depth + 1,
                         remaining
@@ -118,117 +127,124 @@ public static partial class FerruleX12
                         child,
                         value,
                         syntax,
-                        [.. path, child.Name],
+                        path,
                         budget,
                         depth + 1,
-                        id == "ISA" && index == 15,
+                        isIsa && index == 15,
                         remaining,
-                        id == "ISA" && index == 10,
-                        deferEmpty: repeatingEnvelope
-                            && profile.Autocomplete is not null
-                            && RepeatingEnvelopeCompletionField(id, index)
+                        isIsa && index == 10,
+                        deferEmpty: hasAutocomplete && RepeatingEnvelopeCompletionField(id, index)
                     );
                 // Typed controls become integer wire text; completion and
                 // final validation never reinterpret a signed or fractional number.
                 if (
-                    repeatingEnvelope
-                    && IsEnvelope(id)
+                    isEnvelopeSegment
                     && child.Type is "int" or "float"
                     && text.Length > 0
-                    && !text.All(char.IsAsciiDigit)
+                    && !Digits(text)
                 )
                     throw Failure(
                         FerruleX12Error.Value,
                         "Numeric X12 envelope controls must be non-negative integers.",
-                        path: string.Join('/', [.. path, child.Name])
+                        path: FormatPath(path)
                     );
+                path.RemoveAt(path.Count - 1);
                 elements[index] = text;
                 textBytes += StrictUtf8.GetByteCount(text);
-                if (id == "ISA" && index is 1 or 3 or 5 or 7)
+                if (isIsa && index is 1 or 3 or 5 or 7)
                     textBytes += Math.Max(0, IsaWidths[index] - text.Length);
                 // Trailing empty body elements are omitted, but internal empty
                 // positions and every ISA delimiter still occupy wire bytes.
-                if (id == "ISA" || text.Length > 0)
-                    wireBytes =
-                        id.Length + 1 + (syntax.Segment == '\n' ? 0 : 1) + textBytes + index + 1;
+                if (isIsa || text.Length > 0)
+                    wireBytes = id.Length + 1 + lineBreakBytes + textBytes + index + 1;
                 budget.CheckOutput(wireBytes);
             }
             budget.AddOutput(wireBytes);
-            segments.Add(
-                new(
-                    id,
-                    elements,
-                    node.Children.Any(child => child.Repeating)
-                        ? node.Children.Select(child => child.Repeating).ToArray()
-                        : null
-                )
-            );
+            segments.Add(new(id, elements, node.RepeatingMask));
             return;
         }
-        foreach (Node child in node.Children)
+        bool indexedPaths = profile.IndexedPaths;
+        RepeatingEnvelopeShape? repeatingShape = profile.RepeatingEnvelope;
+        Node[] containerChildren = node.Children;
+        for (int childIndex = 0; childIndex < containerChildren.Length; childIndex++)
         {
+            Node child = containerChildren[childIndex];
             group.TryGetField(child.Name, out FerruleInstance? value);
-            string[] childPath = [.. path, child.Name];
             if (child.Repeating)
             {
-                IReadOnlyList<FerruleInstance> items = value switch
+                IReadOnlyList<FerruleInstance> items;
+                if (value is null)
+                    items = [];
+                else if (value is FerruleRepeated repeated)
+                    items = repeated.Items;
+                else if (value is FerruleMappedSequence sequence)
+                    items = sequence.Items;
+                else
                 {
-                    null => [],
-                    FerruleRepeated repeated => repeated.Items,
-                    FerruleMappedSequence sequence => sequence.Items,
-                    _ => throw Failure(
+                    path.Add(new(child.Name));
+                    throw Failure(
                         FerruleX12Error.Value,
                         "X12 repeating fields require an ordered collection.",
-                        path: string.Join('/', childPath)
-                    ),
-                };
+                        path: FormatPath(path)
+                    );
+                }
                 if (items.Count > MaximumLoopInstances)
                     throw Limit("X12 output loop instance limit exceeded.");
-                ValidateCount(child, items.Count, childPath);
+                if (child.Count is not null)
+                {
+                    path.Add(new(child.Name));
+                    ValidateCount(child, items.Count, path);
+                    path.RemoveAt(path.Count - 1);
+                }
                 // Each interchange or group occurrence owns exactly one header
                 // and at most one trailer; completion never merges owners.
-                if (profile.RepeatingEnvelope is { } shape)
+                if (repeatingShape is not null)
                 {
-                    if ((child == shape.Isa || child == shape.Gs) && items.Count != 1)
+                    if (
+                        (child == repeatingShape.Isa || child == repeatingShape.Gs)
+                        && items.Count != 1
+                    )
+                    {
+                        path.Add(new(child.Name));
                         throw Failure(
                             FerruleX12Error.Envelope,
                             "Repeating-interchange X12 output requires exactly one header per owner.",
                             segments.Count,
-                            string.Join('/', childPath)
+                            FormatPath(path)
                         );
+                    }
                     if (
-                        (child == shape.Ge || child == shape.Iea || child == shape.Se)
+                        (
+                            child == repeatingShape.Ge
+                            || child == repeatingShape.Iea
+                            || child == repeatingShape.Se
+                        )
                         && items.Count > 1
                     )
+                    {
+                        path.Add(new(child.Name));
                         throw Failure(
                             FerruleX12Error.Envelope,
                             "Repeating-interchange X12 output permits at most one trailer per owner.",
                             segments.Count,
-                            string.Join('/', childPath)
+                            FormatPath(path)
                         );
+                    }
                 }
                 for (int itemIndex = 0; itemIndex < items.Count; itemIndex++)
                 {
                     budget.Loop();
-                    string[] itemPath = profile.IndexedPaths
-                        ?
-                        [
-                            .. path,
-                            child.Name
-                                + "["
-                                + itemIndex.ToString(CultureInfo.InvariantCulture)
-                                + "]",
-                        ]
-                        : childPath;
+                    path.Add(indexedPaths ? new(child.Name, itemIndex) : new(child.Name));
                     WriteContainer(
                         child,
                         items[itemIndex],
                         profile,
-                        itemPath,
+                        path,
                         segments,
                         budget,
                         depth + 1
                     );
+                    path.RemoveAt(path.Count - 1);
                 }
             }
             else
@@ -237,24 +253,26 @@ public static partial class FerruleX12
                 if (
                     value is null
                     && profile.Autocomplete is not null
-                    && profile.RepeatingEnvelope is { } shape
-                    && child == shape.Se
+                    && repeatingShape is not null
+                    && child == repeatingShape.Se
                 )
                     value = new FerruleGroup([]);
+                path.Add(new(child.Name));
                 WriteContainer(
                     child,
                     value
                         ?? throw Failure(
                             FerruleX12Error.Value,
                             "X12 output is missing a required group.",
-                            path: string.Join('/', childPath)
+                            path: FormatPath(path)
                         ),
                     profile,
-                    childPath,
+                    path,
                     segments,
                     budget,
                     depth + 1
                 );
+                path.RemoveAt(path.Count - 1);
             }
         }
     }
@@ -272,7 +290,7 @@ public static partial class FerruleX12
         Node node,
         FerruleInstance? instance,
         Profile profile,
-        string[] path,
+        List<PathEntry> path,
         Budget budget,
         int depth,
         long maximumBytes
@@ -289,7 +307,7 @@ public static partial class FerruleX12
             _ => throw Failure(
                 FerruleX12Error.Value,
                 "X12 repeating fields require an ordered collection.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             ),
         };
         if (items.Count > MaximumLoopInstances)
@@ -300,23 +318,23 @@ public static partial class FerruleX12
                 FerruleX12Error.UnsupportedProfile,
                 "Modern X12 output requires a selected repetition separator."
             );
-        var occurrences = new List<string>(items.Count);
+        if (items.Count == 0)
+            return "";
+        var occurrences = new string[items.Count];
         long bytes = 0;
+        int pathIndex = path.Count - 1;
+        PathEntry original = path[pathIndex];
+        bool indexedPaths = profile.IndexedPaths;
         for (int index = 0; index < items.Count; index++)
         {
             budget.Loop();
-            string[] itemPath = profile.IndexedPaths
-                ?
-                [
-                    .. path[..^1],
-                    path[^1] + "[" + index.ToString(CultureInfo.InvariantCulture) + "]",
-                ]
-                : path;
+            if (indexedPaths)
+                path[pathIndex] = new(original.Name, index);
             string text = WriteElement(
                 node,
                 items[index],
                 syntax,
-                itemPath,
+                path,
                 budget,
                 depth + 1,
                 maximumBytes: Math.Max(0, maximumBytes - bytes - (index > 0 ? 1 : 0))
@@ -324,8 +342,10 @@ public static partial class FerruleX12
             bytes += StrictUtf8.GetByteCount(text) + (index > 0 ? 1 : 0);
             if (bytes > maximumBytes)
                 throw Limit("X12 repeated element byte limit exceeded.");
-            occurrences.Add(text);
+            occurrences[index] = text;
         }
+        if (indexedPaths)
+            path[pathIndex] = original;
         return string.Join(repetition, occurrences);
     }
 
@@ -335,7 +355,7 @@ public static partial class FerruleX12
         Node node,
         FerruleInstance? instance,
         Syntax syntax,
-        string[] path,
+        List<PathEntry> path,
         Budget budget,
         int depth,
         bool isaComponent = false,
@@ -351,49 +371,49 @@ public static partial class FerruleX12
                 throw Failure(
                     FerruleX12Error.Value,
                     "X12 composite requires a group.",
-                    path: string.Join('/', path)
+                    path: FormatPath(path)
                 );
             var group = instance as FerruleGroup;
-            if (
-                group is not null
-                && group.Fields.Any(field => !node.Children.Any(child => child.Name == field.Name))
-            )
+            if (group is not null && HasUndeclaredField(node, group))
                 throw Failure(
                     FerruleX12Error.Value,
                     "X12 composite contains an undeclared field.",
-                    path: string.Join('/', path)
+                    path: FormatPath(path)
                 );
-            var components = node
-                .Children.Select(child =>
-                    WriteElement(
-                        child,
-                        group is not null
-                        && group.TryGetField(child.Name, out FerruleInstance? value)
-                            ? value
-                            : null,
-                        syntax,
-                        [.. path, child.Name],
-                        budget,
-                        depth + 1
-                    )
-                )
-                .ToList();
-            while (components.Count > 0 && components[^1].Length == 0)
-                components.RemoveAt(components.Count - 1);
-            long bytes = Math.Max(0, components.Count - 1);
-            foreach (string component in components)
+            Node[] children = node.Children;
+            var components = new string[children.Length];
+            int lastNonEmpty = -1;
+            for (int index = 0; index < children.Length; index++)
             {
-                bytes += StrictUtf8.GetByteCount(component);
+                Node child = children[index];
+                FerruleInstance? childValue =
+                    group is not null && group.TryGetField(child.Name, out FerruleInstance? value)
+                        ? value
+                        : null;
+                path.Add(new(child.Name));
+                string component = WriteElement(child, childValue, syntax, path, budget, depth + 1);
+                path.RemoveAt(path.Count - 1);
+                components[index] = component;
+                if (component.Length > 0)
+                    lastNonEmpty = index;
+            }
+            if (lastNonEmpty < 0)
+                return "";
+            int count = lastNonEmpty + 1;
+            long bytes = count - 1;
+            for (int index = 0; index < count; index++)
+            {
+                bytes += StrictUtf8.GetByteCount(components[index]);
                 if (bytes > maximumBytes)
                     throw Limit("X12 composite byte limit exceeded.");
             }
-            return string.Join(syntax.Component, components);
+            return count == 1 ? components[0] : string.Join(syntax.Component, components, 0, count);
         }
         if (instance is not null && instance is not FerruleScalar)
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 leaf requires a scalar.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
         FerruleValue scalar = instance is FerruleScalar leaf ? leaf.Value : FerruleValue.Null;
         string text;
@@ -419,7 +439,7 @@ public static partial class FerruleX12
                 throw Failure(
                     FerruleX12Error.Value,
                     "X12 numbers must be finite.",
-                    path: string.Join('/', path)
+                    path: FormatPath(path)
                 );
             text = FerruleValueMaps.RustFloatText(number);
         }
@@ -427,7 +447,7 @@ public static partial class FerruleX12
             throw Failure(
                 FerruleX12Error.Value,
                 "X12 scalar type does not match the schema.",
-                path: string.Join('/', path)
+                path: FormatPath(path)
             );
         if (
             node.Fixed is { } fixedText
@@ -460,9 +480,14 @@ public static partial class FerruleX12
         RequireUtf8(text, MaximumDocumentBytes, "X12 field");
         if (!deferEmpty || text.Length > 0)
             ValidateText(node, text, path);
-        if (isaComponent && text == syntax.Component.ToString())
+        if (isaComponent && text.Length == 1 && text[0] == syntax.Component)
             return text;
-        if (isaRepetition && syntax.Repetition is { } repetition && text == repetition.ToString())
+        if (
+            isaRepetition
+            && syntax.Repetition is { } repetition
+            && text.Length == 1
+            && text[0] == repetition
+        )
             return text;
         foreach (char character in text)
             if (
@@ -475,7 +500,7 @@ public static partial class FerruleX12
                 throw Failure(
                     FerruleX12Error.Value,
                     "X12 scalar contains an unrepresentable delimiter.",
-                    path: string.Join('/', path)
+                    path: FormatPath(path)
                 );
         return text;
     }

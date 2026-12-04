@@ -281,6 +281,7 @@ fn every_reducer(project: &mut Project, name: &str, audit: bool) {
             AggregateOp::Min | AggregateOp::Max => &["Price"],
             AggregateOp::Join | AggregateOp::ItemAt => &["Name"],
             AggregateOp::ArrayCount
+            | AggregateOp::CountDistinctText
             | AggregateOp::DecimalSum
             | AggregateOp::LastPresentText
             | AggregateOp::LastDistinctText => {
@@ -559,6 +560,7 @@ pub fn project(profile: &str) -> Project {
                     AggregateOp::Join => (&["Code"], Some(46)),
                     AggregateOp::ItemAt => (&["Code"], Some(45)),
                     AggregateOp::ArrayCount
+                    | AggregateOp::CountDistinctText
                     | AggregateOp::DecimalSum
                     | AggregateOp::LastPresentText
                     | AggregateOp::LastDistinctText => {
