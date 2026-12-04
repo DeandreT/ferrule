@@ -143,9 +143,30 @@ pub(super) fn classify_target_connection(
     }
     let resolved = builder.resolve_iteration_feed(feed);
     if target.format == ComponentFormat::Json && !target_node.repeating && resolved.has_filter {
-        // First would invent a winner (and an empty object for no match), while
-        // MappedSequence omits no matches and rejects multiple matches at the
-        // JSON boundary. Neither establishes the authored singular contract.
+        if singular_filtered_json_object(
+            target,
+            target_path,
+            target_node,
+            builder,
+            &resolved,
+            copy_all,
+            structural_feeds.len(),
+        ) {
+            if connection_role.driver_port == input_key {
+                // MapForce JSON member creation omits an empty sequence and takes the
+                // first surviving value; target_iteration appends SequenceWindow::First(1).
+                iterations.push(TargetIteration {
+                    target_path: target_path.to_vec(),
+                    feed,
+                    target_port: Some(input_key),
+                    additional_feeds: Vec::new(),
+                    output: IterationOutput::MappedSequence,
+                    projects_whole_group: false,
+                    join: None,
+                });
+            }
+            return;
+        }
         // Reuse the rejected-iteration paths so child bindings cannot fall back
         // to the enclosing source context in the repair-oriented project.
         if builder.rejected_join_paths.insert(target_path.to_vec()) {
@@ -570,6 +591,38 @@ fn connected_structural_feeds(
     // Preserve distinct-feed enumeration and retain equal-feed occurrences.
     feeds.sort_by_key(|(feed, _)| *feed);
     feeds
+}
+
+fn singular_filtered_json_object(
+    target: &SchemaComponent,
+    target_path: &[String],
+    target_node: &SchemaNode,
+    builder: &GraphBuilder<'_>,
+    feed: &super::iteration::IterationFeed,
+    copy_all: bool,
+    structural_feed_count: usize,
+) -> bool {
+    !target_path.is_empty()
+        && !copy_all
+        && !target_node.json_array_wrapper
+        && !target_node.json_any
+        && target_node.alternatives().is_empty()
+        && target.dynamic_json.is_none()
+        && structural_feed_count == 1
+        && feed.sequence_component.is_none()
+        && feed.db_where_component.is_none()
+        && feed.order_issue.is_none()
+        && !feed.has_key_grouping
+        && !feed.has_start_grouping
+        && !feed.has_adjacent_grouping
+        && !feed.has_end_grouping
+        && !feed.has_block_grouping
+        && feed.distinct_key.is_none()
+        && feed.projections.is_empty()
+        && (!feed.has_sort || !feed.sort_keys.is_empty())
+        && builder
+            .iteration_source_path(feed)
+            .is_some_and(|source| is_group_sequence_path(builder, &source))
 }
 
 pub(super) fn mapped_group_sequence(

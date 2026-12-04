@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ir::{SchemaKind, Value, XML_TYPE_FIELD};
 use mapping::{IterationOutput, Node, NodeId, ScopeConstruction, SequenceWindow};
@@ -50,6 +50,7 @@ pub(super) fn build(
     let mut declared_branches = DeclaredBranches::default();
     let explicit_iterations = iterations.clone();
     let mut presence_paths = BTreeSet::new();
+    let mut singular_json_feeds = BTreeMap::new();
     for iteration in iterations {
         if let Some(lowered) = conditional_group_driver::build(
             &iteration,
@@ -76,7 +77,15 @@ pub(super) fn build(
             ) {
                 // Refused candidates leave every builder and ownership value
                 // unchanged; retain the ordinary import/fallback behavior.
-                build_one(iteration, target, &connected, builder, scopes, &mut skipped);
+                build_one_with_singular_feeds(
+                    iteration,
+                    target,
+                    &connected,
+                    builder,
+                    scopes,
+                    &mut skipped,
+                    &mut singular_json_feeds,
+                );
             }
         } else {
             build_concatenated(
@@ -485,7 +494,36 @@ fn build_one(
     scopes: &mut ScopeBuilder,
     skipped: &mut Vec<Vec<String>>,
 ) {
+    let mut singular_json_feeds = BTreeMap::new();
+    build_one_with_singular_feeds(
+        iteration,
+        target,
+        connected,
+        builder,
+        scopes,
+        skipped,
+        &mut singular_json_feeds,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_one_with_singular_feeds(
+    iteration: TargetIteration,
+    target: &SchemaComponent,
+    connected: &BTreeSet<Vec<String>>,
+    builder: &mut GraphBuilder<'_>,
+    scopes: &mut ScopeBuilder,
+    skipped: &mut Vec<Vec<String>>,
+    singular_json_feeds: &mut BTreeMap<Vec<String>, u32>,
+) {
     let target_path = iteration.target_path;
+    let join = iteration.join;
+    let singular_json_object = target.format == ComponentFormat::Json
+        && iteration.output == IterationOutput::MappedSequence
+        && join.is_none();
+    if singular_json_object && skipped.iter().any(|prefix| target_path.starts_with(prefix)) {
+        return;
+    }
     if iteration.output == IterationOutput::Repeated
         && schema_node_at(&target.schema, &target_path)
             .is_some_and(|node| node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
@@ -508,11 +546,25 @@ fn build_one(
         skipped.push(target_path);
         return;
     }
-    let join = iteration.join;
     let feed = builder.resolve_iteration_feed(iteration.feed);
     let inherited_filters =
         inherited_structural_filters(target, iteration.target_port, &feed, builder);
     let has_inherited_filter = !inherited_filters.is_empty();
+    if singular_json_object
+        && !has_inherited_filter
+        && singular_json_feeds
+            .iter()
+            .any(|(ancestor_path, ancestor_feed)| {
+                ancestor_path.len() < target_path.len()
+                    && target_path.starts_with(ancestor_path)
+                    && *ancestor_feed == iteration.feed
+            })
+    {
+        // An enclosing non-repeating JSON object already selected the first
+        // surviving item of this exact filtered feed; reuse that item context.
+        scopes.ensure_scope(&target_path);
+        return;
+    }
     if let Some(id) = join {
         match builder.prepare_join_iteration(
             id,
@@ -574,6 +626,41 @@ fn build_one(
             source_path.clone()
         }
     });
+    if singular_json_object && let Some(scope_source) = &scope_source {
+        let enclosing_has_iteration = scopes
+            .anchors
+            .keys()
+            .any(|path| path.len() < target_path.len() && target_path.starts_with(path));
+        let enclosing_anchor = scopes.enclosing_anchor(&target_path);
+        let context = builder.context_path(scope_source);
+        let enclosing_is_extra_source = enclosing_anchor.first().is_some_and(|first| {
+            builder
+                .source_names
+                .iter()
+                .skip(1)
+                .any(|name| name == first)
+        });
+        let same_source_enclosing = enclosing_has_iteration
+            && if scope_source.source == 0 {
+                !enclosing_is_extra_source
+            } else {
+                builder
+                    .source_names
+                    .get(scope_source.source)
+                    .is_some_and(|name| enclosing_anchor.first() == Some(name))
+            };
+        let strict_descendant =
+            context.starts_with(&enclosing_anchor) && context.len() > enclosing_anchor.len();
+        if same_source_enclosing && !strict_descendant {
+            builder.rejected_join_paths.insert(target_path.clone());
+            builder.warnings.push(format!(
+                "filtered source into non-repeating JSON object `{}` is unsupported: filtered source does not descend from the enclosing iteration context; group and descendant bindings skipped",
+                target_path.join("/")
+            ));
+            skipped.push(target_path);
+            return;
+        }
+    }
     let iteration_anchor = scope_source.as_ref().map_or_else(
         || scopes.enclosing_anchor(&target_path),
         |source| builder.context_path(source),
@@ -951,6 +1038,13 @@ fn build_one(
         skipped.push(target_path);
         return;
     }
+    let mut windows = windows.unwrap_or_default();
+    if singular_json_object && !feed.has_terminal_default_first() {
+        let one = builder.alloc(Node::Const {
+            value: Value::Int(1),
+        });
+        windows.push(SequenceWindow::First { count: one });
+    }
     let post_group_filter = if feed.filter_after_grouping {
         filter.take()
     } else {
@@ -968,7 +1062,7 @@ fn build_one(
         sort_descending: primary_sort.is_some_and(|key| key.descending),
         sort_then_by: sort_keys.into_iter().skip(1).collect(),
         sort_filter_order: feed.sort_filter_order,
-        windows: windows.unwrap_or_default(),
+        windows,
     };
     let copies_current_source =
         source_path.as_ref() == scope_source.as_ref() && join.is_none() && sequence.is_none();
@@ -992,6 +1086,9 @@ fn build_one(
         let context = builder.context_path(scope_source);
         scopes.add_iteration(&target_path, &context, nodes, iteration.output);
         builder.record_scope_projection(iteration.feed, &context, &target_path);
+        if singular_json_object {
+            singular_json_feeds.insert(target_path.clone(), iteration.feed);
+        }
     }
     if feed.projects_whole_group || iteration.projects_whole_group {
         project_whole_group(
