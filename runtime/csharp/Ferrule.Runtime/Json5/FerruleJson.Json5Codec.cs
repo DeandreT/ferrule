@@ -13,8 +13,8 @@ public static partial class FerruleJson
         string source,
         Func<FerruleInstance, FerruleInstance> mapping
     ) =>
-        ExecuteJson5Accepted(sourceDescriptor, targetDescriptor, source, mapping, static output =>
-            output.Text.ToString()
+        ExecuteJson5Accepted(sourceDescriptor, targetDescriptor, source, mapping, static writer =>
+            writer.ToText()
         );
 
     internal static byte[] ExecuteJson5AcceptedUtf8(
@@ -22,14 +22,17 @@ public static partial class FerruleJson
         string targetDescriptor,
         string source,
         Func<FerruleInstance, FerruleInstance> mapping
-    ) => ExecuteJson5Accepted(sourceDescriptor, targetDescriptor, source, mapping, CanonicalUtf8);
+    ) =>
+        ExecuteJson5Accepted(sourceDescriptor, targetDescriptor, source, mapping, static writer =>
+            writer.ToBytes()
+        );
 
     private static T ExecuteJson5Accepted<T>(
         string sourceDescriptor,
         string targetDescriptor,
         string source,
         Func<FerruleInstance, FerruleInstance> mapping,
-        Func<CanonicalOutput, T> complete
+        Func<CanonicalJsonWriter, T> complete
     )
     {
         var inputSchema = Json5Schema(sourceDescriptor, FerruleJson5SchemaSide.Source);
@@ -76,7 +79,7 @@ public static partial class FerruleJson
         }
         try
         {
-            return complete(Json5Serialize(outputSchema, output));
+            return Json5Serialize(outputSchema, output, complete);
         }
         catch (Exception error)
         {
@@ -172,34 +175,22 @@ public static partial class FerruleJson
         }
     }
 
-    private static CanonicalOutput Json5Serialize(JsonSchemaNode schema, FerruleInstance instance)
+    private static T Json5Serialize<T>(
+        JsonSchemaNode schema,
+        FerruleInstance instance,
+        Func<CanonicalJsonWriter, T> complete
+    )
     {
         ArgumentNullException.ThrowIfNull(instance);
         try
         {
             // Same strict writer/number canonicalization as SerializeEmbedded;
             // profile forbids its repeated-root-array special case.
-            var buffer = new ArrayBufferWriter<byte>();
-            using (
-                var writer = new Utf8JsonWriter(
-                    buffer,
-                    new JsonWriterOptions
-                    {
-                        Indented = true,
-                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                        MaxDepth = MaximumDepth,
-                        SkipValidation = false,
-                    }
-                )
-            )
-            {
-                WriteNode(writer, schema, instance, new NodeBudget(), 0);
-            }
-            var text = CanonicalizeOutputText(buffer.WrittenSpan);
-            text.Append('\n');
+            using var writer = new CanonicalJsonWriter(compact: false, usePool: true);
+            WriteNode(writer, schema, instance, new NodeBudget(), 0);
+            writer.FinishDocument();
             // The limit applies before either route materializes the document.
-            var bytes = CanonicalUtf8Length(text)
-                ?? FerruleJson5Syntax.CountBoundaryBytes(text.ToString());
+            var bytes = writer.WrittenCount;
             if (bytes > MaximumDocumentBytes)
             {
                 throw new FerruleJson5ResourceException(
@@ -208,7 +199,7 @@ public static partial class FerruleJson
                     MaximumDocumentBytes
                 );
             }
-            return new CanonicalOutput(text, bytes);
+            return complete(writer);
         }
         catch (FerruleRuntimeException)
         {

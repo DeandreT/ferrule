@@ -761,7 +761,7 @@ public static partial class FerruleJson
     /// present one is a gap, which is never padded with <c>null</c>.
     /// </summary>
     private static void WriteTuple(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode frame,
         JsonTupleLayout layout,
         FerruleInstance instance,
