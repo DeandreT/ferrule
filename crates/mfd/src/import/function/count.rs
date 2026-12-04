@@ -9,11 +9,55 @@ pub(super) fn signature_valid(
     inputs: &[Option<u32>],
     output_pins: &[Option<u32>],
 ) -> bool {
-    signature(component, inputs, output_pins, &["sources", "targets"])
+    signature(
+        component,
+        inputs,
+        output_pins,
+        &["sources", "targets"],
+        false,
+    )
+}
+
+/// Admits only a pure design comment `<data><comment><text>...</text></comment></data>`
+/// with no attributes or other child elements. Empty `<data/>` and non-comment
+/// data elements remain refused.
+pub(super) fn is_comment_only_data(node: roxmltree::Node<'_, '_>) -> bool {
+    if !node.has_tag_name("data")
+        || node.tag_name().namespace().is_some()
+        || node.attributes().len() != 0
+        || node
+            .children()
+            .any(|n| n.is_text() && n.text().is_some_and(|s| !s.trim().is_empty()))
+    {
+        return false;
+    }
+    let mut children = node.children().filter(roxmltree::Node::is_element);
+    let (Some(comment), None) = (children.next(), children.next()) else {
+        return false;
+    };
+    if !comment.has_tag_name("comment")
+        || comment.tag_name().namespace().is_some()
+        || comment.attributes().len() != 0
+        || comment
+            .children()
+            .any(|n| n.is_text() && n.text().is_some_and(|s| !s.trim().is_empty()))
+    {
+        return false;
+    }
+    let mut texts = comment.children().filter(roxmltree::Node::is_element);
+    let Some(text) = texts.next() else {
+        return true;
+    };
+    texts.next().is_none()
+        && text.has_tag_name("text")
+        && text.tag_name().namespace().is_none()
+        && text.attributes().len() == 0
+        && !text.children().any(|n| n.is_element())
 }
 
 /// The same signature as [`signature_valid`], also admitting the layout-only
-/// children saved designs carry: at most one `view` and an empty `properties`.
+/// children saved designs carry: at most one `view`, an empty `properties`, an
+/// optional comment-only `data`, and an explicit positioned `pos="0"` context pin.
 /// Filtered Count lowering refuses anything else, so it uses this spelling;
 /// constructed-record admission keeps the strict one.
 pub(super) fn filtered_signature_valid(
@@ -34,12 +78,14 @@ pub(super) fn filtered_signature_valid(
                                 || node.is_text()
                                     && node.text().is_some_and(|s| !s.trim().is_empty())
                         }))
+                && (!child.has_tag_name("data") || is_comment_only_data(child))
         })
         && signature(
             component,
             inputs,
             output_pins,
-            &["sources", "targets", "view", "properties"],
+            &["sources", "targets", "view", "properties", "data"],
+            true,
         )
 }
 
@@ -48,6 +94,7 @@ fn signature(
     inputs: &[Option<u32>],
     output_pins: &[Option<u32>],
     children: &[&str],
+    allow_keyed_context: bool,
 ) -> bool {
     if !matches!(
         (
@@ -76,19 +123,34 @@ fn signature(
     let Some(sequence_key) = parse_u32(sequence.attribute("key")) else {
         return false;
     };
+    let (context_valid, context_key) = if exact_metadata_leaf(*context, &[])
+        || exact_metadata_leaf(*context, &["pos"]) && context.attribute("pos") == Some("0")
+    {
+        (true, None)
+    } else if allow_keyed_context
+        && exact_metadata_leaf(*context, &["pos", "key"])
+        && context.attribute("pos") == Some("0")
+        && let Some(key) = parse_u32(context.attribute("key"))
+    {
+        (key != sequence_key, Some(key))
+    } else {
+        (false, None)
+    };
     sources.attributes().len() == 0
         && !sources
             .children()
             .any(|node| node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()))
         && context.has_tag_name("datapoint")
         && sequence.has_tag_name("datapoint")
-        && (exact_metadata_leaf(*context, &[])
-            || exact_metadata_leaf(*context, &["pos"]) && context.attribute("pos") == Some("0"))
+        && context_valid
         && exact_metadata_leaf(*sequence, &["pos", "key"])
         && sequence.attribute("pos") == Some("1")
-        && inputs == [None, Some(sequence_key)]
-        && exact_substitution_pins(component, "targets", 1)
-            .is_some_and(|keys| output_pins == [Some(keys[0])] && sequence_key != keys[0])
+        && inputs == [context_key, Some(sequence_key)]
+        && exact_substitution_pins(component, "targets", 1).is_some_and(|keys| {
+            output_pins == [Some(keys[0])]
+                && sequence_key != keys[0]
+                && context_key != Some(keys[0])
+        })
 }
 
 #[cfg(test)]
@@ -170,6 +232,11 @@ mod tests {
                 "</component>",
                 &format!("{view}<properties> </properties></component>"),
             ),
+            count.replace(
+                "</component>",
+                "<data><comment><text>note</text></comment></data></component>",
+            ),
+            count.replace("<datapoint/>", "<datapoint pos=\"0\" key=\"62\"/>"),
         ] {
             assert_eq!(filtered(&text), (false, true), "{text}");
         }
@@ -180,6 +247,13 @@ mod tests {
             count.replace("</component>", "<properties><x/></properties></component>"),
             count.replace("</component>", "<properties>text</properties></component>"),
             count.replace("</component>", "<data/></component>"),
+            count.replace("</component>", "<data><other/></data></component>"),
+            count.replace(
+                "</component>",
+                "<data><comment attr=\"1\"><text>note</text></comment></data></component>",
+            ),
+            count.replace("<datapoint/>", "<datapoint pos=\"0\" key=\"61\"/>"),
+            count.replace("<datapoint/>", "<datapoint pos=\"0\" key=\"60\"/>"),
             count.replace("</sources>", "</sources><sources/>"),
             count.replace("<datapoint/>", "<datapoint key=\"62\"/>"),
         ] {

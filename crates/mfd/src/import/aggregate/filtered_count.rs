@@ -43,6 +43,7 @@ struct Candidate {
 }
 struct Plan {
     distinct: bool,
+    context: Option<Vec<String>>,
     owner: Vec<String>,
     suffix: Vec<String>,
     repeated_scalar: bool,
@@ -492,6 +493,23 @@ impl Compiler<'_, '_, '_> {
         }
         let owner = copy_path(&path[..split], self.budget)?;
         let suffix = copy_path(&path[split..], self.budget)?;
+        let context = if count.inputs.first().copied().flatten().is_some() {
+            let context_feed = self.input(count, 0)?;
+            let context_path = self.source(context_feed)?;
+            if !owner.starts_with(&context_path) {
+                return Err("Count context does not enclose counted path".into());
+            }
+            if !context_path.is_empty()
+                && !exact_node(&source.schema, &context_path, self.budget)?.repeating
+            {
+                return Err(
+                    "Count context must be the document root or a repeating ancestor".into(),
+                );
+            }
+            Some(context_path)
+        } else {
+            None
+        };
         let mut visited = 0;
         let predicate = predicate_feed
             .map(|feed| self.predicate(feed, &path, 0, &mut BTreeSet::new(), &mut visited))
@@ -504,6 +522,7 @@ impl Compiler<'_, '_, '_> {
         }
         Ok(Plan {
             distinct,
+            context,
             owner,
             suffix,
             repeated_scalar: leaf.repeating,
@@ -824,7 +843,7 @@ impl GraphBuilder<'_> {
                 .find(|c| c.registration == Some(index))
                 .ok_or("missing Count candidate")?;
             let plan = candidate.plan.as_ref().map_err(String::clone)?;
-            let proof = receiver::root(&self.sources[0].schema, plan, budget)?;
+            let proof = receiver::template(&self.sources[0].schema, plan, budget)?;
             let Mode::Sum(_) = proof.mode else {
                 return Err("root Count template is not Sum".into());
             };

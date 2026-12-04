@@ -486,6 +486,7 @@ fn review_p4_only_element_roles_can_supply_repeated_frames_on_the_final_owner_ch
         let schema = SchemaNode::group("Source", vec![field]);
         let plan = Plan {
             distinct: false,
+            context: None,
             owner: vec![name.into()],
             suffix: Vec::new(),
             repeated_scalar: true,
@@ -512,6 +513,7 @@ fn review_p4_only_element_roles_can_supply_repeated_frames_on_the_final_owner_ch
         );
         let plan = Plan {
             distinct: false,
+            context: None,
             owner: vec!["Value".into()],
             suffix: Vec::new(),
             repeated_scalar: true,

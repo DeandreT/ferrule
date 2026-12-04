@@ -710,7 +710,10 @@ fn filtered_count_signature(component: &roxmltree::Node) -> bool {
         (Some("core" | "lang"), Some("5"), Some("normalize-space" | "trim" | "empty")) => 1,
         _ => return false,
     };
-    if !exact_component_children(component, &["sources", "targets", "view", "properties"]) {
+    if !exact_component_children(
+        component,
+        &["sources", "targets", "view", "properties", "data"],
+    ) {
         return false;
     }
     let mut seen = BTreeSet::new();
@@ -722,6 +725,7 @@ fn filtered_count_signature(component: &roxmltree::Node) -> bool {
                         n.is_element()
                             || n.is_text() && n.text().is_some_and(|s| !s.trim().is_empty())
                     }))
+            || child.has_tag_name("data") && !count::is_comment_only_data(child)
         {
             return false;
         }
