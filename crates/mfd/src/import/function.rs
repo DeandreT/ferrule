@@ -744,8 +744,7 @@ fn filtered_count_signature(component: &roxmltree::Node) -> bool {
         return false;
     };
     let outputs = if component.attribute("kind") == Some("3") {
-        exact_substitution_pins(component, "targets", 2)
-            .or_else(|| exact_substitution_pins(component, "targets", 1))
+        exact_filter_target_pins(component)
     } else {
         exact_substitution_pins(component, "targets", 1)
     };
@@ -754,6 +753,74 @@ fn filtered_count_signature(component: &roxmltree::Node) -> bool {
     };
     let mut keys = BTreeSet::new();
     inputs.iter().chain(&outputs).all(|key| keys.insert(*key))
+}
+
+fn exact_filter_target_pins(component: &roxmltree::Node) -> Option<Vec<u32>> {
+    let mut containers = component
+        .children()
+        .filter(|node| node.has_tag_name("targets"));
+    let container = containers.next()?;
+    if containers.next().is_some()
+        || container.tag_name().namespace().is_some()
+        || container.attributes().len() != 0
+        || container
+            .children()
+            .any(|node| node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()))
+    {
+        return None;
+    }
+    let points: Vec<_> = container
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
+    if points.len() == 1 {
+        return exact_substitution_pins(component, "targets", 1);
+    }
+    if points.len() != 2 {
+        return None;
+    }
+    let mut keys = Vec::new();
+    let mut seen_keys = BTreeSet::new();
+    let mut positions = BTreeSet::new();
+    for (index, point) in points.iter().enumerate() {
+        if !point.has_tag_name("datapoint") {
+            return None;
+        }
+        let position = match point.attribute("pos") {
+            Some(raw) => usize::try_from(parse_u32(Some(raw))?).ok()?,
+            None => index,
+        };
+        if position >= 2 || !positions.insert(position) {
+            return None;
+        }
+        if point.attribute("key").is_some() {
+            if !exact_metadata_leaf(
+                *point,
+                if point.attribute("pos").is_some() {
+                    &["pos", "key"]
+                } else {
+                    &["key"]
+                },
+            ) {
+                return None;
+            }
+            let key = parse_u32(point.attribute("key"))?;
+            if !seen_keys.insert(key) {
+                return None;
+            }
+            keys.push(key);
+        } else if !exact_metadata_leaf(
+            *point,
+            if point.attribute("pos").is_some() {
+                &["pos"]
+            } else {
+                &[]
+            },
+        ) {
+            return None;
+        }
+    }
+    (!keys.is_empty()).then_some(keys)
 }
 
 fn exact_substitution_pins(
