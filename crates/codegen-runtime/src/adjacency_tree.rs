@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use functions::{AdjacencyTreeError, AdjacencyTreeSpec, build_adjacency_tree};
 
 use crate::{
     BasicScopeContext, Instance, MAX_GENERATED_SEQUENCE_ITEMS, MAX_RECURSIVE_SEQUENCE_DEPTH,
@@ -18,8 +18,18 @@ pub struct AdjacencyTreeFields<'a> {
     pub target_children: &'a str,
 }
 
-struct Row {
-    key: String,
+fn map_error(error: AdjacencyTreeError) -> RuntimeError {
+    match error {
+        AdjacencyTreeError::TooLarge { max } => RuntimeError::AdjacencyTreeTooLarge { max },
+        AdjacencyTreeError::DuplicateKey { key } => RuntimeError::DuplicateAdjacencyKey { key },
+        AdjacencyTreeError::InvalidRoot { found } => RuntimeError::InvalidAdjacencyRoot { found },
+        AdjacencyTreeError::RootCount { count } => RuntimeError::AdjacencyRootCount { count },
+        AdjacencyTreeError::Depth { limit } => RuntimeError::AdjacencyTreeDepth { limit },
+        AdjacencyTreeError::Cycle { key } => RuntimeError::AdjacencyCycle { key },
+        AdjacencyTreeError::InvalidField { role, path, found } => {
+            RuntimeError::InvalidAdjacencyField { role, path, found }
+        }
+    }
 }
 
 /// Builds one recursive target group from a flat string-keyed adjacency list.
@@ -64,154 +74,19 @@ where
     I: IntoIterator<Item = &'a Instance>,
     I::IntoIter: ExactSizeIterator,
 {
-    let AdjacencyTreeFields {
-        key,
-        parent,
-        target_key,
-        target_children,
-        ..
-    } = *fields;
-    let collection = collection.into_iter();
-    if collection.len() as u128 > MAX_GENERATED_SEQUENCE_ITEMS {
-        return Err(RuntimeError::AdjacencyTreeTooLarge {
-            max: MAX_GENERATED_SEQUENCE_ITEMS,
-        });
-    }
-
-    let mut rows = Vec::with_capacity(collection.len());
-    let mut by_key = BTreeMap::new();
-    let mut by_parent: BTreeMap<Option<String>, Vec<usize>> = BTreeMap::new();
-    for (index, instance) in collection.enumerate() {
-        let key = string_field(instance, key, "key")?;
-        if by_key.insert(key.clone(), index).is_some() {
-            return Err(RuntimeError::DuplicateAdjacencyKey { key });
-        }
-        let parent = optional_string_field(instance, parent, "parent")?;
-        by_parent.entry(parent).or_default().push(index);
-        rows.push(Row { key });
-    }
-
-    let selected_root = match root().transpose()? {
-        Some(Value::Null | Value::JsonNull(_)) | None => None,
-        Some(Value::String(value)) => Some(value),
-        Some(value) => {
-            return Err(RuntimeError::InvalidAdjacencyRoot {
-                found: value.type_name(),
-            });
-        }
-    };
-    let roots = by_parent
-        .get(&selected_root)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if roots.len() != 1 {
-        return Err(RuntimeError::AdjacencyRootCount { count: roots.len() });
-    }
-    build_row(
-        roots[0],
-        &rows,
-        &by_parent,
-        target_key,
-        target_children,
-        0,
-        &mut Vec::new(),
+    build_adjacency_tree(
+        collection,
+        &AdjacencyTreeSpec {
+            key: fields.key,
+            parent: fields.parent,
+            target_key: fields.target_key,
+            target_children: fields.target_children,
+        },
+        MAX_GENERATED_SEQUENCE_ITEMS,
+        MAX_RECURSIVE_SEQUENCE_DEPTH,
+        || root().transpose(),
+        map_error,
     )
-}
-
-fn build_row(
-    index: usize,
-    rows: &[Row],
-    by_parent: &BTreeMap<Option<String>, Vec<usize>>,
-    target_key: &str,
-    target_children: &str,
-    depth: usize,
-    active: &mut Vec<usize>,
-) -> Result<Instance, RuntimeError> {
-    if depth >= MAX_RECURSIVE_SEQUENCE_DEPTH {
-        return Err(RuntimeError::AdjacencyTreeDepth {
-            limit: MAX_RECURSIVE_SEQUENCE_DEPTH,
-        });
-    }
-    if active.contains(&index) {
-        return Err(RuntimeError::AdjacencyCycle {
-            key: rows[index].key.clone(),
-        });
-    }
-    active.push(index);
-    let row = &rows[index];
-    let child_indices = by_parent
-        .get(&Some(row.key.clone()))
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let children = child_indices
-        .iter()
-        .map(|child| {
-            build_row(
-                *child,
-                rows,
-                by_parent,
-                target_key,
-                target_children,
-                depth + 1,
-                active,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    active.pop();
-    Ok(Instance::Group(
-        (vec![
-            (
-                target_key.to_string(),
-                Instance::Scalar(Value::String(row.key.clone())),
-            ),
-            (target_children.to_string(), Instance::Repeated(children)),
-        ])
-        .into(),
-    ))
-}
-
-fn string_field(
-    instance: &Instance,
-    path: &[&str],
-    role: &'static str,
-) -> Result<String, RuntimeError> {
-    match field_scalar(instance, path) {
-        Some(Value::String(value)) => Ok(value.clone()),
-        Some(value) => Err(RuntimeError::InvalidAdjacencyField {
-            role,
-            path: path.join("/"),
-            found: value.type_name(),
-        }),
-        None => Err(RuntimeError::InvalidAdjacencyField {
-            role,
-            path: path.join("/"),
-            found: "missing value",
-        }),
-    }
-}
-
-fn optional_string_field(
-    instance: &Instance,
-    path: &[&str],
-    role: &'static str,
-) -> Result<Option<String>, RuntimeError> {
-    match field_scalar(instance, path) {
-        Some(Value::Null | Value::JsonNull(_)) | None => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(value) => Err(RuntimeError::InvalidAdjacencyField {
-            role,
-            path: path.join("/"),
-            found: value.type_name(),
-        }),
-    }
-}
-
-fn field_scalar<'a>(instance: &'a Instance, path: &[&str]) -> Option<&'a Value> {
-    let mut current = instance;
-    for segment in path {
-        current = current.field(segment)?;
-    }
-    current.as_scalar()
 }
 
 #[cfg(test)]

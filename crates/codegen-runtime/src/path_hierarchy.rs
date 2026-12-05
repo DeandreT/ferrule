@@ -1,113 +1,15 @@
-use crate::{BasicScopeContext, Instance, RuntimeError, ScopeContext, SourceOwnerRef, Value};
+pub use functions::{MAX_PATH_HIERARCHY_DEPTH, MAX_PATH_HIERARCHY_ITEMS};
+use functions::{PathHierarchyError, PathHierarchyOutputFields, build_path_hierarchy};
 
-pub const MAX_PATH_HIERARCHY_DEPTH: usize = 256;
-pub const MAX_PATH_HIERARCHY_ITEMS: usize = 1_000_000;
+use crate::{BasicScopeContext, Instance, RuntimeError, ScopeContext, SourceOwnerRef};
 
-#[derive(Debug)]
-struct Directory {
-    name: String,
-    files: Vec<String>,
-    directories: Vec<Self>,
-}
-
-impl Directory {
-    fn new(name: String) -> Self {
-        Self {
-            name,
-            files: Vec::new(),
-            directories: Vec::new(),
-        }
+fn map_error(error: PathHierarchyError) -> RuntimeError {
+    match error {
+        PathHierarchyError::ValueType { found } => RuntimeError::PathHierarchyValueType { found },
+        PathHierarchyError::Depth { limit } => RuntimeError::PathHierarchyDepth { limit },
+        PathHierarchyError::TooLarge { max } => RuntimeError::PathHierarchyTooLarge { max },
+        PathHierarchyError::RootCount { count } => RuntimeError::PathHierarchyRootCount { count },
     }
-
-    fn insert(
-        &mut self,
-        path: &str,
-        separator: &str,
-        depth: usize,
-        materialized: &mut usize,
-    ) -> Result<(), RuntimeError> {
-        if depth >= MAX_PATH_HIERARCHY_DEPTH {
-            return Err(RuntimeError::PathHierarchyDepth {
-                limit: MAX_PATH_HIERARCHY_DEPTH,
-            });
-        }
-        let Some((directory, remainder)) = path.split_once(separator) else {
-            reserve_item(materialized)?;
-            self.files.push(path.to_string());
-            return Ok(());
-        };
-        let child = match self
-            .directories
-            .iter()
-            .position(|child| child.name == directory)
-        {
-            Some(index) => &mut self.directories[index],
-            None => {
-                reserve_item(materialized)?;
-                self.directories.push(Self::new(directory.to_string()));
-                self.directories
-                    .last_mut()
-                    .ok_or(RuntimeError::PathHierarchyTooLarge {
-                        max: MAX_PATH_HIERARCHY_ITEMS,
-                    })?
-            }
-        };
-        child.insert(remainder, separator, depth + 1, materialized)
-    }
-
-    fn into_instance(
-        self,
-        directories_field: &str,
-        files_field: &str,
-        name_field: &str,
-    ) -> Instance {
-        let files = self
-            .files
-            .into_iter()
-            .map(|name| {
-                Instance::Group(
-                    (vec![(
-                        name_field.to_string(),
-                        Instance::Scalar(Value::String(name)),
-                    )])
-                    .into(),
-                )
-            })
-            .collect();
-        let directories = self
-            .directories
-            .into_iter()
-            .map(|directory| directory.into_instance(directories_field, files_field, name_field))
-            .collect();
-        Instance::Group(
-            (vec![
-                (files_field.to_string(), Instance::Repeated(files)),
-                (
-                    directories_field.to_string(),
-                    Instance::Repeated(directories),
-                ),
-                (
-                    name_field.to_string(),
-                    Instance::Scalar(Value::String(self.name)),
-                ),
-            ])
-            .into(),
-        )
-    }
-}
-
-fn reserve_item(materialized: &mut usize) -> Result<(), RuntimeError> {
-    *materialized = materialized
-        .checked_add(1)
-        .ok_or(RuntimeError::PathHierarchyTooLarge {
-            max: MAX_PATH_HIERARCHY_ITEMS,
-        })?;
-    if *materialized > MAX_PATH_HIERARCHY_ITEMS {
-        return Err(RuntimeError::PathHierarchyTooLarge {
-            max: MAX_PATH_HIERARCHY_ITEMS,
-        });
-    }
-    Ok(())
 }
 
 /// Builds one recursively nested directory tree from a repeated scalar path.
@@ -120,15 +22,18 @@ pub fn path_hierarchy(
     name_field: &str,
 ) -> Result<Instance, RuntimeError> {
     let candidates = context.walk_source(collection);
-    build(
+    build_path_hierarchy(
         candidates
             .iter()
             .filter_map(|candidate| candidate.current_instance()),
         separator,
-        directories_field,
-        files_field,
-        name_field,
+        PathHierarchyOutputFields {
+            directories: directories_field,
+            files: files_field,
+            name: name_field,
+        },
     )
+    .map_err(map_error)
 }
 
 /// Builds the same tree from one exact owner's collection. A same-owner frame
@@ -143,83 +48,24 @@ pub fn owned_path_hierarchy(
     name_field: &str,
 ) -> Result<Instance, RuntimeError> {
     let candidates = context.walk_owned_source(owner, collection)?;
-    build(
+    build_path_hierarchy(
         candidates
             .iter()
             .filter_map(|candidate| candidate.context().legacy_view().current_instance()),
         separator,
-        directories_field,
-        files_field,
-        name_field,
+        PathHierarchyOutputFields {
+            directories: directories_field,
+            files: files_field,
+            name: name_field,
+        },
     )
-}
-
-fn build<'a>(
-    items: impl IntoIterator<Item = &'a Instance>,
-    separator: &str,
-    directories_field: &str,
-    files_field: &str,
-    name_field: &str,
-) -> Result<Instance, RuntimeError> {
-    let mut roots = Vec::<Directory>::new();
-    let mut materialized = 0usize;
-    for item in items {
-        let value = match item {
-            Instance::Scalar(Value::String(value)) => value.as_str(),
-            Instance::Scalar(Value::Null | Value::JsonNull(_) | Value::XmlNil(_)) => "",
-            Instance::Scalar(value) => {
-                return Err(RuntimeError::PathHierarchyValueType {
-                    found: value.type_name(),
-                });
-            }
-            instance => {
-                return Err(RuntimeError::PathHierarchyValueType {
-                    found: instance_kind(instance),
-                });
-            }
-        };
-        if value.is_empty() {
-            continue;
-        }
-        let Some((root, remainder)) = value.split_once(separator) else {
-            continue;
-        };
-        let directory = match roots.iter().position(|candidate| candidate.name == root) {
-            Some(index) => &mut roots[index],
-            None => {
-                reserve_item(&mut materialized)?;
-                roots.push(Directory::new(root.to_string()));
-                roots
-                    .last_mut()
-                    .ok_or(RuntimeError::PathHierarchyTooLarge {
-                        max: MAX_PATH_HIERARCHY_ITEMS,
-                    })?
-            }
-        };
-        directory.insert(remainder, separator, 1, &mut materialized)?;
-    }
-    if roots.len() != 1 {
-        return Err(RuntimeError::PathHierarchyRootCount { count: roots.len() });
-    }
-    let root = roots
-        .pop()
-        .ok_or(RuntimeError::PathHierarchyRootCount { count: 0 })?;
-    Ok(root.into_instance(directories_field, files_field, name_field))
-}
-
-const fn instance_kind(instance: &Instance) -> &'static str {
-    match instance {
-        Instance::Scalar(_) => "scalar",
-        Instance::Group(_) => "group",
-        Instance::Repeated(_) => "repeated collection",
-        Instance::MappedSequence(_) => "mapped sequence",
-        Instance::DocumentSet(_) => "document set",
-    }
+    .map_err(map_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Value;
 
     fn source(values: impl IntoIterator<Item = Value>) -> Instance {
         Instance::Group(

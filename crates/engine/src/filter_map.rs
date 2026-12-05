@@ -1,108 +1,24 @@
-use std::cell::Cell;
 use std::collections::HashSet;
 
+pub use functions::{
+    FilterMapBoundaryKind, FilterMapBudgetKind, FilterMapLimitError, FilterMapLimits,
+    FilterMapPhase, MAX_FILTER_MAP_SOURCE_ITEMS, MAX_FILTER_MAP_WORK,
+};
+use functions::{
+    FilterMapBudgetError, FilterMapBudgetState, FilterMapValueError, filter_map_range_len,
+    require_filter_map_value, run_filter_map_stages,
+};
 use ir::{Instance, ScalarType, Value};
 use mapping::{FilterMapV1, FunctionId, NodeId, SequenceExpr};
-use thiserror::Error;
 
 use crate::eval_expr::EvalProgram;
 use crate::sequence::{MAX_GENERATED_SEQUENCE_ITEMS, eval_sequence_arg, sequence_integer};
 use crate::source_iteration::PositionFrame;
 use crate::{EngineError, user_function};
 
-pub const MAX_FILTER_MAP_SOURCE_ITEMS: u128 = 1_000_000;
-pub const MAX_FILTER_MAP_WORK: u128 = 10_000_000;
-
-/// Run-wide ceilings for filter/map subevaluations only. These are not RAM or
-/// wall-time limits; legacy sequence and ordinary UDF paths keep their policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FilterMapLimits {
-    source_items: u128,
-    work: u128,
-}
-
-#[derive(Debug, Error, PartialEq, Eq)]
-#[error("filter/map {kind:?} limit {requested} exceeds ceiling {max}")]
-pub struct FilterMapLimitError {
-    pub kind: FilterMapBudgetKind,
-    pub requested: u128,
-    pub max: u128,
-}
-
-impl FilterMapLimits {
-    /// A host may lower either ceiling, including to zero, but cannot raise it.
-    pub fn new(source_items: u128, work: u128) -> Result<Self, FilterMapLimitError> {
-        for (kind, requested, max) in [
-            (
-                FilterMapBudgetKind::SourceItems,
-                source_items,
-                MAX_FILTER_MAP_SOURCE_ITEMS,
-            ),
-            (FilterMapBudgetKind::Work, work, MAX_FILTER_MAP_WORK),
-        ] {
-            if requested > max {
-                return Err(FilterMapLimitError {
-                    kind,
-                    requested,
-                    max,
-                });
-            }
-        }
-        Ok(Self { source_items, work })
-    }
-
-    pub const fn source_items(self) -> u128 {
-        self.source_items
-    }
-    pub const fn work(self) -> u128 {
-        self.work
-    }
-}
-
-impl Default for FilterMapLimits {
-    fn default() -> Self {
-        Self {
-            source_items: MAX_FILTER_MAP_SOURCE_ITEMS,
-            work: MAX_FILTER_MAP_WORK,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilterMapBudgetKind {
-    SourceItems,
-    Work,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilterMapPhase {
-    Source,
-    Capture,
-    Predicate,
-    Mapper,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilterMapBoundaryKind {
-    NodeEvaluation,
-    CallEntry,
-    SourceReservation,
-    StageItem,
-    Result,
-}
-
 /// Exact pre-work or failure boundary in one descriptor invocation. Function
 /// and node IDs remain qualified, and source_position is never the dense index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FilterMapBoundary {
-    pub item: NodeId,
-    pub phase: FilterMapPhase,
-    pub capture_index: Option<usize>,
-    pub source_position: Option<usize>,
-    pub function: Option<FunctionId>,
-    pub node: Option<NodeId>,
-    pub kind: FilterMapBoundaryKind,
-}
+pub type FilterMapBoundary = functions::FilterMapBoundary<FunctionId>;
 
 /// A synchronous run-owned checker. It is consulted before charged work and
 /// source reservation/allocation; it does not interrupt a builtin in progress.
@@ -147,12 +63,32 @@ pub(crate) trait FilterMapTestSink {
 }
 
 pub(crate) struct FilterMapRunState<'a> {
-    limits: FilterMapLimits,
-    source_items: Cell<u128>,
-    work: Cell<u128>,
+    budget: FilterMapBudgetState,
     cancellation: Option<&'a dyn FilterMapCancellation>,
     #[cfg(test)]
     test_sink: Option<&'a dyn FilterMapTestSink>,
+}
+
+fn map_budget_error(boundary: FilterMapBoundary, error: FilterMapBudgetError) -> EngineError {
+    wrap(
+        boundary,
+        match error {
+            FilterMapBudgetError::GeneratedSequenceTooLarge { requested, max } => {
+                EngineError::GeneratedSequenceTooLarge { requested, max }
+            }
+            FilterMapBudgetError::Budget {
+                kind,
+                used,
+                requested,
+                max,
+            } => EngineError::FilterMapBudget {
+                kind,
+                used,
+                requested,
+                max,
+            },
+        },
+    )
 }
 
 impl<'a> FilterMapRunState<'a> {
@@ -161,9 +97,7 @@ impl<'a> FilterMapRunState<'a> {
         cancellation: Option<&'a dyn FilterMapCancellation>,
     ) -> Self {
         Self {
-            limits,
-            source_items: Cell::new(0),
-            work: Cell::new(0),
+            budget: FilterMapBudgetState::new(limits),
             cancellation,
             #[cfg(test)]
             test_sink: None,
@@ -172,7 +106,8 @@ impl<'a> FilterMapRunState<'a> {
 
     #[cfg(test)]
     pub(crate) fn counters(&self) -> (u128, u128) {
-        (self.source_items.get(), self.work.get())
+        let counters = self.budget.counters();
+        (counters.source_items, counters.work)
     }
 
     #[cfg(test)]
@@ -200,20 +135,9 @@ impl<'a> FilterMapRunState<'a> {
 
     fn charge(&self, boundary: FilterMapBoundary) -> Result<(), EngineError> {
         self.check(boundary)?;
-        let used = self.work.get();
-        if used >= self.limits.work {
-            return Err(wrap(
-                boundary,
-                EngineError::FilterMapBudget {
-                    kind: FilterMapBudgetKind::Work,
-                    used,
-                    requested: 1,
-                    max: self.limits.work,
-                },
-            ));
-        }
-        self.work.set(used + 1);
-        Ok(())
+        self.budget
+            .charge_work()
+            .map_err(|error| map_budget_error(boundary, error))
     }
 
     fn reserve(&self, boundary: FilterMapBoundary, requested: u128) -> Result<(), EngineError> {
@@ -224,41 +148,9 @@ impl<'a> FilterMapRunState<'a> {
             counters: self.counters(),
         });
         self.check(boundary)?;
-        if requested > MAX_GENERATED_SEQUENCE_ITEMS {
-            return Err(wrap(
-                boundary,
-                EngineError::GeneratedSequenceTooLarge {
-                    requested,
-                    max: MAX_GENERATED_SEQUENCE_ITEMS,
-                },
-            ));
-        }
-        let items_used = self.source_items.get();
-        let work_used = self.work.get();
-        for (kind, used, max) in [
-            (
-                FilterMapBudgetKind::SourceItems,
-                items_used,
-                self.limits.source_items,
-            ),
-            (FilterMapBudgetKind::Work, work_used, self.limits.work),
-        ] {
-            if requested > max - used {
-                return Err(wrap(
-                    boundary,
-                    EngineError::FilterMapBudget {
-                        kind,
-                        used,
-                        requested,
-                        max,
-                    },
-                ));
-            }
-        }
-        // Both limits passed: neither counter changes on a refused reservation.
-        self.source_items.set(items_used + requested);
-        self.work.set(work_used + requested);
-        Ok(())
+        self.budget
+            .reserve_source_items(requested, MAX_GENERATED_SEQUENCE_ITEMS)
+            .map_err(|error| map_budget_error(boundary, error))
     }
 }
 
@@ -286,6 +178,7 @@ impl FilterMapWork<'_> {
     pub(crate) fn charge(self) -> Result<(), EngineError> {
         self.state.charge(self.boundary)
     }
+
     pub(crate) fn wrap(self, error: EngineError) -> EngineError {
         wrap(self.boundary, error)
     }
@@ -304,18 +197,6 @@ fn wrap(boundary: FilterMapBoundary, source: EngineError) -> EngineError {
             boundary,
             source: Box::new(source),
         }
-    }
-}
-
-fn boundary(item: NodeId, phase: FilterMapPhase) -> FilterMapBoundary {
-    FilterMapBoundary {
-        item,
-        phase,
-        capture_index: None,
-        source_position: None,
-        function: None,
-        node: None,
-        kind: FilterMapBoundaryKind::Result,
     }
 }
 
@@ -367,7 +248,7 @@ fn evaluate_with_state<'a>(
     let program = program.with_filter_map_run_state(state);
     let source_work = FilterMapWork {
         state,
-        boundary: boundary(descriptor.item, FilterMapPhase::Source),
+        boundary: FilterMapBoundary::new(descriptor.item, FilterMapPhase::Source),
     };
     let source = source_values(
         program.with_filter_map_work(source_work),
@@ -380,7 +261,7 @@ fn evaluate_with_state<'a>(
     )?;
     let mut captures = Vec::with_capacity(descriptor.captures.len());
     for (index, capture) in descriptor.captures.iter().enumerate() {
-        let mut at = boundary(descriptor.item, FilterMapPhase::Capture);
+        let mut at = FilterMapBoundary::new(descriptor.item, FilterMapPhase::Capture);
         at.capture_index = Some(index);
         at.node = Some(capture.node);
         let work = FilterMapWork {
@@ -415,44 +296,36 @@ fn evaluate_with_state<'a>(
         require_value(work, &value, capture.ty)?;
         captures.push(value);
     }
-    let mut output = Vec::new();
-    for (index, item) in source.into_iter().enumerate() {
-        let source_position = index + 1;
-        let mut at = boundary(descriptor.item, FilterMapPhase::Predicate);
-        at.source_position = Some(source_position);
-        at.kind = FilterMapBoundaryKind::StageItem;
-        state.check(at)?;
-        let mut arguments = Vec::with_capacity(captures.len() + 2);
-        arguments.push(item);
-        arguments.push(Value::Int(source_position as i64));
-        arguments.extend(captures.iter().cloned());
-        let predicate = stage(
-            program,
-            descriptor.predicate,
-            arguments.clone(),
-            positions,
-            FilterMapWork {
-                state,
-                boundary: at,
-            },
-        )?;
-        if !matches!(predicate, Value::Bool(true)) {
-            continue;
-        }
-        at.phase = FilterMapPhase::Mapper;
-        let value = stage(
-            program,
-            descriptor.mapper,
-            arguments,
-            positions,
-            FilterMapWork {
-                state,
-                boundary: at,
-            },
-        )?;
-        output.push(value);
-    }
-    Ok(output)
+    run_filter_map_stages(
+        descriptor.item,
+        source,
+        &captures,
+        |at| state.check(at),
+        |at, arguments| {
+            stage(
+                program,
+                descriptor.predicate,
+                arguments.to_vec(),
+                positions,
+                FilterMapWork {
+                    state,
+                    boundary: at,
+                },
+            )
+        },
+        |at, arguments| {
+            stage(
+                program,
+                descriptor.mapper,
+                arguments,
+                positions,
+                FilterMapWork {
+                    state,
+                    boundary: at,
+                },
+            )
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -508,11 +381,7 @@ fn source_values(
         at.node = Some(*to);
         wrap(at, error)
     })?;
-    let requested = if lower > upper {
-        0
-    } else {
-        (i128::from(upper) - i128::from(lower) + 1) as u128
-    };
+    let requested = filter_map_range_len(lower, upper);
     let mut at = work.boundary;
     at.kind = FilterMapBoundaryKind::SourceReservation;
     work.state.reserve(at, requested)?;
@@ -586,25 +455,12 @@ fn require_value(
     value: &Value,
     expected: ScalarType,
 ) -> Result<(), EngineError> {
-    let same_tag = matches!(
-        (expected, value),
-        (ScalarType::Bool, Value::Bool(_))
-            | (ScalarType::Int, Value::Int(_))
-            | (ScalarType::Float, Value::Float(_))
-            | (ScalarType::String, Value::String(_))
-    );
-    if !same_tag {
-        return Err(work.wrap(EngineError::FilterMapValueType {
-            expected,
-            found: value.clone(),
-        }));
-    }
-    if let Value::Float(value) = value
-        && !value.is_finite()
-    {
-        return Err(work.wrap(EngineError::FilterMapNonFinite {
-            bits: value.to_bits(),
-        }));
-    }
-    Ok(())
+    require_filter_map_value(value, expected).map_err(|error| {
+        work.wrap(match error {
+            FilterMapValueError::ValueType { expected, found } => {
+                EngineError::FilterMapValueType { expected, found }
+            }
+            FilterMapValueError::NonFinite { bits } => EngineError::FilterMapNonFinite { bits },
+        })
+    })
 }
