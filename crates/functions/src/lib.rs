@@ -3,15 +3,19 @@
 //!
 //! Covers the string/math/comparison/boolean core plus the scalar helpers
 //! .mfd designs lean on (substring family, exists, round, ISO
-//! date/time component extraction); more built-ins land alongside the formats/semantics
-//! that need them. Aggregates (count/sum/...) are not here: they reduce
-//! collections in scope context, so they live in the engine as
-//! `mapping::Node::Aggregate`.
+//! date/time component extraction), along with pure execution kernels shared
+//! by the interpreter and Rust runtime (scalar ordering, aggregates,
+//! filter/map, path hierarchy, and adjacency trees) under the `runtime`
+//! feature.
 
 #[cfg(feature = "runtime")]
 use ir::Value;
 use thiserror::Error;
 
+#[cfg(feature = "runtime")]
+mod adjacency_tree;
+#[cfg(feature = "runtime")]
+mod aggregate;
 #[cfg(feature = "runtime")]
 mod builtins;
 #[cfg(feature = "runtime")]
@@ -27,6 +31,8 @@ mod decimal;
 mod decimal_value;
 #[cfg(feature = "runtime")]
 mod filepath;
+#[cfg(feature = "runtime")]
+mod filter_map;
 #[cfg(feature = "flextext-projections")]
 mod flextext;
 #[cfg(feature = "runtime")]
@@ -38,12 +44,25 @@ mod json;
 #[cfg(feature = "runtime")]
 mod ordering;
 #[cfg(feature = "runtime")]
+mod path_hierarchy;
+#[cfg(feature = "runtime")]
 mod scalar;
 
+#[cfg(feature = "runtime")]
+pub use adjacency_tree::{AdjacencyTreeError, AdjacencyTreeSpec, build_adjacency_tree};
+#[cfg(feature = "runtime")]
+pub use aggregate::{AggregateError, AggregateFunction, aggregate, collect_aggregate_value};
 pub use catalog::{
     BuiltinArity, BuiltinCategory, BuiltinDefinition, BuiltinExposure, BuiltinNames,
     BuiltinParameter, MfdFunctionName, ScalarDomain, ScalarFunction, catalog as builtin_catalog,
     find as builtin,
+};
+#[cfg(feature = "runtime")]
+pub use filter_map::{
+    FilterMapBoundary, FilterMapBoundaryKind, FilterMapBudgetError, FilterMapBudgetKind,
+    FilterMapBudgetState, FilterMapCounters, FilterMapLimitError, FilterMapLimits, FilterMapPhase,
+    FilterMapValueError, MAX_FILTER_MAP_SOURCE_ITEMS, MAX_FILTER_MAP_WORK, filter_map_range_len,
+    require_filter_map_value, run_filter_map_stages,
 };
 #[cfg(feature = "runtime")]
 pub use invocation_counters::{
@@ -57,6 +76,11 @@ pub use json::projection::{
 };
 #[cfg(feature = "runtime")]
 pub use ordering::compare_scope_sort_values;
+#[cfg(feature = "runtime")]
+pub use path_hierarchy::{
+    MAX_PATH_HIERARCHY_DEPTH, MAX_PATH_HIERARCHY_ITEMS, PathHierarchyError,
+    PathHierarchyOutputFields, build_path_hierarchy,
+};
 
 #[derive(Debug, Error, PartialEq)]
 pub enum FunctionError {

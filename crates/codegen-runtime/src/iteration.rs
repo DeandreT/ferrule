@@ -106,27 +106,6 @@ pub(crate) fn sort_value_ordering(left: &Value, right: &Value) -> Ordering {
     functions::compare_scope_sort_values(left, right)
 }
 
-/// Compares an integer and a finite float without rounding the integer first.
-pub(crate) fn compare_int_float(integer: i64, float: f64) -> Ordering {
-    if float >= i64::MAX as f64 {
-        return Ordering::Less;
-    }
-    if float < i64::MIN as f64 {
-        return Ordering::Greater;
-    }
-
-    let truncated = float.trunc() as i64;
-    match integer.cmp(&truncated) {
-        Ordering::Equal if float.fract().is_sign_positive() && float.fract() != 0.0 => {
-            Ordering::Less
-        }
-        Ordering::Equal if float.fract().is_sign_negative() && float.fract() != 0.0 => {
-            Ordering::Greater
-        }
-        ordering => ordering,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

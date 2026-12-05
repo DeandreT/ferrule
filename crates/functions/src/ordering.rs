@@ -50,7 +50,7 @@ fn sort_value_rank(value: &Value) -> u8 {
 }
 
 /// Compares an integer and a non-NaN float without rounding the integer first.
-fn compare_int_float(integer: i64, float: f64) -> Ordering {
+pub(crate) fn compare_int_float(integer: i64, float: f64) -> Ordering {
     // i64::MAX rounds up to the exclusive upper bound 2^63 as f64.
     if float >= i64::MAX as f64 {
         return Ordering::Less;
