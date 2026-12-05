@@ -140,9 +140,10 @@ impl<'a> ScopeContext<'a> {
             .enumerate()
             .map(|(index, mut row)| {
                 if let Some(frame) = row.frames.last_mut() {
-                    frame.join_position = Some((join, index + 1));
+                    frame.set_join_position(Some((join, index + 1)));
                 }
-                let mut frames = self.frames.clone();
+                let mut frames = Vec::with_capacity(self.frames.len() + row.frames.len());
+                frames.extend(self.frames.iter().cloned());
                 frames.extend(row.frames);
                 Self {
                     primary_source: self.primary_source,
@@ -169,7 +170,7 @@ impl<'a> ScopeContext<'a> {
             .iter()
             .rev()
             .find(|frame| {
-                frame.join == Some(join)
+                frame.join() == Some(join)
                     && frame
                         .collection
                         .as_ref()
@@ -194,7 +195,7 @@ impl<'a> ScopeContext<'a> {
             .rev()
             .find_map(|frame| {
                 frame
-                    .join_position
+                    .join_position()
                     .filter(|(owner, _)| *owner == join)
                     .map(|(_, position)| position)
             })
@@ -228,17 +229,14 @@ impl<'a> ScopeContext<'a> {
                     return JoinRow { frames };
                 }
                 for frame in &mut frames {
-                    frame.join = Some(join);
-                    frame.join_position = None;
+                    frame.set_join(Some(join));
+                    frame.set_join_position(None);
                 }
                 if frames.iter().all(|frame| frame.collection.is_none())
                     && let Some(frame) = frames.last_mut()
                 {
                     frame.collection = Some(CollectionIdentity::Repeated {
-                        path: collection
-                            .iter()
-                            .map(|segment| (*segment).to_string())
-                            .collect(),
+                        path: super::shared_path_from_strs(collection),
                         index: index + 1,
                     });
                 }

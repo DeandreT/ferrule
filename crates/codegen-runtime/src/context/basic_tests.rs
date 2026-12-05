@@ -5419,9 +5419,9 @@ fn singleton693_projection_matches_parent(
                 .as_ref()
                 .map(|c| (c.path().to_vec(), c.index()))
         );
-        assert!(actual.document_path.is_none() && expected.document_path.is_none());
-        assert!(actual.join.is_none() && expected.join.is_none());
-        assert!(actual.join_position.is_none() && expected.join_position.is_none());
+        assert!(actual.document_path().is_none() && expected.document_path().is_none());
+        assert!(actual.join().is_none() && expected.join().is_none());
+        assert!(actual.join_position().is_none() && expected.join_position().is_none());
     }
     assert_eq!(context.owned.frames.len(), parent.owned.frames.len());
     for (actual, expected) in context.owned.frames.iter().zip(&parent.owned.frames) {

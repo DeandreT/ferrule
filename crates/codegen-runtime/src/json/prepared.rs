@@ -4,6 +4,7 @@ use ir::{Instance, SchemaNode};
 
 use crate::descriptor_registry::DescriptorRegistry;
 
+use super::stream::{FastJsonPlan, schema_has_boundary_constraints};
 use super::{
     JsonBoundaryError, JsonDocumentError, JsonOutputFormat, MAX_JSON_DOCUMENT_BYTES,
     check_input_size, constraint_input_error, constraint_output_error, parse_schema, text,
@@ -25,6 +26,8 @@ pub struct PreparedJsonSchema {
     /// and writer, which apply their own checks.
     formatter: format_json::PreparedSchema,
     unique_items: bool,
+    has_boundary_constraints: bool,
+    fast_plan: Option<FastJsonPlan>,
 }
 
 impl PreparedJsonSchema {
@@ -39,12 +42,16 @@ impl PreparedJsonSchema {
             });
         }
         let unique_items = unique_items::schema_contains_assertion(&schema);
+        let has_boundary_constraints = schema_has_boundary_constraints(&schema);
+        let fast_plan = FastJsonPlan::compile(&schema);
         let formatter =
             format_json::PreparedSchema::new(without_boundary_constraints(schema.clone()));
         Ok(Self {
             schema,
             formatter,
             unique_items,
+            has_boundary_constraints,
+            fast_plan,
         })
     }
 
@@ -72,6 +79,11 @@ impl PreparedJsonSchema {
         invalid: fn(format_json::JsonFormatError) -> JsonBoundaryError,
     ) -> Result<Instance, JsonBoundaryError> {
         check_input_size(document.len())?;
+        if let Some(plan) = &self.fast_plan
+            && let Ok(instance) = plan.parse(document)
+        {
+            return Ok(instance);
+        }
         if self.unique_items {
             format_json::runtime_constraints::validate_raw_json_unique_items(
                 &self.schema,
@@ -80,7 +92,9 @@ impl PreparedJsonSchema {
             .map_err(invalid)?;
         }
         let instance = self.formatter.from_str(document).map_err(invalid)?;
-        validate_instance_document(&self.schema, &instance).map_err(constraint_input_error)?;
+        if self.has_boundary_constraints {
+            validate_instance_document(&self.schema, &instance).map_err(constraint_input_error)?;
+        }
         Ok(instance)
     }
 
@@ -112,7 +126,7 @@ impl PreparedJsonSchema {
 
     /// Serializes one instance as a bounded pretty-printed UTF-8 JSON payload.
     pub fn serialize_json_bytes(&self, instance: &Instance) -> Result<Vec<u8>, JsonBoundaryError> {
-        self.serialize_json(instance).map(String::into_bytes)
+        self.serialize_bytes(instance, JsonOutputFormat::Pretty)
     }
 
     /// Serializes one instance as bounded compact JSON without a trailing newline.
@@ -125,8 +139,20 @@ impl PreparedJsonSchema {
         &self,
         instance: &Instance,
     ) -> Result<Vec<u8>, JsonBoundaryError> {
-        self.serialize_json_compact(instance)
-            .map(String::into_bytes)
+        self.serialize_bytes(instance, JsonOutputFormat::Compact)
+    }
+
+    fn serialize_bytes(
+        &self,
+        instance: &Instance,
+        format: JsonOutputFormat,
+    ) -> Result<Vec<u8>, JsonBoundaryError> {
+        if let Some(plan) = &self.fast_plan
+            && let Ok(bytes) = plan.serialize(instance, format)
+        {
+            return Ok(bytes);
+        }
+        self.serialize(instance, format).map(String::into_bytes)
     }
 
     /// Serializes one instance and applies embedded constraints after all
@@ -136,6 +162,12 @@ impl PreparedJsonSchema {
         instance: &Instance,
         format: JsonOutputFormat,
     ) -> Result<String, JsonBoundaryError> {
+        if let Some(plan) = &self.fast_plan
+            && let Ok(bytes) = plan.serialize(instance, format)
+            && let Ok(document) = String::from_utf8(bytes)
+        {
+            return Ok(document);
+        }
         let value = self.formatter.to_value(instance).map_err(|error| {
             JsonBoundaryError::InvalidOutput {
                 message: error.to_string(),
@@ -156,9 +188,13 @@ impl PreparedJsonSchema {
         // Validate normalized output values directly. Parsing the text again
         // can move a float by one ULP with serde_json's default number reader,
         // changing allowed-value, multiple-of, or structural-uniqueness results.
-        unique_items::validate_document(&self.schema, &value)
-            .map_err(unique_items::output_error)?;
-        validate_json_document(&self.schema, &value).map_err(constraint_output_error)?;
+        if self.unique_items {
+            unique_items::validate_document(&self.schema, &value)
+                .map_err(unique_items::output_error)?;
+        }
+        if self.has_boundary_constraints {
+            validate_json_document(&self.schema, &value).map_err(constraint_output_error)?;
+        }
         Ok(document)
     }
 }

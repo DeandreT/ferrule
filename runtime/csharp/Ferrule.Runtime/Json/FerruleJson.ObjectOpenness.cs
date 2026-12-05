@@ -12,9 +12,10 @@ public static partial class FerruleJson
             return;
         }
 
-        foreach (var property in properties)
+        for (var index = 0; index < properties.Count; index++)
         {
-            if (schema.Child(property.Name) is null)
+            var property = properties[index];
+            if (FindChild(schema, property.Name) is null)
             {
                 throw Boundary(
                     $"JSON object '{schema.Name}' does not allow property '{property.Name}'."

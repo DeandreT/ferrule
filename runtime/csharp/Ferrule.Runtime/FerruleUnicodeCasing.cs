@@ -25,6 +25,57 @@ internal static partial class FerruleUnicodeCasing
 
     private static string Map(string value, bool upper)
     {
+        if (value.Length == 0)
+        {
+            return value;
+        }
+
+        // Fast path for ASCII text: return input unchanged when already in
+        // target case, or transform in a single string allocation without
+        // allocating a StringBuilder.
+        var asciiOnly = true;
+        var needsChange = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (c >= 0x80)
+            {
+                asciiOnly = false;
+                break;
+            }
+            if (upper ? (c is >= 'a' and <= 'z') : (c is >= 'A' and <= 'Z'))
+            {
+                needsChange = true;
+            }
+        }
+        if (asciiOnly)
+        {
+            if (!needsChange)
+            {
+                return value;
+            }
+            return string.Create(value.Length, (value, upper), static (dest, state) =>
+            {
+                var src = state.value;
+                if (state.upper)
+                {
+                    for (var i = 0; i < src.Length; i++)
+                    {
+                        var c = src[i];
+                        dest[i] = c is >= 'a' and <= 'z' ? (char)(c - ('a' - 'A')) : c;
+                    }
+                }
+                else
+                {
+                    for (var i = 0; i < src.Length; i++)
+                    {
+                        var c = src[i];
+                        dest[i] = c is >= 'A' and <= 'Z' ? (char)(c + ('a' - 'A')) : c;
+                    }
+                }
+            });
+        }
+
         var builder = new StringBuilder(value.Length);
         var index = 0;
         while (index < value.Length)

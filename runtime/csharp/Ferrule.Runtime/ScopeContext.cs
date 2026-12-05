@@ -19,6 +19,7 @@ public sealed partial class ScopeContext
 
     private readonly FerruleInstance _primarySource;
     private readonly IReadOnlyList<FerruleInstance> _frames;
+    private IReadOnlyList<FerruleInstance>? _framesView;
     private readonly IReadOnlyList<CollectionIdentity> _collections;
     private readonly FerruleExecutionContext? _executionContext;
     private readonly IFerruleDynamicSourceLoader? _dynamicSourceLoader;
@@ -126,7 +127,8 @@ public sealed partial class ScopeContext
         }
     }
 
-    public IReadOnlyList<FerruleInstance> Frames => _frames;
+    public IReadOnlyList<FerruleInstance> Frames =>
+        _framesView ??= _frames is FerruleInstance[] array ? Array.AsReadOnly(array) : _frames;
 
     internal IFerruleDynamicSourceLoader? DynamicSourceLoader => _dynamicSourceLoader;
 
@@ -157,7 +159,7 @@ public sealed partial class ScopeContext
         return new ScopeContext(
             new FerruleFunctions.JsonArrayProjectionState(),
             source,
-            new ReadOnlyCollection<FerruleInstance>(new[] { source }),
+            new[] { source },
             Array.Empty<CollectionIdentity>(),
             executionContext
         );
@@ -180,7 +182,7 @@ public sealed partial class ScopeContext
         return new ScopeContext(
             new FerruleFunctions.JsonArrayProjectionState(),
             source,
-            new ReadOnlyCollection<FerruleInstance>(new FerruleInstance[] { extras, source }),
+            new FerruleInstance[] { extras, source },
             Array.Empty<CollectionIdentity>(),
             executionContext
         );
@@ -332,13 +334,20 @@ public sealed partial class ScopeContext
             return Array.Empty<ScopeContext>();
         }
 
-        var prefix =
+        var groupedEmpty =
             path.Count == 0
             && _collections.Count != 0
             && _collections[^1].Grouped
-            && ReferenceEquals(_collections[^1].Item, baseInstance)
-                ? new List<string>(_collections[^1].Path)
-                : new List<string>();
+            && ReferenceEquals(_collections[^1].Item, baseInstance);
+        if (
+            !groupedEmpty
+            && TryWalkLinear(baseInstance, path, skipNullContainers: false, out var fast)
+        )
+        {
+            return fast;
+        }
+
+        var prefix = groupedEmpty ? new List<string>(_collections[^1].Path) : new List<string>();
         var output = new List<ScopeContext>();
         Walk(
             baseInstance,
@@ -350,6 +359,156 @@ public sealed partial class ScopeContext
             output
         );
         return new ReadOnlyCollection<ScopeContext>(output);
+    }
+
+    private bool TryWalkLinear(
+        FerruleInstance baseInstance,
+        IReadOnlyList<string> path,
+        bool skipNullContainers,
+        out IReadOnlyList<ScopeContext> result
+    )
+    {
+        var current = baseInstance;
+        for (var i = 0; i < path.Count; i++)
+        {
+            if (current is FerruleRepeated or FerruleDocumentSet)
+            {
+                result = Array.Empty<ScopeContext>();
+                return false;
+            }
+            if (!TryGetField(current, path[i], out var next))
+            {
+                result = Array.Empty<ScopeContext>();
+                return true;
+            }
+            if (
+                skipNullContainers
+                && next is FerruleScalar scalarNext
+                && scalarNext.Value.Kind is FerruleValueKind.Null or FerruleValueKind.JsonNull
+            )
+            {
+                result = Array.Empty<ScopeContext>();
+                return true;
+            }
+            if (next is FerruleRepeated repeatedField)
+            {
+                if (i + 1 != path.Count)
+                {
+                    result = Array.Empty<ScopeContext>();
+                    return false;
+                }
+                result = BuildRepeatedContexts(repeatedField.Items, CopyPath(path));
+                return true;
+            }
+            current = next;
+        }
+
+        if (current is FerruleDocumentSet)
+        {
+            result = Array.Empty<ScopeContext>();
+            return false;
+        }
+        if (current is FerruleRepeated terminalRepeated)
+        {
+            result = BuildRepeatedContexts(terminalRepeated.Items, CopyPath(path));
+            return true;
+        }
+        result = Array.AsReadOnly(new[] { ExtendPlain(current) });
+        return true;
+    }
+
+    private static string[] CopyPath(IReadOnlyList<string> path)
+    {
+        if (path.Count == 0)
+            return Array.Empty<string>();
+        var copy = new string[path.Count];
+        for (var i = 0; i < copy.Length; i++)
+            copy[i] = path[i];
+        return copy;
+    }
+
+    private IReadOnlyList<ScopeContext> BuildRepeatedContexts(
+        IReadOnlyList<FerruleInstance> items,
+        string[] sharedPath
+    )
+    {
+        var count = items.Count;
+        if (count == 0)
+            return Array.Empty<ScopeContext>();
+        var frameCount = _frames.Count;
+        var colCount = _collections.Count;
+        var output = new ScopeContext[count];
+        for (var index = 0; index < count; index++)
+        {
+            var item = items[index];
+            var allFrames = new FerruleInstance[frameCount + 1];
+            CopyFrames(allFrames);
+            allFrames[frameCount] = item;
+
+            var allCollections = new CollectionIdentity[colCount + 1];
+            CopyCollections(allCollections);
+            allCollections[colCount] = new CollectionIdentity(sharedPath, item, index + 1);
+
+            output[index] = new ScopeContext(
+                _jsonProjections,
+                _primarySource,
+                allFrames,
+                allCollections,
+                _executionContext,
+                _dynamicSourceLoader,
+                _filterMapRunState,
+                _filterMapBoundary,
+                _filterMapCallDepth,
+                _invocationCounters
+            );
+        }
+        return Array.AsReadOnly(output);
+    }
+
+    private ScopeContext ExtendPlain(FerruleInstance item)
+    {
+        var frameCount = _frames.Count;
+        var allFrames = new FerruleInstance[frameCount + 1];
+        CopyFrames(allFrames);
+        allFrames[frameCount] = item;
+        return new ScopeContext(
+            _jsonProjections,
+            _primarySource,
+            allFrames,
+            _collections,
+            _executionContext,
+            _dynamicSourceLoader,
+            _filterMapRunState,
+            _filterMapBoundary,
+            _filterMapCallDepth,
+            _invocationCounters
+        );
+    }
+
+    private void CopyFrames(FerruleInstance[] destination)
+    {
+        if (_frames is FerruleInstance[] array)
+        {
+            Array.Copy(array, destination, array.Length);
+        }
+        else
+        {
+            for (var i = 0; i < _frames.Count; i++)
+                destination[i] = _frames[i];
+        }
+    }
+
+    private void CopyCollections(CollectionIdentity[] destination)
+    {
+        if (_collections is CollectionIdentity[] array)
+        {
+            Array.Copy(array, destination, array.Length);
+        }
+        else
+        {
+            for (var i = 0; i < _collections.Count; i++)
+                destination[i] = _collections[i];
+        }
     }
 
     internal IReadOnlyList<ScopeContext> IterateLoadedSource(
@@ -435,6 +594,11 @@ public sealed partial class ScopeContext
         if (baseInstance is null)
         {
             return Array.Empty<ScopeContext>();
+        }
+
+        if (TryWalkLinear(baseInstance, path, skipNullContainers: true, out var fast))
+        {
+            return fast;
         }
 
         var output = new List<ScopeContext>();
@@ -587,77 +751,111 @@ public sealed partial class ScopeContext
         ValidatePath(key);
         ValidatePath(value);
 
-        foreach (var item in FindLookupItems(collection))
-        {
-            if (!TryResolveExactScalar(item, key, out var candidate) || candidate != matches)
-            {
-                continue;
-            }
-
-            return TryResolveExactScalar(item, value, out var result) ? result : FerruleValue.Null;
-        }
-
-        return FerruleValue.Null;
-    }
-
-    private IReadOnlyList<FerruleInstance> FindLookupItems(IReadOnlyList<string> path)
-    {
-        if (path.Count == 0)
+        if (collection.Count == 0)
         {
             for (var frameIndex = _frames.Count - 1; frameIndex >= 0; frameIndex--)
             {
                 if (_frames[frameIndex] is FerruleRepeated repeated)
                 {
-                    return repeated.Items;
+                    return LookupInItems(repeated.Items, key, matches, value);
                 }
             }
         }
-        for (var frameIndex = _frames.Count - 1; frameIndex >= 0; frameIndex--)
+        else
         {
-            if (path.Count == 0 || !TryGetField(_frames[frameIndex], path[0], out var baseInstance))
+            for (var frameIndex = _frames.Count - 1; frameIndex >= 0; frameIndex--)
             {
-                continue;
+                if (!TryGetField(_frames[frameIndex], collection[0], out var baseInstance))
+                {
+                    continue;
+                }
+                return TryLookupRecursive(
+                    baseInstance,
+                    collection,
+                    1,
+                    key,
+                    matches,
+                    value,
+                    out var found
+                )
+                    ? found
+                    : FerruleValue.Null;
             }
-            var items = new List<FerruleInstance>();
-            VisitLookupItems(baseInstance, path, 1, items);
-            return items;
         }
 
-        var display = path.Count == 0 ? "<current>" : string.Join('/', path);
+        var display = collection.Count == 0 ? "<current>" : string.Join('/', collection);
         throw new FerruleRuntimeException(
             FerruleRuntimeError.MissingSourceField,
             $"Source collection '{display}' does not exist in the active scope context."
         );
     }
 
-    private static void VisitLookupItems(
+    private static FerruleValue LookupInItems(
+        IReadOnlyList<FerruleInstance> items,
+        IReadOnlyList<string> key,
+        FerruleValue matches,
+        IReadOnlyList<string> value
+    )
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (TryResolveExactScalar(item, key, out var candidate) && candidate == matches)
+            {
+                return TryResolveExactScalar(item, value, out var result)
+                    ? result
+                    : FerruleValue.Null;
+            }
+        }
+        return FerruleValue.Null;
+    }
+
+    private static bool TryLookupRecursive(
         FerruleInstance current,
         IReadOnlyList<string> path,
         int consumed,
-        ICollection<FerruleInstance> output
+        IReadOnlyList<string> key,
+        FerruleValue matches,
+        IReadOnlyList<string> value,
+        out FerruleValue result
     )
     {
         if (current is FerruleRepeated repeated)
         {
+            var items = repeated.Items;
             if (consumed == path.Count)
             {
-                foreach (var item in repeated.Items)
+                for (var i = 0; i < items.Count; i++)
                 {
-                    output.Add(item);
+                    var item = items[i];
+                    if (TryResolveExactScalar(item, key, out var candidate) && candidate == matches)
+                    {
+                        result = TryResolveExactScalar(item, value, out var resolved)
+                            ? resolved
+                            : FerruleValue.Null;
+                        return true;
+                    }
                 }
-                return;
+                result = FerruleValue.Null;
+                return false;
             }
 
-            foreach (var item in repeated.Items)
+            for (var i = 0; i < items.Count; i++)
             {
-                VisitLookupItems(item, path, consumed, output);
+                if (TryLookupRecursive(items[i], path, consumed, key, matches, value, out result))
+                {
+                    return true;
+                }
             }
-            return;
+            result = FerruleValue.Null;
+            return false;
         }
         if (consumed < path.Count && TryGetField(current, path[consumed], out var next))
         {
-            VisitLookupItems(next, path, consumed + 1, output);
+            return TryLookupRecursive(next, path, consumed + 1, key, matches, value, out result);
         }
+        result = FerruleValue.Null;
+        return false;
     }
 
     /// <summary>
@@ -895,7 +1093,8 @@ public sealed partial class ScopeContext
             return this;
         }
 
-        var collections = _collections.ToArray();
+        var collections = new CollectionIdentity[_collections.Count];
+        CopyCollections(collections);
         collections[^1] = collections[^1].JoinPosition.HasValue
             ? collections[^1] with
             {
@@ -909,7 +1108,7 @@ public sealed partial class ScopeContext
             _jsonProjections,
             _primarySource,
             _frames,
-            new ReadOnlyCollection<CollectionIdentity>(collections),
+            collections,
             _executionContext,
             _dynamicSourceLoader,
             _filterMapRunState,
@@ -1052,26 +1251,26 @@ public sealed partial class ScopeContext
 
     private ScopeContext GeneratedContext(FerruleValue value, int index, uint? owner = null)
     {
-        var item = new FerruleScalar(value);
-        var frames = new List<FerruleInstance>(_frames.Count + 1);
-        frames.AddRange(_frames);
-        frames.Add(item);
-        var collections = new List<CollectionIdentity>(_collections.Count + 1);
-        collections.AddRange(_collections);
-        collections.Add(
-            new CollectionIdentity(
-                Array.Empty<string>(),
-                item,
-                index,
-                GeneratedOwner: owner,
-                GeneratedIndex: owner.HasValue ? index : null
-            )
+        var item = FerruleScalar.FromValue(value);
+        var frameCount = _frames.Count;
+        var frames = new FerruleInstance[frameCount + 1];
+        CopyFrames(frames);
+        frames[frameCount] = item;
+        var colCount = _collections.Count;
+        var collections = new CollectionIdentity[colCount + 1];
+        CopyCollections(collections);
+        collections[colCount] = new CollectionIdentity(
+            Array.Empty<string>(),
+            item,
+            index,
+            GeneratedOwner: owner,
+            GeneratedIndex: owner.HasValue ? index : null
         );
         return new ScopeContext(
             _jsonProjections,
             _primarySource,
-            new ReadOnlyCollection<FerruleInstance>(frames),
-            new ReadOnlyCollection<CollectionIdentity>(collections),
+            frames,
+            collections,
             _executionContext,
             _dynamicSourceLoader,
             _filterMapRunState,
@@ -1380,12 +1579,11 @@ public sealed partial class ScopeContext
         else
         {
             var allFrames = new FerruleInstance[_frames.Count + frames.Count];
-            for (var i = 0; i < _frames.Count; i++)
-                allFrames[i] = _frames[i];
+            CopyFrames(allFrames);
             var offset = _frames.Count;
             foreach (var frame in frames)
                 allFrames[offset++] = frame;
-            frameList = Array.AsReadOnly(allFrames);
+            frameList = allFrames;
 
             var totalCollections = _collections.Count + collections.Count;
             if (totalCollections == 0)
@@ -1395,12 +1593,11 @@ public sealed partial class ScopeContext
             else
             {
                 var allCollections = new CollectionIdentity[totalCollections];
-                for (var i = 0; i < _collections.Count; i++)
-                    allCollections[i] = _collections[i];
+                CopyCollections(allCollections);
                 var collectionOffset = _collections.Count;
                 foreach (var collection in collections)
                     allCollections[collectionOffset++] = collection;
-                collectionList = Array.AsReadOnly(allCollections);
+                collectionList = allCollections;
             }
         }
         var candidate = new ScopeContext(

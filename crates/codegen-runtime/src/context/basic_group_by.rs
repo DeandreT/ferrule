@@ -501,13 +501,7 @@ impl<'src> GroupPrefixTemplate<'src> {
             kind: OwnedOccurrenceKind::GroupMembers,
         });
         if let Some(wrapper) = wrapper {
-            context.legacy.frames.push(ScopeFrame {
-                instance: wrapper,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            });
+            context.legacy.frames.push(ScopeFrame::plain(wrapper));
             context.origins.push(Origin {
                 owner: self.owner,
                 path: self.wrapper_path,
@@ -519,7 +513,7 @@ impl<'src> GroupPrefixTemplate<'src> {
         context.legacy.frames.push(collection_frame(
             members,
             CollectionIdentity::Grouped {
-                path: self.raw_path,
+                path: std::sync::Arc::from(self.raw_path),
                 index: ordinal,
             },
         ));
@@ -645,17 +639,6 @@ fn prepare_with_metadata<'m, 'p, 'src>(
         spare = sum(spare, c.owned.frames.capacity() - c.owned.frames.len())?;
         for origin in &c.origins {
             spare = sum(spare, origin.path.capacity() - origin.path.len())?;
-        }
-        for frame in &c.legacy.frames {
-            if let Some(path) = &frame.collection {
-                let (CollectionIdentity::Repeated { path, .. }
-                | CollectionIdentity::Grouped { path, .. }
-                | CollectionIdentity::Document { path, .. }) = path
-                else {
-                    continue;
-                };
-                spare = sum(spare, path.capacity() - path.len())?;
-            }
         }
         budget.phase_slots(spare)?;
     }

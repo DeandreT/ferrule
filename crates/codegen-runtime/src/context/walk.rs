@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use crate::{Instance, Value};
 
 use super::{
-    CollectionIdentity, ScopeContext, ScopeFrame, SourcePathError, collection_frame, document_frame,
+    CollectionIdentity, ScopeContext, ScopeFrame, SourcePathError, collection_frame,
+    document_frame, shared_path_from_strings, shared_path_from_strs,
 };
 
 impl<'a> ScopeContext<'a> {
@@ -39,11 +42,96 @@ impl<'a> ScopeContext<'a> {
     /// current repeated/document value, or selects one ordinary current
     /// value. Repetition crossed at any depth branches in source order.
     pub fn walk_source(&self, path: &[&str]) -> Vec<Self> {
+        // Fast path for non-observed walks: resolve linear group chains straight
+        // to the target repetition without allocating scratch Vecs or per-step
+        // String paths, falling back to the general traversal on nested
+        // repetitions, document sets, or grouped empty paths.
+        if let Some(contexts) = self.try_walk_source_fast(path) {
+            return contexts;
+        }
         let mut observer = LegacyNoop { context: self };
         match walk_source_observed(self, path, &mut observer) {
             Ok(contexts) => contexts,
             Err(impossible) => match impossible {},
         }
+    }
+
+    fn try_walk_source_fast(&self, path: &[&str]) -> Option<Vec<Self>> {
+        let selected = legacy_source_selection(self, path)?;
+        let (mut current, rest, named_prefix) = match selected {
+            LegacySelected::Frame(index) => {
+                let base = &self.frames[index];
+                if path.is_empty()
+                    && base
+                        .collection
+                        .as_ref()
+                        .is_some_and(CollectionIdentity::is_grouped)
+                {
+                    return None;
+                }
+                (base.instance, path, None)
+            }
+            LegacySelected::NamedBinding(index) => {
+                let input = &self.named_inputs[index];
+                (input.instance, &path[1..], Some(input.name))
+            }
+        };
+
+        for (step, segment) in rest.iter().enumerate() {
+            if matches!(current, Instance::Repeated(_) | Instance::DocumentSet(_)) {
+                return None;
+            }
+            let Some(next) = current.field(segment) else {
+                return Some(Vec::new());
+            };
+            if let Instance::Repeated(items) = next {
+                if step + 1 != rest.len() {
+                    return None;
+                }
+                if items.is_empty() {
+                    return Some(Vec::new());
+                }
+                let shared_path = match named_prefix {
+                    Some(_) => shared_path_from_strs(path),
+                    None => shared_path_from_strs(rest),
+                };
+                return Some(self.extend_repeated_items(items, shared_path));
+            }
+            current = next;
+        }
+
+        match current {
+            Instance::DocumentSet(_) => None,
+            Instance::Repeated(items) => {
+                if items.is_empty() {
+                    return Some(Vec::new());
+                }
+                let shared_path = match named_prefix {
+                    Some(_) => shared_path_from_strs(path),
+                    None => shared_path_from_strs(rest),
+                };
+                Some(self.extend_repeated_items(items, shared_path))
+            }
+            _ => Some(vec![self.extend_one(ScopeFrame::plain(current))]),
+        }
+    }
+
+    fn extend_repeated_items(
+        &self,
+        items: &'a [Instance],
+        shared_path: Arc<[String]>,
+    ) -> Vec<Self> {
+        let mut output = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            output.push(self.extend_one(collection_frame(
+                item,
+                CollectionIdentity::Repeated {
+                    path: Arc::clone(&shared_path),
+                    index: index + 1,
+                },
+            )));
+        }
+        output
     }
 
     /// Appends source frames from one host-loaded dynamic document while
@@ -58,33 +146,24 @@ impl<'a> ScopeContext<'a> {
         'a: 'b,
     {
         let prefix = [source.to_string()];
-        walk_source_frames(document, tail, &prefix, &[])
-            .into_iter()
-            .map(|extension| {
-                let mut frames = self
-                    .frames
-                    .iter()
-                    .map(|frame| ScopeFrame {
-                        instance: frame.instance,
-                        collection: frame.collection.clone(),
-                        document_path: frame.document_path,
-                        join: frame.join,
-                        join_position: frame.join_position,
-                    })
-                    .collect::<Vec<_>>();
-                frames.extend(extension);
-                ScopeContext {
-                    primary_source: self.primary_source,
-                    frames,
-                    named_inputs: self.named_inputs,
-                    execution: self.execution,
-                    dynamic_source_loader: self.dynamic_source_loader,
-                    filter_map: self.filter_map.clone(),
-                    invocation_counters: self.invocation_counters.clone(),
-                    json_projections: self.json_projections.clone(),
-                }
-            })
-            .collect()
+        let mut acc = Vec::new();
+        let mut output = Vec::new();
+        walk_source_frames_into(document, tail, &prefix, &mut acc, false, &mut |extension| {
+            let mut frames = Vec::with_capacity(self.frames.len() + extension.len());
+            frames.extend(self.frames.iter().map(ScopeFrame::reborrow));
+            frames.extend(extension.iter().cloned());
+            output.push(ScopeContext {
+                primary_source: self.primary_source,
+                frames,
+                named_inputs: self.named_inputs,
+                execution: self.execution,
+                dynamic_source_loader: self.dynamic_source_loader,
+                filter_map: self.filter_map.clone(),
+                invocation_counters: self.invocation_counters.clone(),
+                json_projections: self.json_projections.clone(),
+            });
+        });
+        output
     }
 
     /// Enumerates collection items with the engine's aggregate root-selection
@@ -108,7 +187,9 @@ impl<'a> ScopeContext<'a> {
                 )
             }),
         };
-        let extensions = if let Some(base) = base {
+        let mut acc = Vec::new();
+        let mut output = Vec::new();
+        if let Some(base) = base {
             let prefix = if path.is_empty()
                 && base
                     .collection
@@ -122,19 +203,19 @@ impl<'a> ScopeContext<'a> {
             } else {
                 &[]
             };
-            walk_source_frames_with_null_policy(base.instance, path, prefix, &[], true)
+            walk_source_frames_into(base.instance, path, prefix, &mut acc, true, &mut |ext| {
+                output.push(self.extend_slice(ext));
+            });
         } else if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            walk_source_frames_with_null_policy(input, rest, &[(*name).to_string()], &[], true)
-        } else {
-            Vec::new()
-        };
+            let prefix = [(*name).to_string()];
+            walk_source_frames_into(input, rest, &prefix, &mut acc, true, &mut |ext| {
+                output.push(self.extend_slice(ext));
+            });
+        }
 
-        extensions
-            .into_iter()
-            .map(|extension| self.extend(extension))
-            .collect()
+        output
     }
 
     /// Counts present repeated containers (`Instance::Repeated`) at `path`.
@@ -228,12 +309,12 @@ impl<'a> ScopeContext<'a> {
             path: path.iter().map(|segment| (*segment).to_string()).collect(),
         })?;
 
-        let mut extensions = Vec::new();
-        visit_collection_find_frames(base.0, base.1, &base.2, 0, &[], &mut extensions);
-        Ok(extensions
-            .into_iter()
-            .map(|extension| self.extend(extension))
-            .collect())
+        let mut acc = Vec::new();
+        let mut output = Vec::new();
+        visit_collection_find_frames(base.0, base.1, &base.2, 0, &mut acc, &mut |extension| {
+            output.push(self.extend_slice(extension))
+        });
+        Ok(output)
     }
 
     /// Reads a direct aggregate value path from only the current terminal
@@ -257,31 +338,17 @@ impl<'a> ScopeContext<'a> {
         needle: &Value,
         value: &[&str],
     ) -> Result<Value, SourcePathError> {
-        let items = self.lookup_items(collection)?;
-        Ok(items
-            .iter()
-            .find_map(|item| {
-                direct_scalar(item, key)
-                    .is_some_and(|candidate| candidate == needle)
-                    .then(|| direct_scalar(item, value).cloned().unwrap_or(Value::Null))
-            })
-            .unwrap_or(Value::Null))
-    }
-
-    fn lookup_items(&self, path: &[&str]) -> Result<Vec<&Instance>, SourcePathError> {
-        if let Some((first, rest)) = path.split_first() {
+        if let Some((first, rest)) = collection.split_first() {
             for frame in self.frames.iter().rev() {
                 let Some(base) = frame.instance.field(first) else {
                     continue;
                 };
-                let mut items = Vec::new();
-                visit_lookup_items(base, rest, &mut items);
-                return Ok(items);
+                return Ok(find_lookup_match(base, rest, key, needle, value).unwrap_or(Value::Null));
             }
             if let Some(input) = self.named_input(first) {
-                let mut items = Vec::new();
-                visit_lookup_items(input, rest, &mut items);
-                return Ok(items);
+                return Ok(
+                    find_lookup_match(input, rest, key, needle, value).unwrap_or(Value::Null)
+                );
             }
         } else if let Some(Instance::Repeated(items)) = self
             .frames
@@ -290,16 +357,43 @@ impl<'a> ScopeContext<'a> {
             .map(|frame| frame.instance)
             .find(|instance| matches!(instance, Instance::Repeated(_)))
         {
-            return Ok(items.iter().collect());
+            return Ok(items
+                .iter()
+                .find_map(|item| {
+                    direct_scalar(item, key)
+                        .is_some_and(|candidate| candidate == needle)
+                        .then(|| direct_scalar(item, value).cloned().unwrap_or(Value::Null))
+                })
+                .unwrap_or(Value::Null));
         }
         Err(SourcePathError::MissingCollection {
-            path: path.iter().map(|segment| (*segment).to_string()).collect(),
+            path: collection
+                .iter()
+                .map(|segment| (*segment).to_string())
+                .collect(),
         })
     }
 
-    fn extend(&self, extension: Vec<ScopeFrame<'a>>) -> Self {
-        let mut frames = self.frames.clone();
-        frames.extend(extension);
+    fn extend_one(&self, frame: ScopeFrame<'a>) -> Self {
+        let mut frames = Vec::with_capacity(self.frames.len() + 1);
+        frames.extend(self.frames.iter().cloned());
+        frames.push(frame);
+        Self {
+            primary_source: self.primary_source,
+            frames,
+            named_inputs: self.named_inputs,
+            execution: self.execution,
+            dynamic_source_loader: self.dynamic_source_loader,
+            filter_map: self.filter_map.clone(),
+            invocation_counters: self.invocation_counters.clone(),
+            json_projections: self.json_projections.clone(),
+        }
+    }
+
+    fn extend_slice(&self, extension: &[ScopeFrame<'a>]) -> Self {
+        let mut frames = Vec::with_capacity(self.frames.len() + extension.len());
+        frames.extend(self.frames.iter().cloned());
+        frames.extend(extension.iter().cloned());
         Self {
             primary_source: self.primary_source,
             frames,
@@ -313,22 +407,35 @@ impl<'a> ScopeContext<'a> {
     }
 }
 
-fn visit_lookup_items<'a>(current: &'a Instance, path: &[&str], output: &mut Vec<&'a Instance>) {
+fn find_lookup_match(
+    current: &Instance,
+    path: &[&str],
+    key: &[&str],
+    needle: &Value,
+    value: &[&str],
+) -> Option<Value> {
     if let Instance::Repeated(items) = current {
         if path.is_empty() {
-            output.extend(items);
+            for item in items {
+                if direct_scalar(item, key).is_some_and(|candidate| candidate == needle) {
+                    return Some(direct_scalar(item, value).cloned().unwrap_or(Value::Null));
+                }
+            }
         } else {
             for item in items {
-                visit_lookup_items(item, path, output);
+                if let Some(found) = find_lookup_match(item, path, key, needle, value) {
+                    return Some(found);
+                }
             }
         }
-        return;
+        return None;
     }
     if let Some((first, rest)) = path.split_first()
         && let Some(next) = current.field(first)
     {
-        visit_lookup_items(next, rest, output);
+        return find_lookup_match(next, rest, key, needle, value);
     }
+    None
 }
 
 fn count_present_arrays_from(current: &Instance, path: &[&str]) -> i64 {
@@ -353,153 +460,153 @@ fn count_present_arrays_from(current: &Instance, path: &[&str]) -> i64 {
     }
 }
 
-fn walk_source_frames<'a>(
+fn walk_source_frames_into<'a>(
     base: &'a Instance,
     path: &[&str],
     prefix: &[String],
-    acc: &[ScopeFrame<'a>],
-) -> Vec<Vec<ScopeFrame<'a>>> {
-    walk_source_frames_with_null_policy(base, path, prefix, acc, false)
-}
-
-fn walk_source_frames_with_null_policy<'a>(
-    base: &'a Instance,
-    path: &[&str],
-    prefix: &[String],
-    acc: &[ScopeFrame<'a>],
+    acc: &mut Vec<ScopeFrame<'a>>,
     skip_null_containers: bool,
-) -> Vec<Vec<ScopeFrame<'a>>> {
+    emit: &mut impl FnMut(&[ScopeFrame<'a>]),
+) {
     if !path.is_empty()
         && let Instance::Repeated(items) = base
     {
-        return items
-            .iter()
-            .enumerate()
-            .flat_map(|(index, item)| {
-                let mut next = acc.to_vec();
-                next.push(collection_frame(
-                    item,
-                    CollectionIdentity::Repeated {
-                        path: prefix.to_vec(),
-                        index: index + 1,
-                    },
-                ));
-                walk_source_frames_with_null_policy(item, path, prefix, &next, skip_null_containers)
-            })
-            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let shared = shared_path_from_strings(prefix);
+        for (index, item) in items.iter().enumerate() {
+            acc.push(collection_frame(
+                item,
+                CollectionIdentity::Repeated {
+                    path: Arc::clone(&shared),
+                    index: index + 1,
+                },
+            ));
+            walk_source_frames_into(item, path, prefix, acc, skip_null_containers, emit);
+            acc.pop();
+        }
+        return;
     }
 
     match path.split_first() {
         None => match base {
-            Instance::DocumentSet(documents) => documents
-                .iter()
-                .enumerate()
-                .map(|(index, document)| {
-                    let mut next = acc.to_vec();
-                    next.push(document_frame(
+            Instance::DocumentSet(documents) => {
+                if documents.is_empty() {
+                    return;
+                }
+                let shared = shared_path_from_strings(prefix);
+                for (index, document) in documents.iter().enumerate() {
+                    acc.push(document_frame(
                         document.value(),
                         CollectionIdentity::Document {
-                            path: prefix.to_vec(),
+                            path: Arc::clone(&shared),
                             index: index + 1,
                         },
                         document.source_path(),
                     ));
-                    next
-                })
-                .collect(),
-            Instance::Repeated(items) => items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let mut next = acc.to_vec();
-                    next.push(collection_frame(
+                    emit(acc);
+                    acc.pop();
+                }
+            }
+            Instance::Repeated(items) => {
+                if items.is_empty() {
+                    return;
+                }
+                let shared = shared_path_from_strings(prefix);
+                for (index, item) in items.iter().enumerate() {
+                    acc.push(collection_frame(
                         item,
                         CollectionIdentity::Repeated {
-                            path: prefix.to_vec(),
+                            path: Arc::clone(&shared),
                             index: index + 1,
                         },
                     ));
-                    next
-                })
-                .collect(),
+                    emit(acc);
+                    acc.pop();
+                }
+            }
             _ => {
-                let mut next = acc.to_vec();
-                next.push(ScopeFrame {
-                    instance: base,
-                    collection: None,
-                    document_path: None,
-                    join: None,
-                    join_position: None,
-                });
-                vec![next]
+                acc.push(ScopeFrame::plain(base));
+                emit(acc);
+                acc.pop();
             }
         },
         Some((segment, rest)) => {
             if let Instance::DocumentSet(documents) = base {
-                return documents
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, document)| {
-                        let mut next = acc.to_vec();
-                        next.push(document_frame(
-                            document.value(),
-                            CollectionIdentity::Document {
-                                path: prefix.to_vec(),
-                                index: index + 1,
-                            },
-                            document.source_path(),
-                        ));
-                        walk_source_frames_with_null_policy(
-                            document.value(),
-                            path,
-                            prefix,
-                            &next,
-                            skip_null_containers,
-                        )
-                    })
-                    .collect();
+                if documents.is_empty() {
+                    return;
+                }
+                let shared = shared_path_from_strings(prefix);
+                for (index, document) in documents.iter().enumerate() {
+                    acc.push(document_frame(
+                        document.value(),
+                        CollectionIdentity::Document {
+                            path: Arc::clone(&shared),
+                            index: index + 1,
+                        },
+                        document.source_path(),
+                    ));
+                    walk_source_frames_into(
+                        document.value(),
+                        path,
+                        prefix,
+                        acc,
+                        skip_null_containers,
+                        emit,
+                    );
+                    acc.pop();
+                }
+                return;
             }
 
-            let mut collection_path = prefix.to_vec();
+            let Some(child) = base.field(segment) else {
+                return;
+            };
+            if skip_null_containers
+                && matches!(child, Instance::Scalar(Value::Null | Value::JsonNull(_)))
+            {
+                return;
+            }
+            let mut collection_path = Vec::with_capacity(prefix.len() + 1);
+            collection_path.extend(prefix.iter().cloned());
             collection_path.push((*segment).to_string());
-            match base.field(segment) {
-                None => Vec::new(),
-                Some(Instance::Scalar(Value::Null | Value::JsonNull(_)))
-                    if skip_null_containers =>
-                {
-                    Vec::new()
-                }
-                Some(Instance::Repeated(items)) => items
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, item)| {
-                        let mut next = acc.to_vec();
-                        next.push(collection_frame(
+            match child {
+                Instance::Repeated(items) => {
+                    if items.is_empty() {
+                        return;
+                    }
+                    let shared: Arc<[String]> = Arc::from(collection_path.as_slice());
+                    for (index, item) in items.iter().enumerate() {
+                        acc.push(collection_frame(
                             item,
                             CollectionIdentity::Repeated {
-                                path: collection_path.clone(),
+                                path: Arc::clone(&shared),
                                 index: index + 1,
                             },
                         ));
                         if rest.is_empty() {
-                            vec![next]
+                            emit(acc);
                         } else {
-                            walk_source_frames_with_null_policy(
+                            walk_source_frames_into(
                                 item,
                                 rest,
                                 &collection_path,
-                                &next,
+                                acc,
                                 skip_null_containers,
-                            )
+                                emit,
+                            );
                         }
-                    })
-                    .collect(),
-                Some(other) => walk_source_frames_with_null_policy(
+                        acc.pop();
+                    }
+                }
+                other => walk_source_frames_into(
                     other,
                     rest,
                     &collection_path,
                     acc,
                     skip_null_containers,
+                    emit,
                 ),
             }
         }
@@ -511,38 +618,43 @@ fn visit_collection_find_frames<'a>(
     path: &[&str],
     prefix: &[String],
     consumed: usize,
-    acc: &[ScopeFrame<'a>],
-    output: &mut Vec<Vec<ScopeFrame<'a>>>,
+    acc: &mut Vec<ScopeFrame<'a>>,
+    emit: &mut impl FnMut(&[ScopeFrame<'a>]),
 ) {
     if let Instance::Repeated(items) = current {
-        let mut collection_path = prefix.to_vec();
+        if items.is_empty() {
+            return;
+        }
+        let mut collection_path = Vec::with_capacity(prefix.len() + consumed);
+        collection_path.extend(prefix.iter().cloned());
         collection_path.extend(
             path[..consumed]
                 .iter()
                 .map(|segment| (*segment).to_string()),
         );
+        let shared: Arc<[String]> = Arc::from(collection_path);
         for (index, item) in items.iter().enumerate() {
-            let mut next = acc.to_vec();
-            next.push(collection_frame(
+            acc.push(collection_frame(
                 item,
                 CollectionIdentity::Repeated {
-                    path: collection_path.clone(),
+                    path: Arc::clone(&shared),
                     index: index + 1,
                 },
             ));
-            visit_collection_find_frames(item, path, prefix, consumed, &next, output);
+            visit_collection_find_frames(item, path, prefix, consumed, acc, emit);
+            acc.pop();
         }
         return;
     }
 
     if let Some(segment) = path.get(consumed) {
         if let Some(next) = current.field(segment) {
-            visit_collection_find_frames(next, path, prefix, consumed + 1, acc, output);
+            visit_collection_find_frames(next, path, prefix, consumed + 1, acc, emit);
         }
         return;
     }
 
-    output.push(acc.to_vec());
+    emit(acc);
 }
 
 fn direct_scalar<'a>(source: &'a Instance, path: &[&str]) -> Option<&'a Value> {
@@ -638,7 +750,7 @@ impl<'a> LegacyWalkObserver<'a> for LegacyNoop<'_, 'a> {
         _: &'a Instance,
         _: &[String],
     ) -> Result<Self::Output, Self::Error> {
-        Ok(self.context.extend(acc.to_vec()))
+        Ok(self.context.extend_slice(acc))
     }
 }
 
@@ -759,63 +871,66 @@ fn observed_source_frames<'a, O: LegacyWalkObserver<'a>>(
     if !path.is_empty()
         && let Instance::Repeated(items) = base
     {
-        for (index, item) in items.iter().enumerate() {
-            observer.frame_push(acc, Some(prefix))?;
-            acc.push(collection_frame(
-                item,
-                CollectionIdentity::Repeated {
-                    path: prefix.to_vec(),
-                    index: index + 1,
-                },
-            ));
-            observed_source_frames(item, path, prefix, acc, output, observer, depth + 1)?;
-            drop(acc.pop());
-            observer.frame_drop(Some(prefix));
+        if !items.is_empty() {
+            let shared = shared_path_from_strings(prefix);
+            for (index, item) in items.iter().enumerate() {
+                observer.frame_push(acc, Some(prefix))?;
+                acc.push(collection_frame(
+                    item,
+                    CollectionIdentity::Repeated {
+                        path: Arc::clone(&shared),
+                        index: index + 1,
+                    },
+                ));
+                observed_source_frames(item, path, prefix, acc, output, observer, depth + 1)?;
+                drop(acc.pop());
+                observer.frame_drop(Some(prefix));
+            }
         }
         return Ok(());
     }
     match path.split_first() {
         None => match base {
             Instance::DocumentSet(documents) => {
-                for (index, document) in documents.iter().enumerate() {
-                    observer.frame_push(acc, Some(prefix))?;
-                    acc.push(document_frame(
-                        document.value(),
-                        CollectionIdentity::Document {
-                            path: prefix.to_vec(),
-                            index: index + 1,
-                        },
-                        document.source_path(),
-                    ));
-                    output.push(observer.publish(acc, document.value(), prefix)?);
-                    drop(acc.pop());
-                    observer.frame_drop(Some(prefix));
+                if !documents.is_empty() {
+                    let shared = shared_path_from_strings(prefix);
+                    for (index, document) in documents.iter().enumerate() {
+                        observer.frame_push(acc, Some(prefix))?;
+                        acc.push(document_frame(
+                            document.value(),
+                            CollectionIdentity::Document {
+                                path: Arc::clone(&shared),
+                                index: index + 1,
+                            },
+                            document.source_path(),
+                        ));
+                        output.push(observer.publish(acc, document.value(), prefix)?);
+                        drop(acc.pop());
+                        observer.frame_drop(Some(prefix));
+                    }
                 }
             }
             Instance::Repeated(items) => {
-                for (index, item) in items.iter().enumerate() {
-                    observer.frame_push(acc, Some(prefix))?;
-                    acc.push(collection_frame(
-                        item,
-                        CollectionIdentity::Repeated {
-                            path: prefix.to_vec(),
-                            index: index + 1,
-                        },
-                    ));
-                    output.push(observer.publish(acc, item, prefix)?);
-                    drop(acc.pop());
-                    observer.frame_drop(Some(prefix));
+                if !items.is_empty() {
+                    let shared = shared_path_from_strings(prefix);
+                    for (index, item) in items.iter().enumerate() {
+                        observer.frame_push(acc, Some(prefix))?;
+                        acc.push(collection_frame(
+                            item,
+                            CollectionIdentity::Repeated {
+                                path: Arc::clone(&shared),
+                                index: index + 1,
+                            },
+                        ));
+                        output.push(observer.publish(acc, item, prefix)?);
+                        drop(acc.pop());
+                        observer.frame_drop(Some(prefix));
+                    }
                 }
             }
             _ => {
                 observer.frame_push(acc, None)?;
-                acc.push(ScopeFrame {
-                    instance: base,
-                    collection: None,
-                    document_path: None,
-                    join: None,
-                    join_position: None,
-                });
+                acc.push(ScopeFrame::plain(base));
                 output.push(observer.publish(acc, base, prefix)?);
                 drop(acc.pop());
                 observer.frame_drop(None);
@@ -823,27 +938,30 @@ fn observed_source_frames<'a, O: LegacyWalkObserver<'a>>(
         },
         Some((segment, rest)) => {
             if let Instance::DocumentSet(documents) = base {
-                for (index, document) in documents.iter().enumerate() {
-                    observer.frame_push(acc, Some(prefix))?;
-                    acc.push(document_frame(
-                        document.value(),
-                        CollectionIdentity::Document {
-                            path: prefix.to_vec(),
-                            index: index + 1,
-                        },
-                        document.source_path(),
-                    ));
-                    observed_source_frames(
-                        document.value(),
-                        path,
-                        prefix,
-                        acc,
-                        output,
-                        observer,
-                        depth + 1,
-                    )?;
-                    drop(acc.pop());
-                    observer.frame_drop(Some(prefix));
+                if !documents.is_empty() {
+                    let shared = shared_path_from_strings(prefix);
+                    for (index, document) in documents.iter().enumerate() {
+                        observer.frame_push(acc, Some(prefix))?;
+                        acc.push(document_frame(
+                            document.value(),
+                            CollectionIdentity::Document {
+                                path: Arc::clone(&shared),
+                                index: index + 1,
+                            },
+                            document.source_path(),
+                        ));
+                        observed_source_frames(
+                            document.value(),
+                            path,
+                            prefix,
+                            acc,
+                            output,
+                            observer,
+                            depth + 1,
+                        )?;
+                        drop(acc.pop());
+                        observer.frame_drop(Some(prefix));
+                    }
                 }
                 return Ok(());
             }
@@ -858,30 +976,33 @@ fn observed_source_frames<'a, O: LegacyWalkObserver<'a>>(
             match selected_child {
                 None => {}
                 Some(Instance::Repeated(items)) => {
-                    for (index, item) in items.iter().enumerate() {
-                        observer.frame_push(acc, Some(&collection_path))?;
-                        acc.push(collection_frame(
-                            item,
-                            CollectionIdentity::Repeated {
-                                path: collection_path.clone(),
-                                index: index + 1,
-                            },
-                        ));
-                        if rest.is_empty() {
-                            output.push(observer.publish(acc, item, &collection_path)?);
-                        } else {
-                            observed_source_frames(
+                    if !items.is_empty() {
+                        let shared: Arc<[String]> = Arc::from(collection_path.as_slice());
+                        for (index, item) in items.iter().enumerate() {
+                            observer.frame_push(acc, Some(&collection_path))?;
+                            acc.push(collection_frame(
                                 item,
-                                rest,
-                                &collection_path,
-                                acc,
-                                output,
-                                observer,
-                                depth + 1,
-                            )?;
+                                CollectionIdentity::Repeated {
+                                    path: Arc::clone(&shared),
+                                    index: index + 1,
+                                },
+                            ));
+                            if rest.is_empty() {
+                                output.push(observer.publish(acc, item, &collection_path)?);
+                            } else {
+                                observed_source_frames(
+                                    item,
+                                    rest,
+                                    &collection_path,
+                                    acc,
+                                    output,
+                                    observer,
+                                    depth + 1,
+                                )?;
+                            }
+                            drop(acc.pop());
+                            observer.frame_drop(Some(&collection_path));
                         }
-                        drop(acc.pop());
-                        observer.frame_drop(Some(&collection_path));
                     }
                 }
                 Some(other) => observed_source_frames(

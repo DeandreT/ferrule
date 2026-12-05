@@ -41,7 +41,7 @@ public static partial class FerruleFunctions
         }
         if (value.Kind == FerruleValueKind.String)
         {
-            var text = TrimRustWhitespace(value.StringValue);
+            var text = TrimRustWhitespaceSpan(value.StringValue.AsSpan());
             if (
                 long.TryParse(
                     text,
@@ -53,7 +53,7 @@ public static partial class FerruleFunctions
             {
                 return FerruleValue.FromInt64(integer);
             }
-            if (TryFiniteDouble(text, out var number))
+            if (TryFiniteDoubleSpan(text, out var number))
             {
                 return FerruleValue.FromDouble(number);
             }
@@ -134,12 +134,11 @@ public static partial class FerruleFunctions
     }
 
     private static bool TryFiniteDouble(string value, out double number) =>
-        double.TryParse(
-            TrimRustWhitespace(value),
-            NumberStyles.Float,
-            CultureInfo.InvariantCulture,
-            out number
-        ) && double.IsFinite(number);
+        TryFiniteDoubleSpan(TrimRustWhitespaceSpan(value.AsSpan()), out number);
+
+    private static bool TryFiniteDoubleSpan(ReadOnlySpan<char> trimmed, out double number) =>
+        double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
+        && double.IsFinite(number);
 
     private static FerruleValue Numeric(
         string function,
@@ -147,18 +146,75 @@ public static partial class FerruleFunctions
         NumericOperation operation
     )
     {
-        if (arguments.Count < 2)
+        var count = arguments.Count;
+        if (count < 2)
         {
-            throw Arity(function, 2, arguments.Count);
+            throw Arity(function, 2, count);
         }
 
-        var operands = arguments.Select(value => NumericOperand.From(value, function)).ToArray();
-        if (operands.Any(operand => operand.IsDouble))
+        if (count == 2)
         {
-            var result = operands[0].AsDouble();
-            for (var index = 1; index < operands.Length; index++)
+            var left = NumericOperand.From(arguments[0], function);
+            var right = NumericOperand.From(arguments[1], function);
+            if (left.IsDouble || right.IsDouble)
             {
-                var operand = operands[index].AsDouble();
+                var l = left.AsDouble();
+                var r = right.AsDouble();
+                var result = operation switch
+                {
+                    NumericOperation.Add => l + r,
+                    NumericOperation.Subtract => l - r,
+                    NumericOperation.Multiply => l * r,
+                    _ => l,
+                };
+                if (
+                    operation == NumericOperation.Multiply
+                    && TryExactDecimalProduct(arguments, out var exact)
+                )
+                {
+                    result = exact;
+                }
+                return FerruleValue.FromDouble(result);
+            }
+
+            try
+            {
+                var integerResult = operation switch
+                {
+                    NumericOperation.Add => checked(left.Integer + right.Integer),
+                    NumericOperation.Subtract => checked(left.Integer - right.Integer),
+                    NumericOperation.Multiply => checked(left.Integer * right.Integer),
+                    _ => left.Integer,
+                };
+                return FerruleValue.FromInt64(integerResult);
+            }
+            catch (OverflowException exception)
+            {
+                throw new FerruleRuntimeException(
+                    FerruleRuntimeError.IntegerOverflow,
+                    $"`{function}` integer arithmetic overflowed.",
+                    exception,
+                    function: function
+                );
+            }
+        }
+
+        // Validate all operands in order before reducing; check whether any is double.
+        var anyDouble = false;
+        for (var i = 0; i < count; i++)
+        {
+            if (NumericOperand.From(arguments[i], function).IsDouble)
+            {
+                anyDouble = true;
+            }
+        }
+
+        if (anyDouble)
+        {
+            var result = NumericOperand.From(arguments[0], function).AsDouble();
+            for (var index = 1; index < count; index++)
+            {
+                var operand = NumericOperand.From(arguments[index], function).AsDouble();
                 result = operation switch
                 {
                     NumericOperation.Add => result + operand,
@@ -179,16 +235,17 @@ public static partial class FerruleFunctions
             return FerruleValue.FromDouble(result);
         }
 
-        var integer = operands[0].Integer;
+        var integer = NumericOperand.From(arguments[0], function).Integer;
         try
         {
-            for (var index = 1; index < operands.Length; index++)
+            for (var index = 1; index < count; index++)
             {
+                var next = NumericOperand.From(arguments[index], function).Integer;
                 integer = operation switch
                 {
-                    NumericOperation.Add => checked(integer + operands[index].Integer),
-                    NumericOperation.Subtract => checked(integer - operands[index].Integer),
-                    NumericOperation.Multiply => checked(integer * operands[index].Integer),
+                    NumericOperation.Add => checked(integer + next),
+                    NumericOperation.Subtract => checked(integer - next),
+                    NumericOperation.Multiply => checked(integer * next),
                     _ => integer,
                 };
             }
@@ -363,6 +420,10 @@ public static partial class FerruleFunctions
 
     private static int RuneCount(string value)
     {
+        if (value.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF') < 0)
+        {
+            return value.Length;
+        }
         var count = 0;
         foreach (var _ in value.EnumerateRunes())
         {
@@ -802,8 +863,34 @@ public static partial class FerruleFunctions
             }
         }
 
+        Span<char> buffer = stackalloc char[64];
+        if (
+            !product.Coefficient.TryFormat(
+                buffer,
+                out var coefLen,
+                default,
+                CultureInfo.InvariantCulture
+            )
+            || coefLen >= buffer.Length - 2
+        )
+        {
+            return false;
+        }
+        buffer[coefLen] = 'e';
+        if (
+            !product.Exponent.TryFormat(
+                buffer[(coefLen + 1)..],
+                out var expLen,
+                default,
+                CultureInfo.InvariantCulture
+            )
+        )
+        {
+            return false;
+        }
+
         return double.TryParse(
-                $"{product.Coefficient}e{product.Exponent}",
+                buffer[..(coefLen + 1 + expLen)],
                 NumberStyles.Float,
                 CultureInfo.InvariantCulture,
                 out result
@@ -853,7 +940,7 @@ public static partial class FerruleFunctions
             }
             if (value.Kind == FerruleValueKind.String)
             {
-                var text = value.StringValue.Trim();
+                var text = value.StringValue.AsSpan().Trim();
                 if (
                     long.TryParse(
                         text,
@@ -884,83 +971,127 @@ public static partial class FerruleFunctions
 
     private readonly struct ExactDecimal
     {
-        private static readonly BigInteger Minimum = -(BigInteger.One << 127);
-        private static readonly BigInteger Maximum = (BigInteger.One << 127) - 1;
-
-        private ExactDecimal(BigInteger coefficient, int exponent)
+        private ExactDecimal(Int128 coefficient, int exponent)
         {
             Coefficient = coefficient;
             Exponent = exponent;
         }
 
-        internal BigInteger Coefficient { get; }
+        internal Int128 Coefficient { get; }
 
         internal int Exponent { get; }
 
         internal static bool TryFrom(FerruleValue value, out ExactDecimal result)
         {
-            string? lexical = value.Kind switch
+            switch (value.Kind)
             {
-                FerruleValueKind.Int64 => value.Int64Value.ToString(CultureInfo.InvariantCulture),
-                FerruleValueKind.Double
-                    when value.DoubleValue == 0.0 && double.IsNegative(value.DoubleValue) => null,
-                FerruleValueKind.Double when double.IsFinite(value.DoubleValue) => DoubleText(
-                    value.DoubleValue
-                ),
-                FerruleValueKind.String => CanonicalNumericString(value.StringValue),
-                _ => null,
-            };
-            return TryParse(lexical, out result);
+                case FerruleValueKind.Int64:
+                    result = Normalize(value.Int64Value, 0);
+                    return true;
+                case FerruleValueKind.Double:
+                {
+                    var number = value.DoubleValue;
+                    if (!double.IsFinite(number) || (number == 0.0 && double.IsNegative(number)))
+                    {
+                        result = default;
+                        return false;
+                    }
+                    return TryFromFiniteNonNegativeZeroDouble(number, out result);
+                }
+                case FerruleValueKind.String:
+                {
+                    var text = value.StringValue.AsSpan().Trim();
+                    if (
+                        long.TryParse(
+                            text,
+                            NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,
+                            out var integer
+                        )
+                    )
+                    {
+                        result = Normalize(integer, 0);
+                        return true;
+                    }
+                    if (
+                        double.TryParse(
+                            text,
+                            NumberStyles.Float,
+                            CultureInfo.InvariantCulture,
+                            out var number
+                        )
+                        && double.IsFinite(number)
+                        && !(number == 0.0 && double.IsNegative(number))
+                    )
+                    {
+                        return TryFromFiniteNonNegativeZeroDouble(number, out result);
+                    }
+                    result = default;
+                    return false;
+                }
+                default:
+                    result = default;
+                    return false;
+            }
         }
 
-        internal bool TryMultiply(ExactDecimal other, out ExactDecimal result)
+        private static bool TryFromFiniteNonNegativeZeroDouble(
+            double number,
+            out ExactDecimal result
+        )
         {
-            var coefficient = Coefficient * other.Coefficient;
-            var exponent = (long)Exponent + other.Exponent;
-            if (!FitsInt128(coefficient) || exponent is < int.MinValue or > int.MaxValue)
+            Span<char> buf = stackalloc char[64];
+            if (!number.TryFormat(buf, out var len, "R", CultureInfo.InvariantCulture))
             {
                 result = default;
                 return false;
             }
-            result = Normalize(coefficient, (int)exponent);
+            return TryParseSpan(buf[..len], out result);
+        }
+
+        internal bool TryMultiply(ExactDecimal other, out ExactDecimal result)
+        {
+            var exponent = (long)Exponent + other.Exponent;
+            if (exponent is < int.MinValue or > int.MaxValue)
+            {
+                result = default;
+                return false;
+            }
+            if (Coefficient == 0 || other.Coefficient == 0)
+            {
+                result = new ExactDecimal(0, 0);
+                return true;
+            }
+
+            var negative = (Coefficient < 0) ^ (other.Coefficient < 0);
+            UInt128 magA =
+                Coefficient < 0 ? (UInt128)(-(Coefficient + 1)) + 1 : (UInt128)Coefficient;
+            UInt128 magB =
+                other.Coefficient < 0
+                    ? (UInt128)(-(other.Coefficient + 1)) + 1
+                    : (UInt128)other.Coefficient;
+            UInt128 limit = negative ? ((UInt128)1 << 127) : (((UInt128)1 << 127) - 1);
+            if (magB > limit / magA)
+            {
+                result = default;
+                return false;
+            }
+            var productMag = magA * magB;
+            Int128 signed = negative
+                ? (productMag == ((UInt128)1 << 127) ? Int128.MinValue : -(Int128)productMag)
+                : (Int128)productMag;
+            result = Normalize(signed, (int)exponent);
             return true;
         }
 
-        private static string? CanonicalNumericString(string value)
-        {
-            var text = value.Trim();
-            if (
-                long.TryParse(
-                    text,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var integer
-                )
-            )
-            {
-                return integer.ToString(CultureInfo.InvariantCulture);
-            }
-            return
-                double.TryParse(
-                    text,
-                    NumberStyles.Float,
-                    CultureInfo.InvariantCulture,
-                    out var number
-                )
-                && double.IsFinite(number)
-                && !(number == 0.0 && double.IsNegative(number))
-                ? DoubleText(number)
-                : null;
-        }
-
-        private static bool TryParse(string? lexical, out ExactDecimal result)
+        private static bool TryParseSpan(ReadOnlySpan<char> lexical, out ExactDecimal result)
         {
             result = default;
-            if (lexical is null)
+            if (lexical.IsEmpty)
             {
                 return false;
             }
-            var exponentMarker = lexical.IndexOfAny(['e', 'E']);
+            var exponentMarker = lexical.IndexOfAny('e', 'E');
             var mantissa = exponentMarker < 0 ? lexical : lexical[..exponentMarker];
             var scientificExponent = 0;
             if (
@@ -975,34 +1106,55 @@ public static partial class FerruleFunctions
             {
                 return false;
             }
-            var negative = mantissa.StartsWith("-", StringComparison.Ordinal);
+            var negative = mantissa.Length > 0 && mantissa[0] == '-';
             if (negative)
             {
                 mantissa = mantissa[1..];
             }
-            var parts = mantissa.Split('.', 2);
-            var whole = parts[0];
-            var fraction = parts.Length == 2 ? parts[1] : string.Empty;
-            if (
-                whole.Length == 0
-                || whole.Any(character => character is < '0' or > '9')
-                || fraction.Any(character => character is < '0' or > '9')
-                || !BigInteger.TryParse(
-                    whole + fraction,
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var coefficient
-                )
-            )
+            var dot = mantissa.IndexOf('.');
+            var whole = dot < 0 ? mantissa : mantissa[..dot];
+            var fraction = dot < 0 ? ReadOnlySpan<char>.Empty : mantissa[(dot + 1)..];
+            if (whole.Length == 0)
             {
                 return false;
             }
-            if (negative)
+
+            UInt128 limit = negative ? ((UInt128)1 << 127) : (((UInt128)1 << 127) - 1);
+            UInt128 magnitude = 0;
+            for (var i = 0; i < whole.Length; i++)
             {
-                coefficient = -coefficient;
+                var c = whole[i];
+                if (c is < '0' or > '9')
+                {
+                    return false;
+                }
+                var digit = (UInt128)(c - '0');
+                if (magnitude > (limit - digit) / 10)
+                {
+                    return false;
+                }
+                magnitude = magnitude * 10 + digit;
             }
+            for (var i = 0; i < fraction.Length; i++)
+            {
+                var c = fraction[i];
+                if (c is < '0' or > '9')
+                {
+                    return false;
+                }
+                var digit = (UInt128)(c - '0');
+                if (magnitude > (limit - digit) / 10)
+                {
+                    return false;
+                }
+                magnitude = magnitude * 10 + digit;
+            }
+
+            Int128 coefficient = negative
+                ? (magnitude == ((UInt128)1 << 127) ? Int128.MinValue : -(Int128)magnitude)
+                : (Int128)magnitude;
             var exponent = (long)scientificExponent - fraction.Length;
-            if (!FitsInt128(coefficient) || exponent is < int.MinValue or > int.MaxValue)
+            if (exponent is < int.MinValue or > int.MaxValue)
             {
                 return false;
             }
@@ -1010,16 +1162,18 @@ public static partial class FerruleFunctions
             return true;
         }
 
-        private static ExactDecimal Normalize(BigInteger coefficient, int exponent)
+        private static ExactDecimal Normalize(Int128 coefficient, int exponent)
         {
-            while (!coefficient.IsZero && coefficient % 10 == 0)
+            if (coefficient == 0)
+            {
+                return new ExactDecimal(0, 0);
+            }
+            while (coefficient % 10 == 0)
             {
                 coefficient /= 10;
                 exponent++;
             }
             return new ExactDecimal(coefficient, exponent);
         }
-
-        private static bool FitsInt128(BigInteger value) => value >= Minimum && value <= Maximum;
     }
 }

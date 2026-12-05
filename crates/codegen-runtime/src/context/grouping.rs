@@ -311,34 +311,20 @@ impl<'a> GroupedItems<'a> {
             .iter()
             .enumerate()
             .map(|(index, group)| {
-                let mut frames = group
-                    .prefix
-                    .iter()
-                    .map(|frame| ScopeFrame {
-                        instance: frame.instance,
-                        collection: frame.collection.clone(),
-                        document_path: frame.document_path,
-                        join: frame.join,
-                        join_position: frame.join_position,
-                    })
-                    .collect::<Vec<_>>();
+                let extra = usize::from(group.wrapper.is_some()) + 1;
+                let mut frames = Vec::with_capacity(group.prefix.len() + extra);
+                frames.extend(group.prefix.iter().map(ScopeFrame::reborrow));
                 if let Some(wrapper) = &group.wrapper {
-                    frames.push(ScopeFrame {
-                        instance: wrapper,
-                        collection: None,
-                        document_path: None,
-                        join: None,
-                        join_position: None,
-                    });
+                    frames.push(ScopeFrame::plain(wrapper));
                 }
                 let mut grouped_frame = collection_frame(
                     &group.members,
                     CollectionIdentity::Grouped {
-                        path: group.collection.clone(),
+                        path: super::shared_path_from_strings(&group.collection),
                         index: index + 1,
                     },
                 );
-                grouped_frame.document_path = group.document_path;
+                grouped_frame.set_document_path(group.document_path);
                 frames.push(grouped_frame);
                 ScopeContext {
                     primary_source: group.primary_source,
@@ -383,7 +369,7 @@ impl<'a> GroupedItems<'a> {
                         wrapper,
                         members,
                         collection,
-                        document_path: terminal.document_path,
+                        document_path: terminal.document_path(),
                     })
                 })
                 .collect(),

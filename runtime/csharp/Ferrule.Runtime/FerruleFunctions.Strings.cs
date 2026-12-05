@@ -44,24 +44,67 @@ public static partial class FerruleFunctions
 
     private static FerruleValue Concat(IReadOnlyList<FerruleValue> arguments)
     {
-        var result = new StringBuilder();
-        foreach (var argument in arguments)
+        var count = arguments.Count;
+        if (count == 0)
         {
-            if (
-                argument.Kind
-                is not (
-                    FerruleValueKind.Null
-                    or FerruleValueKind.JsonNull
-                    or FerruleValueKind.XmlNil
+            return FerruleValue.FromString(string.Empty);
+        }
+        if (count == 1)
+        {
+            return FerruleValue.FromString(ConcatPart(arguments[0]));
+        }
+        if (count == 2)
+        {
+            var a = ConcatPart(arguments[0]);
+            var b = ConcatPart(arguments[1]);
+            if (a.Length == 0)
+                return FerruleValue.FromString(b);
+            if (b.Length == 0)
+                return FerruleValue.FromString(a);
+            return FerruleValue.FromString(string.Concat(a, b));
+        }
+        if (count == 3)
+        {
+            return FerruleValue.FromString(
+                string.Concat(
+                    ConcatPart(arguments[0]),
+                    ConcatPart(arguments[1]),
+                    ConcatPart(arguments[2])
                 )
-            )
+            );
+        }
+        if (count == 4)
+        {
+            return FerruleValue.FromString(
+                string.Concat(
+                    ConcatPart(arguments[0]),
+                    ConcatPart(arguments[1]),
+                    ConcatPart(arguments[2]),
+                    ConcatPart(arguments[3])
+                )
+            );
+        }
+
+        var result = new StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            var part = ConcatPart(arguments[i]);
+            if (part.Length != 0)
             {
-                result.Append(ScalarText(argument));
+                result.Append(part);
             }
         }
 
         return FerruleValue.FromString(result.ToString());
     }
+
+    private static string ConcatPart(FerruleValue argument) =>
+        argument.Kind
+            is FerruleValueKind.Null
+                or FerruleValueKind.JsonNull
+                or FerruleValueKind.XmlNil
+            ? string.Empty
+            : ScalarText(argument);
 
     private static FerruleValue UnaryString(
         string function,
@@ -242,8 +285,8 @@ public static partial class FerruleFunctions
             throw InvalidArgument(function, "requested output exceeds 1000000 characters");
         }
 
-        var paddingRunes = Runes(ScalarText(arguments[2]));
-        if (paddingRunes.Count != 1)
+        var padArg = ScalarText(arguments[2]);
+        if (!TrySingleRune(padArg, out var padRune))
         {
             throw InvalidArgument(function, "requires one padding character");
         }
@@ -251,14 +294,79 @@ public static partial class FerruleFunctions
         var value = ScalarText(arguments[0]);
         var valueLength = RuneCount(value);
         var paddingCount = desiredLength > valueLength ? (int)(desiredLength - valueLength) : 0;
-        var paddingText = paddingRunes[0].ToString();
-        var padding = new StringBuilder(paddingCount * paddingText.Length);
-        for (var index = 0; index < paddingCount; index++)
+        if (paddingCount == 0)
         {
-            padding.Append(paddingText);
+            return FerruleValue.FromString(value);
+        }
+        if (padRune.IsBmp)
+        {
+            var padChar = (char)padRune.Value;
+            return FerruleValue.FromString(
+                string.Create(
+                    checked(value.Length + paddingCount),
+                    (value, padChar, paddingCount, left),
+                    static (dest, state) =>
+                    {
+                        if (state.left)
+                        {
+                            dest[..state.paddingCount].Fill(state.padChar);
+                            state.value.AsSpan().CopyTo(dest[state.paddingCount..]);
+                        }
+                        else
+                        {
+                            state.value.AsSpan().CopyTo(dest);
+                            dest[state.value.Length..].Fill(state.padChar);
+                        }
+                    }
+                )
+            );
         }
 
-        return FerruleValue.FromString(left ? padding + value : value + padding.ToString());
+        Span<char> padChars = stackalloc char[2];
+        var padLen = padRune.EncodeToUtf16(padChars);
+        var totalChars = checked(value.Length + paddingCount * padLen);
+        var padStr = padArg;
+        return FerruleValue.FromString(
+            string.Create(totalChars, (value, padStr, paddingCount, left), static (dest, state) =>
+            {
+                var padSpan = state.padStr.AsSpan();
+                var offset = 0;
+                if (!state.left)
+                {
+                    state.value.AsSpan().CopyTo(dest);
+                    offset = state.value.Length;
+                }
+                for (var i = 0; i < state.paddingCount; i++)
+                {
+                    padSpan.CopyTo(dest[offset..]);
+                    offset += padSpan.Length;
+                }
+                if (state.left)
+                {
+                    state.value.AsSpan().CopyTo(dest[offset..]);
+                }
+            })
+        );
+    }
+
+    private static bool TrySingleRune(string text, out Rune rune)
+    {
+        if (text.Length == 1 && !char.IsSurrogate(text[0]))
+        {
+            rune = new Rune(text[0]);
+            return true;
+        }
+        if (
+            text.Length > 0
+            && Rune.DecodeFromUtf16(text, out rune, out var consumed)
+                == System.Buffers.OperationStatus.Done
+            && consumed == text.Length
+        )
+        {
+            return true;
+        }
+        rune = default;
+        return false;
     }
 
     private static FerruleValue Round(IReadOnlyList<FerruleValue> arguments)
@@ -503,6 +611,21 @@ public static partial class FerruleFunctions
             start++;
         }
 
+        var end = value.Length;
+        while (end > start && IsRustWhitespace(value[end - 1]))
+        {
+            end--;
+        }
+        return start == 0 && end == value.Length ? value : value[start..end];
+    }
+
+    private static ReadOnlySpan<char> TrimRustWhitespaceSpan(ReadOnlySpan<char> value)
+    {
+        var start = 0;
+        while (start < value.Length && IsRustWhitespace(value[start]))
+        {
+            start++;
+        }
         var end = value.Length;
         while (end > start && IsRustWhitespace(value[end - 1]))
         {
