@@ -120,5 +120,5 @@ fn label(node: &Node, slot: Slot) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/validate_node_inputs.rs"]
+#[path = "tests/validate_node_inputs.rs"]
 mod tests;

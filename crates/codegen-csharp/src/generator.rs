@@ -154,7 +154,17 @@ impl<'a> Generator<'a> {
         program: &Program,
         policy: &StaticDocumentBoundaryPolicy,
     ) -> Result<ArtifactSet, StaticDocumentEmitError> {
-        static_documents::emit(program, policy, self.options)
+        static_documents::emit(program, policy, self.options, None)
+    }
+
+    /// [`crate::emit_with_static_document_adapters_with`].
+    pub fn emit_with_static_document_adapters_with(
+        &self,
+        program: &Program,
+        policy: &StaticDocumentBoundaryPolicy,
+        edifact_validator: &dyn codegen::EdifactBoundaryValidator,
+    ) -> Result<ArtifactSet, StaticDocumentEmitError> {
+        static_documents::emit(program, policy, self.options, Some(edifact_validator))
     }
 
     /// [`crate::emit_with_csv_x12_adapters`].

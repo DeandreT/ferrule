@@ -99,8 +99,8 @@ fn lower_with_xml_request(
     document: Option<&mapping::DocumentProject>,
 ) -> Result<Program, LowerError> {
     let validation = document.map_or_else(
-        || engine::validate(project),
-        engine::validate_primary_document,
+        || validate::validate(project),
+        validate::validate_primary_document,
     );
     if !validation.is_empty() {
         return Err(LowerError::new(

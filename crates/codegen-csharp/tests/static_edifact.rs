@@ -6,13 +6,35 @@ mod interchange_fixtures;
 #[path = "static_document_outputs/fixture.rs"]
 mod x12_fixture;
 use codegen::{
-    DocumentBoundaryOptions, EdifactBoundaryOptions, NamedDocumentBoundaryOptions,
-    StaticDocumentBoundaryPolicy,
+    DocumentBoundaryOptions, EdifactBoundaryError, EdifactBoundaryOptions,
+    EdifactBoundaryValidator, NamedDocumentBoundaryOptions, StaticDocumentBoundaryPolicy,
 };
 use ir::{ScalarType, SchemaNode};
 use mapping::{EdiBoundaryKind, FormatOptions, Project, Scope, ScopeConstruction};
 use std::{fs, process::Command};
 use test_support::DotnetTemp;
+
+struct TestEdifactValidator;
+
+impl EdifactBoundaryValidator for TestEdifactValidator {
+    fn validate_source(
+        &self,
+        schema: &SchemaNode,
+        options: &FormatOptions,
+    ) -> Result<(), EdifactBoundaryError> {
+        format_edi::document::validate_input(schema, options, EdiBoundaryKind::Edifact)
+            .map_err(|error| EdifactBoundaryError::new(error.to_string()))
+    }
+
+    fn validate_target(
+        &self,
+        schema: &SchemaNode,
+        options: &FormatOptions,
+    ) -> Result<(), EdifactBoundaryError> {
+        format_edi::document::validate(schema, options, EdiBoundaryKind::Edifact)
+            .map_err(|error| EdifactBoundaryError::new(error.to_string()))
+    }
+}
 
 fn segment(name: &str, fields: usize) -> SchemaNode {
     SchemaNode::group(
@@ -192,7 +214,16 @@ fn static_edifact_admission_is_explicit_bounded_and_owned() {
     let project = project(false);
     let policy = policy(&project);
     let program = codegen::lower(&project).unwrap();
-    let profile = codegen::prepare_static_document_boundary(&program, &policy).unwrap();
+    assert!(matches!(
+        codegen::prepare_static_document_boundary(&program, &policy),
+        Err(codegen::StaticDocumentBoundaryError::Edifact {
+            owner: codegen::StaticDocumentBoundaryOwner::Source,
+            ..
+        })
+    ));
+    let profile =
+        codegen::prepare_static_document_boundary_with(&program, &policy, &TestEdifactValidator)
+            .unwrap();
     assert_eq!(
         profile.source.format,
         codegen::DocumentBoundaryFormat::Edifact
@@ -204,13 +235,13 @@ fn static_edifact_admission_is_explicit_bounded_and_owned() {
     let mut wrong = policy.clone();
     wrong.extra_targets.swap(0, 1);
     assert!(matches!(
-        codegen::prepare_static_document_boundary(&program, &wrong),
+        codegen::prepare_static_document_boundary_with(&program, &wrong, &TestEdifactValidator),
         Err(codegen::StaticDocumentBoundaryError::PolicyNames { .. })
     ));
     let mut invalid = program.clone();
     invalid.extra_sources[0].source = SchemaNode::scalar("bad", ScalarType::String);
     assert!(matches!(
-        codegen::prepare_static_document_boundary(&invalid, &policy),
+        codegen::prepare_static_document_boundary_with(&invalid, &policy, &TestEdifactValidator),
         Err(codegen::StaticDocumentBoundaryError::Edifact {
             owner: codegen::StaticDocumentBoundaryOwner::NamedSource { index: 0, .. },
             ..
@@ -234,9 +265,13 @@ fn static_edifact_admission_is_explicit_bounded_and_owned() {
 #[test]
 fn static_edifact_emits_shared_codec_and_one_complete_execution() {
     let project = project(true);
-    let artifacts = codegen_csharp::emit_with_static_document_adapters(
-        &codegen::lower(&project).unwrap(),
-        &policy(&project),
+    let program = codegen::lower(&project).unwrap();
+    let policy = policy(&project);
+    assert!(codegen_csharp::emit_with_static_document_adapters(&program, &policy).is_err());
+    let artifacts = codegen_csharp::emit_with_static_document_adapters_with(
+        &program,
+        &policy,
+        &TestEdifactValidator,
     )
     .unwrap();
     let document = artifacts
@@ -386,9 +421,10 @@ fn generated_static_edifact_matches_native_and_refuses_malformed_envelopes() {
             "direct"
         });
         fs::create_dir_all(&directory).unwrap();
-        let artifacts = codegen_csharp::emit_with_static_document_adapters(
+        let artifacts = codegen_csharp::emit_with_static_document_adapters_with(
             &codegen::lower(&project).unwrap(),
             &policy,
+            &TestEdifactValidator,
         )
         .unwrap();
         for file in artifacts.files() {

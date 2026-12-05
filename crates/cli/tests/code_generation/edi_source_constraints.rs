@@ -460,8 +460,33 @@ fn edi_source_constraints_static_compiled_csharp() -> TestResult<()> {
         }],
         extra_targets: vec![],
     };
-    let artifacts =
-        codegen_csharp::emit_with_static_document_adapters(&codegen::lower(&project)?, &policy)?;
+    struct EdifactValidator;
+
+    impl codegen::EdifactBoundaryValidator for EdifactValidator {
+        fn validate_source(
+            &self,
+            schema: &SchemaNode,
+            options: &FormatOptions,
+        ) -> Result<(), codegen::EdifactBoundaryError> {
+            format_edi::document::validate_input(schema, options, EdiBoundaryKind::Edifact)
+                .map_err(|error| codegen::EdifactBoundaryError::new(error.to_string()))
+        }
+
+        fn validate_target(
+            &self,
+            schema: &SchemaNode,
+            options: &FormatOptions,
+        ) -> Result<(), codegen::EdifactBoundaryError> {
+            format_edi::document::validate(schema, options, EdiBoundaryKind::Edifact)
+                .map_err(|error| codegen::EdifactBoundaryError::new(error.to_string()))
+        }
+    }
+
+    let artifacts = codegen_csharp::emit_with_static_document_adapters_with(
+        &codegen::lower(&project)?,
+        &policy,
+        &EdifactValidator,
+    )?;
     let directory = TempDir::new("edi_constraints_static_csharp")?;
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../global.json"),

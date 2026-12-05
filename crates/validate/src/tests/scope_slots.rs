@@ -513,7 +513,7 @@ fn item_ownership_reads_every_root_but_item_identities() {
         legacy_scope_graph_roots(&scope, &mut legacy);
         assert_eq!(roots, legacy, "{scope:?}");
     }
-    let projects = super::project_corpus::projects();
+    let projects = test_support::project_corpus::projects();
     for project in &projects {
         for root in std::iter::once(&project.root)
             .chain(project.extra_targets.iter().map(|target| &target.root))

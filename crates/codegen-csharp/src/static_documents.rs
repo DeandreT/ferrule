@@ -14,8 +14,9 @@
 use std::fmt;
 
 use codegen::{
-    ArtifactSet, DocumentBoundaryDescriptor, DocumentBoundaryFormat, Program,
-    StaticDocumentBoundaryError, StaticDocumentBoundaryPolicy, StaticDocumentBoundaryProfile,
+    ArtifactSet, DocumentBoundaryDescriptor, DocumentBoundaryFormat, EdifactBoundaryValidator,
+    Program, StaticDocumentBoundaryError, StaticDocumentBoundaryPolicy,
+    StaticDocumentBoundaryProfile,
 };
 
 use crate::Options;
@@ -69,9 +70,15 @@ pub(crate) fn emit(
     program: &Program,
     policy: &StaticDocumentBoundaryPolicy,
     options: &Options,
+    edifact_validator: Option<&dyn EdifactBoundaryValidator>,
 ) -> Result<ArtifactSet, StaticDocumentEmitError> {
-    let profile = codegen::prepare_static_document_boundary(program, policy)
-        .map_err(StaticDocumentEmitError::Policy)?;
+    let profile = match edifact_validator {
+        Some(validator) => {
+            codegen::prepare_static_document_boundary_with(program, policy, validator)
+        }
+        None => codegen::prepare_static_document_boundary(program, policy),
+    }
+    .map_err(StaticDocumentEmitError::Policy)?;
     let mut library = crate::library(program)?;
     library.add_companion("GeneratedMapping.Documents.cs", render(&profile));
     let crlf = std::iter::once(&profile.target)

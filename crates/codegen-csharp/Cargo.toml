@@ -7,7 +7,6 @@ repository.workspace = true
 description = "Deterministic standalone C# emitter for ferrule mappings"
 
 [dependencies]
-format-protobuf = { workspace = true }
 codegen = { workspace = true }
 ir = { workspace = true }
 mapping = { workspace = true }
@@ -22,6 +21,7 @@ engine = { workspace = true, features = ["format-projections"] }
 format-edi = { workspace = true }
 format-flextext = { workspace = true }
 format-json = { workspace = true }
+format-protobuf = { workspace = true }
 format-xbrl = { workspace = true }
 format-xlsx = { workspace = true }
 format-xml = { workspace = true }

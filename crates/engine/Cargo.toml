@@ -17,6 +17,7 @@ ir = { workspace = true }
 mapping = { workspace = true }
 document-source = { workspace = true }
 functions = { workspace = true }
+validate = { workspace = true }
 thiserror = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
@@ -28,3 +29,4 @@ format-json = { workspace = true }
 format-xml = { workspace = true }
 functions = { workspace = true, features = ["format-projections"] }
 serde_json = { workspace = true }
+test-support = { workspace = true }

@@ -1,4 +1,39 @@
 use super::*;
+use ir::SchemaNode;
+use mapping::{Binding, DynamicBinding, DynamicSourcePath, NamedSource};
+
+fn valid_project() -> Project {
+    let mut graph = Graph::default();
+    graph.nodes.insert(
+        0,
+        Node::SourceField {
+            frame: None,
+            path: vec!["name".into()],
+        },
+    );
+    Project {
+        execution_contract: None,
+        source: SchemaNode::group("row", vec![SchemaNode::scalar("name", ScalarType::String)]),
+        target: SchemaNode::group("row", vec![SchemaNode::scalar("name", ScalarType::String)]),
+        source_path: None,
+        target_path: None,
+        source_options: Default::default(),
+        target_options: Default::default(),
+        extra_sources: Vec::new(),
+        extra_targets: Vec::new(),
+        failure_rules: Vec::new(),
+        user_functions: Default::default(),
+        graph,
+        root: Scope {
+            iteration: mapping::ScopeIteration::Source(Vec::new()),
+            bindings: vec![Binding {
+                target_field: "name".into(),
+                node: 0,
+            }],
+            ..Scope::default()
+        },
+    }
+}
 
 fn observed_one_static_named_root_project() -> Project {
     let mut project = valid_project();

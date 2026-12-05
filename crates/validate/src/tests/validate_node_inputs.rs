@@ -16,7 +16,7 @@ use mapping::{
 };
 
 use super::*;
-use crate::validate::join::item_context_inputs;
+use crate::join::item_context_inputs;
 
 /// `Node::dependencies` as it was written by hand.
 fn legacy_dependencies(node: &Node) -> Vec<NodeId> {
@@ -787,7 +787,7 @@ fn synthetic_nodes() -> Vec<Node> {
 /// Graph nodes and user-function body nodes of every in-tree Project file.
 fn corpus_nodes() -> Vec<Node> {
     let mut nodes = Vec::new();
-    for project in crate::scope_slots::project_corpus::projects() {
+    for project in test_support::project_corpus::projects() {
         nodes.extend(project.graph.nodes.into_values());
         for function in project.user_functions.into_values() {
             nodes.extend(function.body.nodes.into_values());

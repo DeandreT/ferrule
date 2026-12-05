@@ -123,7 +123,7 @@ fn prove(project: &Project) -> Result<(), String> {
     for &node in project.graph.nodes.keys() {
         proof.expression(node, true)?;
     }
-    if !engine::validate(project).is_empty() {
+    if !validate::validate(project).is_empty() {
         return Err("the complete project must pass engine validation".into());
     }
     Ok(())

@@ -13,7 +13,7 @@ const SKIPPED: &[&str] = &["target", "node_modules", ".git", "bin", "obj"];
 
 /// Every JSON file below the authored roots that decodes as a Project, in
 /// path order.
-pub(crate) fn projects() -> Vec<Project> {
+pub fn projects() -> Vec<Project> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for root in ROOTS {

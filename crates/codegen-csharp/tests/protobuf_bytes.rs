@@ -1,6 +1,59 @@
+use codegen_csharp::{ProtobufFieldDescriptor, ProtobufFieldKind, ProtobufMessageDescriptor};
+use format_protobuf::{Cardinality, FieldType, Layout, ScalarType};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 use test_support::{DotnetTemp, TempDir};
+
+fn describe_protobuf_endpoint(
+    schema: &ir::SchemaNode,
+    options: &mapping::FormatOptions,
+) -> Result<ProtobufMessageDescriptor, String> {
+    let pb = options
+        .protobuf
+        .as_ref()
+        .ok_or("missing saved protobuf boundary")?;
+    let layout = Layout::parse_files(
+        pb.schema_path.as_deref().unwrap_or("root.proto"),
+        &pb.schema,
+        pb.imports
+            .iter()
+            .map(|file| (file.path.as_str(), file.source.as_str())),
+    )
+    .map_err(|e| e.to_string())?;
+    let root = layout
+        .resolve_message(&pb.root_message)
+        .map_err(|e| e.to_string())?;
+    let message = layout.message(root).ok_or("invalid protobuf root")?;
+    let mut fields = Vec::new();
+    for f in message.fields() {
+        let kind = match f.ty() {
+            FieldType::Scalar(ScalarType::String | ScalarType::Bytes) => ProtobufFieldKind::Text,
+            FieldType::Scalar(ScalarType::Int64) => ProtobufFieldKind::Int64,
+            FieldType::Scalar(ScalarType::Bool) => ProtobufFieldKind::Bool,
+            _ => return Err("unsupported protobuf field type".into()),
+        };
+        if f.oneof().is_some()
+            || !matches!(
+                f.cardinality(),
+                Cardinality::Implicit | Cardinality::Required
+            )
+        {
+            return Err("unsupported protobuf presence or collection".into());
+        }
+        fields.push(ProtobufFieldDescriptor {
+            name: f.name().to_owned(),
+            number: f.number(),
+            kind,
+            required: f.cardinality() == Cardinality::Required,
+        });
+    }
+    if format_protobuf::to_ir_schema(&layout, &pb.root_message).map_err(|e| e.to_string())?
+        != *schema
+    {
+        return Err("saved protobuf root does not describe mapping schema".into());
+    }
+    Ok(ProtobufMessageDescriptor { fields })
+}
 
 fn project() -> mapping::Project {
     let opts = |tag| json!({"protobuf":{"root_message":"Row","schema":format!("syntax = \"proto3\"; message Row {{ string value = {tag}; }}")}});
@@ -30,7 +83,9 @@ fn saved_options_and_root_shape_are_authoritative() {
         path: "row.proto".into(),
         source: contents,
     });
-    assert!(codegen_csharp::emit_with_protobuf_bytes(&imported).is_ok());
+    assert!(
+        codegen_csharp::emit_with_protobuf_bytes(&imported, describe_protobuf_endpoint).is_ok()
+    );
     imported
         .source_options
         .protobuf
@@ -38,7 +93,9 @@ fn saved_options_and_root_shape_are_authoritative() {
         .unwrap()
         .imports
         .clear();
-    assert!(codegen_csharp::emit_with_protobuf_bytes(&imported).is_err());
+    assert!(
+        codegen_csharp::emit_with_protobuf_bytes(&imported, describe_protobuf_endpoint).is_err()
+    );
     let mut p = project();
     p.extra_sources[0]
         .options
@@ -46,10 +103,35 @@ fn saved_options_and_root_shape_are_authoritative() {
         .as_mut()
         .unwrap()
         .root_message = "Missing".into();
-    assert!(codegen_csharp::emit_with_protobuf_bytes(&p).is_err());
+    assert!(codegen_csharp::emit_with_protobuf_bytes(&p, describe_protobuf_endpoint).is_err());
     let mut p = project();
     p.target.name = "Other".into();
-    assert!(codegen_csharp::emit_with_protobuf_bytes(&p).is_err());
+    assert!(codegen_csharp::emit_with_protobuf_bytes(&p, describe_protobuf_endpoint).is_err());
+
+    // Emitter rejects malformed lowered descriptors even if a host callback produces them.
+    let valid = project();
+    assert!(
+        codegen_csharp::emit_with_protobuf_bytes(&valid, |_, _| Ok(ProtobufMessageDescriptor {
+            fields: vec![ProtobufFieldDescriptor {
+                name: "value".into(),
+                number: 19_000,
+                kind: ProtobufFieldKind::Text,
+                required: false,
+            }],
+        }))
+        .is_err()
+    );
+    assert!(
+        codegen_csharp::emit_with_protobuf_bytes(&valid, |_, _| Ok(ProtobufMessageDescriptor {
+            fields: vec![ProtobufFieldDescriptor {
+                name: "value".into(),
+                number: 1,
+                kind: ProtobufFieldKind::Int64,
+                required: false,
+            }],
+        }))
+        .is_err()
+    );
 }
 
 #[test]
@@ -89,7 +171,7 @@ fn generated_bytes_match_interpreter_and_native_writers() {
         ),
         b"\x22\x01B"
     );
-    for file in codegen_csharp::emit_with_protobuf_bytes(&project)
+    for file in codegen_csharp::emit_with_protobuf_bytes(&project, describe_protobuf_endpoint)
         .unwrap()
         .files()
     {

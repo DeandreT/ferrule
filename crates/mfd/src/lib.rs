@@ -173,17 +173,17 @@ pub enum MfdError {
 
 struct EdiFormatValidator;
 
-impl engine::FormatValidator for EdiFormatValidator {
+impl validate::FormatValidator for EdiFormatValidator {
     fn validate_boundary(
         &self,
-        context: &engine::BoundaryValidationContext<'_>,
-        issues: &mut Vec<engine::ValidationIssue>,
+        context: &validate::BoundaryValidationContext<'_>,
+        issues: &mut Vec<validate::ValidationIssue>,
     ) {
-        if let engine::BoundarySide::Target(root) = context.side {
+        if let validate::BoundarySide::Target(root) = context.side {
             for message in
                 format_edi::swift::validate_target_options(context.schema, context.options, root)
             {
-                issues.push(engine::ValidationIssue::new(context.location, message));
+                issues.push(validate::ValidationIssue::new(context.location, message));
             }
         }
     }
@@ -191,18 +191,18 @@ impl engine::FormatValidator for EdiFormatValidator {
     fn validate_primary_document(
         &self,
         document: &mapping::DocumentProject,
-        issues: &mut Vec<engine::ValidationIssue>,
+        issues: &mut Vec<validate::ValidationIssue>,
     ) {
         for (location, message) in
             format_edi::document::validate_primary_document_boundaries(document)
         {
-            issues.push(engine::ValidationIssue::new(location, message));
+            issues.push(validate::ValidationIssue::new(location, message));
         }
     }
 }
 
-static MFD_FORMAT_VALIDATORS: &[&dyn engine::FormatValidator] = &[&EdiFormatValidator];
+static MFD_FORMAT_VALIDATORS: &[&dyn validate::FormatValidator] = &[&EdiFormatValidator];
 
-pub(crate) const fn format_validators() -> engine::FormatValidationRegistry<'static> {
-    engine::FormatValidationRegistry::new(MFD_FORMAT_VALIDATORS)
+pub(crate) const fn format_validators() -> validate::FormatValidationRegistry<'static> {
+    validate::FormatValidationRegistry::new(MFD_FORMAT_VALIDATORS)
 }

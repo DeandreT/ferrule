@@ -81,7 +81,7 @@ fn import_filename_document_inner(
     document
         .primary_route()
         .map_err(|error| unsupported(&error.to_string()))?;
-    let issues = engine::validate_primary_document_with(&document, crate::format_validators());
+    let issues = validate::validate_primary_document_with(&document, crate::format_validators());
     if !issues.is_empty() {
         return Err(unsupported(
             &issues

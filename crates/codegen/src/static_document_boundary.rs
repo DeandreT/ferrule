@@ -23,6 +23,47 @@ pub enum DocumentBoundaryFormat {
     Edifact,
 }
 
+/// Failure admitting or validating a static EDIFACT boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EdifactBoundaryError {
+    message: String,
+}
+
+impl EdifactBoundaryError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for EdifactBoundaryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for EdifactBoundaryError {}
+
+/// Host-supplied validator for static EDIFACT endpoints.
+pub trait EdifactBoundaryValidator {
+    fn validate_source(
+        &self,
+        schema: &SchemaNode,
+        options: &mapping::FormatOptions,
+    ) -> Result<(), EdifactBoundaryError>;
+
+    fn validate_target(
+        &self,
+        schema: &SchemaNode,
+        options: &mapping::FormatOptions,
+    ) -> Result<(), EdifactBoundaryError>;
+}
+
 /// Explicit EDIFACT settings, retained without permitting unrelated adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdifactBoundaryOptions(String);
@@ -32,7 +73,7 @@ impl EdifactBoundaryOptions {
     /// Schema-dependent checks run when the complete boundary is admitted.
     pub fn from_format_options(
         options: &mapping::FormatOptions,
-    ) -> Result<Self, format_edi::EdiFormatError> {
+    ) -> Result<Self, EdifactBoundaryError> {
         use mapping::{EdiAutocomplete, EdiBoundaryKind, FormatOptions};
         if [
             options.edi_value_constraints.len(),
@@ -42,8 +83,8 @@ impl EdifactBoundaryOptions {
         .into_iter()
         .any(|count| count > 10_000)
         {
-            return Err(format_edi::EdiFormatError::UnsupportedSchema(
-                "EDIFACT options exceed entry limit".into(),
+            return Err(EdifactBoundaryError::new(
+                "EDIFACT options exceed entry limit",
             ));
         }
         let accepted = FormatOptions {
@@ -64,15 +105,15 @@ impl EdifactBoundaryOptions {
             ..FormatOptions::default()
         };
         if *options != accepted {
-            return Err(format_edi::EdiFormatError::UnsupportedSchema(
-                "static EDIFACT boundary has unsupported or unresolved format options".into(),
+            return Err(EdifactBoundaryError::new(
+                "static EDIFACT boundary has unsupported or unresolved format options",
             ));
         }
         let encoded = serde_json::to_string(options)
-            .map_err(|error| format_edi::EdiFormatError::UnsupportedSchema(error.to_string()))?;
+            .map_err(|error| EdifactBoundaryError::new(error.to_string()))?;
         if encoded.len() > MAX_EMBEDDED_JSON_SCHEMA_BYTES {
-            return Err(format_edi::EdiFormatError::UnsupportedSchema(
-                "EDIFACT options exceed descriptor byte limit".into(),
+            return Err(EdifactBoundaryError::new(
+                "EDIFACT options exceed descriptor byte limit",
             ));
         }
         Ok(Self(encoded))
@@ -162,7 +203,7 @@ pub enum StaticDocumentBoundaryError {
     },
     Edifact {
         owner: StaticDocumentBoundaryOwner,
-        error: Box<format_edi::EdiFormatError>,
+        error: EdifactBoundaryError,
     },
     Validation(ProgramValidationError),
 }
@@ -201,7 +242,7 @@ impl std::error::Error for StaticDocumentBoundaryError {
         match self {
             Self::EmbeddedSchema { error, .. } => Some(error),
             Self::X12 { error, .. } => Some(error.as_ref()),
-            Self::Edifact { error, .. } => Some(error.as_ref()),
+            Self::Edifact { error, .. } => Some(error),
             Self::Validation(error) => Some(error),
             _ => None,
         }
@@ -302,6 +343,7 @@ fn endpoints<'a>(
 
 fn prepare(
     endpoints: Vec<Endpoint<'_>>,
+    edifact_validator: Option<&dyn EdifactBoundaryValidator>,
 ) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
     // Every schema is borrowed and bounded before ordinary validation or any
     // recursive schema copy. The codec's exact depth/size causes stay intact.
@@ -352,40 +394,41 @@ fn prepare(
                     serde_json::from_str(&options.0).map_err(|error| {
                         StaticDocumentBoundaryError::Edifact {
                             owner: endpoint.owner.clone(),
-                            error: Box::new(format_edi::EdiFormatError::UnsupportedSchema(
-                                error.to_string(),
-                            )),
+                            error: EdifactBoundaryError::new(error.to_string()),
                         }
                     })?;
-                let validate = if matches!(
+                let validator =
+                    edifact_validator.ok_or_else(|| StaticDocumentBoundaryError::Edifact {
+                        owner: endpoint.owner.clone(),
+                        error: EdifactBoundaryError::new(
+                            "static EDIFACT boundary requires a host EDIFACT validator",
+                        ),
+                    })?;
+                let validated = if matches!(
                     endpoint.owner,
                     StaticDocumentBoundaryOwner::Source
                         | StaticDocumentBoundaryOwner::NamedSource { .. }
                 ) {
-                    format_edi::document::validate_input
+                    validator.validate_source(endpoint.schema, &parsed)
                 } else {
-                    format_edi::document::validate
+                    validator.validate_target(endpoint.schema, &parsed)
                 };
-                validate(endpoint.schema, &parsed, mapping::EdiBoundaryKind::Edifact).map_err(
-                    |error| StaticDocumentBoundaryError::Edifact {
-                        owner: endpoint.owner.clone(),
-                        error: Box::new(error),
-                    },
-                )?;
+                validated.map_err(|error| StaticDocumentBoundaryError::Edifact {
+                    owner: endpoint.owner.clone(),
+                    error,
+                })?;
                 let descriptor = serde_json::to_string(endpoint.schema).map_err(|error| {
                     StaticDocumentBoundaryError::Edifact {
                         owner: endpoint.owner.clone(),
-                        error: Box::new(format_edi::EdiFormatError::UnsupportedSchema(
-                            error.to_string(),
-                        )),
+                        error: EdifactBoundaryError::new(error.to_string()),
                     }
                 })?;
                 if descriptor.len() > MAX_EMBEDDED_JSON_SCHEMA_BYTES {
                     return Err(StaticDocumentBoundaryError::Edifact {
                         owner: endpoint.owner.clone(),
-                        error: Box::new(format_edi::EdiFormatError::UnsupportedSchema(
-                            "EDIFACT schema exceeds descriptor byte limit".into(),
-                        )),
+                        error: EdifactBoundaryError::new(
+                            "EDIFACT schema exceeds descriptor byte limit",
+                        ),
                     });
                 }
                 DocumentBoundaryDescriptor {
@@ -430,9 +473,29 @@ fn single_output(
 /// Borrow and admit complete Project descriptors before ordinary lowering can
 /// recursively validate or copy caller-constructed schemas. Graph validation
 /// still belongs to lowering; this function executes no mapping.
+///
+/// EDIFACT endpoints require [`prepare_static_document_project_boundaries_with`].
 pub fn prepare_static_document_project_boundaries(
     project: &Project,
     policy: &StaticDocumentBoundaryPolicy,
+) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
+    prepare_static_document_project_boundaries_inner(project, policy, None)
+}
+
+/// Like [`prepare_static_document_project_boundaries`], using `edifact_validator`
+/// to validate declared EDIFACT endpoints.
+pub fn prepare_static_document_project_boundaries_with(
+    project: &Project,
+    policy: &StaticDocumentBoundaryPolicy,
+    edifact_validator: &dyn EdifactBoundaryValidator,
+) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
+    prepare_static_document_project_boundaries_inner(project, policy, Some(edifact_validator))
+}
+
+fn prepare_static_document_project_boundaries_inner(
+    project: &Project,
+    policy: &StaticDocumentBoundaryPolicy,
+    edifact_validator: Option<&dyn EdifactBoundaryValidator>,
 ) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
     let table = endpoints(
         &project.source,
@@ -468,7 +531,7 @@ pub fn prepare_static_document_project_boundaries(
             !matches!(target.root.iteration, ScopeIteration::None),
         )?;
     }
-    prepare(table)
+    prepare(table, edifact_validator)
 }
 
 fn no_dynamic_documents(root: &TargetScope) -> Result<(), StaticDocumentBoundaryError> {
@@ -494,9 +557,29 @@ fn no_dynamic_documents(root: &TargetScope) -> Result<(), StaticDocumentBoundary
 
 /// Prepare every own descriptor and then prove complete ordinary mapping
 /// semantics. Unused sources and unselected targets remain mandatory endpoints.
+///
+/// EDIFACT endpoints require [`prepare_static_document_boundary_with`].
 pub fn prepare_static_document_boundary(
     program: &Program,
     policy: &StaticDocumentBoundaryPolicy,
+) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
+    prepare_static_document_boundary_inner(program, policy, None)
+}
+
+/// Like [`prepare_static_document_boundary`], using `edifact_validator` to
+/// validate declared EDIFACT endpoints.
+pub fn prepare_static_document_boundary_with(
+    program: &Program,
+    policy: &StaticDocumentBoundaryPolicy,
+    edifact_validator: &dyn EdifactBoundaryValidator,
+) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
+    prepare_static_document_boundary_inner(program, policy, Some(edifact_validator))
+}
+
+fn prepare_static_document_boundary_inner(
+    program: &Program,
+    policy: &StaticDocumentBoundaryPolicy,
+    edifact_validator: Option<&dyn EdifactBoundaryValidator>,
 ) -> Result<StaticDocumentBoundaryProfile, StaticDocumentBoundaryError> {
     let table = endpoints(
         &program.source,
@@ -537,7 +620,7 @@ pub fn prepare_static_document_boundary(
             target.root.iteration.is_some(),
         )?;
     }
-    let profile = prepare(table)?;
+    let profile = prepare(table, edifact_validator)?;
     no_dynamic_documents(&program.root)?;
     for target in &program.extra_targets {
         no_dynamic_documents(&target.root)?;

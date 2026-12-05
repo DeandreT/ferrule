@@ -45,13 +45,13 @@ mod recursive_collect_owned;
 mod recursive_filter;
 mod required_sources;
 mod resolve;
-mod scope_slots;
 mod sequence;
 mod source_iteration;
 mod source_ownership;
 mod trace;
 mod user_function;
-mod validate;
+
+pub(crate) use validate::scope_slots;
 
 #[cfg(test)]
 use aggregate::aggregate;
@@ -1427,3 +1427,7 @@ mod owned_recursive_filter_tests;
 #[cfg(test)]
 #[path = "tests/owned_source_context.rs"]
 mod owned_source_context_tests;
+
+#[cfg(test)]
+#[path = "tests/primary_root_named.rs"]
+mod primary_root_named_tests;

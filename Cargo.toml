@@ -10,6 +10,7 @@ members = [
     "crates/mapping",
     "crates/document-source",
     "crates/functions",
+    "crates/validate",
     "crates/engine",
     "crates/codegen",
     "crates/codegen-schema",
@@ -51,6 +52,7 @@ ir = { path = "crates/ir" }
 mapping = { path = "crates/mapping" }
 document-source = { path = "crates/document-source" }
 functions = { path = "crates/functions" }
+validate = { path = "crates/validate" }
 engine = { path = "crates/engine" }
 test-support = { path = "crates/test-support" }
 codegen = { path = "crates/codegen" }

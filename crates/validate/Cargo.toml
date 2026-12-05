@@ -1,0 +1,17 @@
+[package]
+name = "validate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Static structural validation for ferrule projects, primary documents, and pipelines"
+
+[dependencies]
+ir = { workspace = true }
+mapping = { workspace = true }
+functions = { workspace = true, default-features = false }
+
+[dev-dependencies]
+format-edi = { workspace = true }
+serde_json = { workspace = true }
+test-support = { workspace = true }

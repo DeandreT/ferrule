@@ -2,10 +2,33 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use codegen::{
-    DocumentBoundaryOptions, EdifactBoundaryOptions, NamedDocumentBoundaryOptions,
-    StaticDocumentBoundaryPolicy, X12BoundaryOptions, X12EnvelopeProfile,
+    DocumentBoundaryOptions, EdifactBoundaryError, EdifactBoundaryOptions,
+    EdifactBoundaryValidator, NamedDocumentBoundaryOptions, StaticDocumentBoundaryPolicy,
+    X12BoundaryOptions, X12EnvelopeProfile,
 };
 use mapping::{EdiBoundaryKind, FormatOptions, Project};
+
+pub(super) struct FormatEdifactBoundaryValidator;
+
+impl EdifactBoundaryValidator for FormatEdifactBoundaryValidator {
+    fn validate_source(
+        &self,
+        schema: &ir::SchemaNode,
+        options: &FormatOptions,
+    ) -> Result<(), EdifactBoundaryError> {
+        format_edi::document::validate_input(schema, options, EdiBoundaryKind::Edifact)
+            .map_err(|error| EdifactBoundaryError::new(error.to_string()))
+    }
+
+    fn validate_target(
+        &self,
+        schema: &ir::SchemaNode,
+        options: &FormatOptions,
+    ) -> Result<(), EdifactBoundaryError> {
+        format_edi::document::validate(schema, options, EdiBoundaryKind::Edifact)
+            .map_err(|error| EdifactBoundaryError::new(error.to_string()))
+    }
+}
 
 /// Builds the static document policy and applies explicit envelope profiles to
 /// the primary X12 endpoints.
