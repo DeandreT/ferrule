@@ -296,26 +296,33 @@ public static partial class FerruleJson
     }
 
     public static string Serialize(string schemaJson, FerruleInstance instance) =>
-        SerializeCore(schemaJson, instance, embedded: false).Text.ToString();
+        SerializeCore(schemaJson, instance, embedded: false, compact: false, static writer =>
+            writer.ToText()
+        );
 
     /// <summary>Serializes a generated host result with a versioned embedded schema.</summary>
     public static string SerializeEmbedded(string descriptor, FerruleInstance instance) =>
-        SerializeCore(descriptor, instance, embedded: true).Text.ToString();
+        SerializeCore(descriptor, instance, embedded: true, compact: false, static writer =>
+            writer.ToText()
+        );
 
     /// <summary>Serializes a generated host result as compact JSON without a trailing newline.</summary>
     public static string SerializeEmbeddedCompact(string descriptor, FerruleInstance instance) =>
-        SerializeCore(descriptor, instance, embedded: true, compact: true).Text.ToString();
+        SerializeCore(descriptor, instance, embedded: true, compact: true, static writer =>
+            writer.ToText()
+        );
 
     /// <summary>
-    /// Writes and canonicalizes one complete document, including the pretty
-    /// layout's final newline, and applies the output byte limit to the counted
-    /// text before any route materializes it.
+    /// Writes canonical UTF-8 JSON directly in one pass, including the pretty
+    /// layout's final newline, and applies the output byte limit before any
+    /// route materializes the returned array or string.
     /// </summary>
-    private static CanonicalOutput SerializeCore(
+    private static T SerializeCore<T>(
         string schemaJson,
         FerruleInstance instance,
         bool embedded,
-        bool compact = false
+        bool compact,
+        Func<CanonicalJsonWriter, T> finish
     )
     {
         ArgumentNullException.ThrowIfNull(schemaJson);
@@ -327,46 +334,30 @@ public static partial class FerruleJson
         }
         try
         {
-            var buffer = new ArrayBufferWriter<byte>();
-            using (
-                var writer = new Utf8JsonWriter(
-                    buffer,
-                    new JsonWriterOptions
-                    {
-                        Indented = false,
-                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                        MaxDepth = MaximumDepth,
-                        SkipValidation = false,
-                    }
-                )
-            )
+            using var writer = new CanonicalJsonWriter(compact: compact, usePool: true);
+            var budget = new NodeBudget();
+            if (instance is FerruleRepeated repeated && !schema.Repeating)
             {
-                var budget = new NodeBudget();
-                if (instance is FerruleRepeated repeated && !schema.Repeating)
+                if (schema.JsonTuple is not null)
                 {
-                    if (schema.JsonTuple is not null)
-                    {
-                        throw TupleRootRows(schema);
-                    }
-                    budget.Visit(0);
-                    writer.WriteStartArray();
-                    foreach (var item in repeated.Items)
-                    {
-                        WriteSingleNode(writer, schema, item, budget, 1);
-                    }
+                    throw TupleRootRows(schema);
+                }
+                budget.Visit(0);
+                writer.WriteStartArray();
+                foreach (var item in repeated.Items)
+                {
+                    WriteSingleNode(writer, schema, item, budget, 1);
+                }
 
-                    writer.WriteEndArray();
-                }
-                else
-                {
-                    WriteNode(writer, schema, instance, budget, 0);
-                }
+                writer.WriteEndArray();
+            }
+            else
+            {
+                WriteNode(writer, schema, instance, budget, 0);
             }
 
-            var text = CanonicalizeOutputText(buffer.WrittenSpan, compact);
-            if (!compact)
-                text.Append('\n');
-            var outputBytes = CanonicalUtf8Length(text) ?? StrictUtf8.GetByteCount(text.ToString());
+            writer.FinishDocument();
+            var outputBytes = writer.WrittenCount;
             if (outputBytes > MaximumDocumentBytes)
             {
                 throw Boundary(
@@ -374,7 +365,7 @@ public static partial class FerruleJson
                 );
             }
 
-            return new CanonicalOutput(text, outputBytes);
+            return finish(writer);
         }
         catch (FerruleRuntimeException)
         {
@@ -394,17 +385,24 @@ public static partial class FerruleJson
     }
 
     public static byte[] SerializeBytes(string schemaJson, FerruleInstance instance) =>
-        CanonicalUtf8(SerializeCore(schemaJson, instance, embedded: false));
+        SerializeCore(schemaJson, instance, embedded: false, compact: false, static writer =>
+            writer.ToBytes()
+        );
 
     /// <summary>Serializes a generated host result as UTF-8 bytes.</summary>
     public static byte[] SerializeEmbeddedBytes(string descriptor, FerruleInstance instance) =>
-        CanonicalUtf8(SerializeCore(descriptor, instance, embedded: true));
+        SerializeCore(descriptor, instance, embedded: true, compact: false, static writer =>
+            writer.ToBytes()
+        );
 
     /// <summary>Serializes a generated host result as compact UTF-8 bytes without a newline or BOM.</summary>
     public static byte[] SerializeEmbeddedCompactBytes(
         string descriptor,
         FerruleInstance instance
-    ) => CanonicalUtf8(SerializeCore(descriptor, instance, embedded: true, compact: true));
+    ) =>
+        SerializeCore(descriptor, instance, embedded: true, compact: true, static writer =>
+            writer.ToBytes()
+        );
 
     private static JsonSchemaNode ParseSchema(string schemaJson, bool embedded = false)
     {
@@ -2076,7 +2074,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteNode(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleInstance instance,
         NodeBudget budget,
@@ -2110,9 +2108,9 @@ public static partial class FerruleJson
             }
             else
             {
-                foreach (var item in items)
+                for (var index = 0; index < items.Count; index++)
                 {
-                    WriteSingleNode(writer, schema, item, budget, depth + 1);
+                    WriteSingleNode(writer, schema, items[index], budget, depth + 1);
                 }
             }
 
@@ -2134,7 +2132,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteSingleNode(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleInstance instance,
         NodeBudget budget,
@@ -2249,7 +2247,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteObject(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleGroup group,
         NodeBudget budget,
@@ -2281,8 +2279,10 @@ public static partial class FerruleJson
         }
         else
         {
-            foreach (var child in schema.Children)
+            var children = schema.Children;
+            for (var index = 0; index < children.Count; index++)
             {
+                var child = children[index];
                 if (!group.TryGetField(child.Name, out var value) || BoundaryAbsence(child, value))
                 {
                     continue;
@@ -2299,7 +2299,7 @@ public static partial class FerruleJson
     // Preserve every declaration's validation and work, then project the last
     // assignment while retaining the first property position, as a native JSON map does.
     private static void WriteDuplicateDeclarationObject(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleGroup group,
         NodeBudget budget,
@@ -2334,69 +2334,50 @@ public static partial class FerruleJson
             {
                 continue;
             }
-            var encoded = new BoundedJsonBufferWriter(
-                MaximumEscapedDocumentBytes,
-                $"Normalized JSON property '{child.Name}'"
+            var childWriter = new CanonicalJsonWriter(
+                compact: true,
+                initialCapacity: 256,
+                maxBufferBytes: MaximumEscapedDocumentBytes,
+                limitLabel: $"Normalized JSON property '{child.Name}'"
             );
-            using (
-                var childWriter = new Utf8JsonWriter(
-                    encoded,
-                    new JsonWriterOptions
-                    {
-                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                        MaxDepth = MaximumDepth,
-                    }
-                )
-            )
-            {
-                WriteNode(childWriter, child, value, budget, depth + 1);
-            }
+            WriteNode(childWriter, child, value, budget, depth + 1);
             // Earlier assignments still validate, but are never retained. This
             // prevents repeated aliases from multiplying the projected buffer.
             if (last[child.Name] == index)
             {
-                retainedBytes = checked(retainedBytes + encoded.WrittenMemory.Length);
+                retainedBytes = checked(retainedBytes + childWriter.WrittenCount);
                 if (retainedBytes > MaximumEscapedDocumentBytes)
                 {
                     throw Boundary(
                         $"Normalized JSON object '{schema.Name}' exceeds the bounded output buffer."
                     );
                 }
-                values.Add(child.Name, encoded.WrittenMemory);
+                values.Add(child.Name, childWriter.WrittenMemory);
             }
         }
 
-        var buffer = new BoundedJsonBufferWriter(
-            MaximumEscapedDocumentBytes,
-            $"Normalized JSON object '{schema.Name}'"
+        using var objectWriter = new CanonicalJsonWriter(
+            compact: true,
+            initialCapacity: 512,
+            maxBufferBytes: MaximumEscapedDocumentBytes,
+            limitLabel: $"Normalized JSON object '{schema.Name}'",
+            usePool: true
         );
-        using (
-            var objectWriter = new Utf8JsonWriter(
-                buffer,
-                new JsonWriterOptions
-                {
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    MaxDepth = MaximumDepth,
-                }
-            )
-        )
+        objectWriter.WriteStartObject();
+        foreach (var name in names)
         {
-            objectWriter.WriteStartObject();
-            foreach (var name in names)
-            {
-                objectWriter.WritePropertyName(name);
-                objectWriter.WriteRawValue(values[name].Span, skipInputValidation: true);
-            }
-            objectWriter.WriteEndObject();
+            objectWriter.WritePropertyName(name);
+            objectWriter.WriteRawCanonicalValue(values[name].Span);
         }
-        if (CanonicalOutputUtf8ByteCount(buffer.WrittenSpan) > MaximumDocumentBytes)
+        objectWriter.WriteEndObject();
+        if (objectWriter.WrittenCount > MaximumDocumentBytes)
         {
             throw Boundary(
                 $"Normalized JSON object '{schema.Name}' exceeds the {MaximumDocumentBytes}-byte limit."
             );
         }
         using var document = JsonDocument.Parse(
-            buffer.WrittenMemory,
+            objectWriter.WrittenMemory,
             new JsonDocumentOptions { MaxDepth = MaximumDepth }
         );
         var properties = OrderedProperties(document.RootElement);
@@ -2408,11 +2389,11 @@ public static partial class FerruleJson
         ValidateAlternatives(schema, properties, matcher);
         ValidatePropertyCount(schema, properties.Count);
         ValidateDependentSchemas(schema, properties, document.RootElement, matcher, depth);
-        document.RootElement.WriteTo(writer);
+        writer.WriteJsonElement(document.RootElement, preserveNumbers: true);
     }
 
     private static void WriteAny(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleInstance instance
     )
@@ -2427,20 +2408,13 @@ public static partial class FerruleJson
             case FerruleValueKind.String:
                 using (var document = ParseAnyJson(scalar.Value.StringValue))
                 {
-                    if (
-                        document is null
-                        || !TryCanonicalizeAnyJson(document.RootElement, out var canonical)
-                    )
+                    if (document is null || !TryValidateAnyJsonNumbers(document.RootElement))
                     {
                         writer.WriteStringValue(scalar.Value.StringValue);
                     }
                     else
                     {
-                        using var normalized = JsonDocument.Parse(
-                            canonical,
-                            new JsonDocumentOptions { MaxDepth = MaximumParsedDepth }
-                        );
-                        normalized.RootElement.WriteTo(writer);
+                        writer.WriteJsonElement(document.RootElement, preserveNumbers: false);
                     }
                 }
 
@@ -2463,7 +2437,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteScalar(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         JsonScalarType scalar,
         FerruleValue value,
@@ -2638,7 +2612,7 @@ public static partial class FerruleJson
             : value.ToString();
 
     private static void WriteScalarUnion(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleValue value,
         NodeBudget budget
@@ -2800,7 +2774,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteAdmittedScalar(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleValue value
     )
@@ -2824,9 +2798,9 @@ public static partial class FerruleJson
         }
     }
 
-    private static void WriteFiniteDouble(Utf8JsonWriter writer, double value)
+    private static void WriteFiniteDouble(CanonicalJsonWriter writer, double value)
     {
-        writer.WriteRawValue(FormatSerdeFloat(value), skipInputValidation: false);
+        writer.WriteFiniteDouble(value);
     }
 
     private static bool BoundaryAbsence(JsonSchemaNode schema, FerruleInstance instance)
@@ -2871,8 +2845,10 @@ public static partial class FerruleJson
 
     private static void ValidateOutputRequired(JsonSchemaNode schema, FerruleGroup group)
     {
-        foreach (var required in schema.Required)
+        var requiredFields = schema.Required;
+        for (var index = 0; index < requiredFields.Count; index++)
         {
+            var required = requiredFields[index];
             var child = schema.Child(required) ?? schema.Dynamic;
             if (
                 child is null

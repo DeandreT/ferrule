@@ -1,11 +1,88 @@
 use super::{Separators, decode_release, repetition_separator, split_unescaped};
-use crate::segments::Segment;
+use crate::segments::{BorrowedX12Segment, Segment};
 use crate::{EdiFormatError, MAX_RUNTIME_INPUT_BYTES};
 
 pub(super) struct Tokenized {
     pub segments: Vec<Segment>,
     pub component_joins: Vec<char>,
     pub first_component: char,
+}
+
+pub(super) struct BorrowedSegmentRange<'a> {
+    pub id: &'a str,
+    pub elem_start: usize,
+    pub elem_end: usize,
+    pub component: char,
+    pub repetition: Option<char>,
+}
+
+pub(super) struct BorrowedTokenized<'a> {
+    pub segments: Vec<BorrowedSegmentRange<'a>>,
+    pub elements_pool: Vec<&'a str>,
+}
+
+impl<'a> BorrowedTokenized<'a> {
+    pub(super) fn as_borrowed_segments(&self) -> Vec<BorrowedX12Segment<'_>> {
+        self.segments
+            .iter()
+            .map(|seg| BorrowedX12Segment {
+                id: seg.id,
+                elements: &self.elements_pool[seg.elem_start..seg.elem_end],
+                component: seg.component,
+                repetition: seg.repetition,
+            })
+            .collect()
+    }
+}
+
+/// Zero-copy X12 tokenizer for inputs without a release character.
+pub(super) fn tokenize_borrowed(
+    text: &str,
+    configured: Option<Separators>,
+) -> Result<BorrowedTokenized<'_>, EdiFormatError> {
+    debug_assert!(configured.is_none_or(|s| s.release.is_none()));
+    if text.len() > MAX_RUNTIME_INPUT_BYTES {
+        return Err(EdiFormatError::NotX12("input exceeds the 64 MiB limit"));
+    }
+    let mut remaining = text.trim_start();
+    let mut discovery_work = text.len().saturating_mul(2);
+    let mut syntax = discover(remaining, configured, &mut discovery_work)?;
+    let estimated = (text.len() / 24).min(100_000);
+    let mut segments = Vec::with_capacity(estimated);
+    let mut elements_pool = Vec::with_capacity(estimated.saturating_mul(6));
+    while !remaining.is_empty() {
+        if !segments.is_empty()
+            && remaining.starts_with("ISA")
+            && remaining
+                .chars()
+                .nth(3)
+                .is_none_or(|value| !value.is_alphanumeric())
+        {
+            syntax = discover(remaining, configured, &mut discovery_work)?;
+        }
+        let (raw, rest) = take_segment(remaining, syntax.segment, None)?;
+        remaining = rest.trim_start();
+        let raw = raw.trim_start();
+        if raw.is_empty() {
+            continue;
+        }
+        let mut parts = raw.split(syntax.element);
+        let id = parts.next().unwrap_or_default();
+        let elem_start = elements_pool.len();
+        elements_pool.extend(parts);
+        let elem_end = elements_pool.len();
+        segments.push(BorrowedSegmentRange {
+            id,
+            elem_start,
+            elem_end,
+            component: syntax.component,
+            repetition: syntax.repetition,
+        });
+    }
+    Ok(BorrowedTokenized {
+        segments,
+        elements_pool,
+    })
 }
 
 /// Each ISA starts a new syntax scope. Body segments never inherit a preceding

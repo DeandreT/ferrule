@@ -1,8 +1,104 @@
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::*;
+
+pub(super) struct FixedCheck {
+    element: usize,
+    component: Option<usize>,
+    value: Box<str>,
+}
+
+pub(super) struct WireTrigger {
+    segment_id: Box<str>,
+    fixed_checks: Box<[FixedCheck]>,
+}
+
+pub(super) struct WireNode {
+    pub(super) is_segment: bool,
+    triggers: Box<[WireTrigger]>,
+    pub(super) children: Box<[usize]>,
+}
+
+pub(super) fn compile_wire_nodes(schema: &SchemaNode) -> Vec<WireNode> {
+    fn build(cursor: SchemaCursor<'_>, out: &mut Vec<WireNode>) -> usize {
+        let idx = out.len();
+        out.push(WireNode {
+            is_segment: cursor.segment_id().is_some(),
+            triggers: Box::new([]),
+            children: Box::new([]),
+        });
+        if let Some(id) = cursor.segment_id() {
+            let mut checks = Vec::new();
+            for (element_idx, element) in children(cursor.schema()).iter().enumerate() {
+                match &element.kind {
+                    SchemaKind::Scalar { .. } => {
+                        if let Some(fixed) = &element.fixed {
+                            checks.push(FixedCheck {
+                                element: element_idx,
+                                component: None,
+                                value: fixed.clone().into_boxed_str(),
+                            });
+                        }
+                    }
+                    SchemaKind::Group {
+                        children: comps, ..
+                    } => {
+                        for (comp_idx, comp) in comps.iter().enumerate() {
+                            if let Some(fixed) = &comp.fixed {
+                                checks.push(FixedCheck {
+                                    element: element_idx,
+                                    component: Some(comp_idx),
+                                    value: fixed.clone().into_boxed_str(),
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out[idx].triggers = vec![WireTrigger {
+                segment_id: id.into(),
+                fixed_checks: checks.into_boxed_slice(),
+            }]
+            .into_boxed_slice();
+            return idx;
+        }
+        let child_cursors: Vec<_> = cursor.children().collect();
+        let mut child_indices = Vec::with_capacity(child_cursors.len());
+        for child in &child_cursors {
+            child_indices.push(build(*child, out));
+        }
+        let mut triggers = Vec::new();
+        for (child_cursor, &child_idx) in child_cursors.iter().zip(&child_indices) {
+            for t in &out[child_idx].triggers {
+                triggers.push(WireTrigger {
+                    segment_id: t.segment_id.clone(),
+                    fixed_checks: t
+                        .fixed_checks
+                        .iter()
+                        .map(|c| FixedCheck {
+                            element: c.element,
+                            component: c.component,
+                            value: c.value.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice(),
+                });
+            }
+            if !child_cursor.schema().repeating {
+                break;
+            }
+        }
+        out[idx].triggers = triggers.into_boxed_slice();
+        out[idx].children = child_indices.into_boxed_slice();
+        idx
+    }
+
+    let mut nodes = Vec::new();
+    build(SchemaCursor::root(schema), &mut nodes);
+    nodes
+}
 
 const WIDTHS: [usize; 16] = [2, 10, 2, 10, 2, 15, 2, 15, 6, 4, 1, 5, 9, 1, 1, 1];
 
@@ -74,24 +170,30 @@ impl Syntax {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Segment<'a> {
     id: &'a str,
-    elements: Vec<&'a str>,
-    original: &'a str,
-}
-impl Segment<'_> {
-    fn field(&self, index: usize) -> &str {
-        self.elements.get(index).copied().unwrap_or("")
-    }
+    elem_start: usize,
+    elem_end: usize,
 }
 
 pub(super) struct Document<'a> {
     pub(super) syntax: Syntax,
-    source: &'a str,
     segments: Vec<Segment<'a>>,
+    elements_pool: Vec<&'a str>,
 }
 
 impl<'a> Document<'a> {
+    #[inline]
+    fn elements(&self, segment: Segment<'a>) -> &[&'a str] {
+        &self.elements_pool[segment.elem_start..segment.elem_end]
+    }
+
+    #[inline]
+    fn field(&self, segment: Segment<'a>, index: usize) -> &'a str {
+        self.elements(segment).get(index).copied().unwrap_or("")
+    }
+
     pub(super) fn read(text: &'a str, profile: &Profile) -> Result<Self, X12BoundaryError> {
         let prefix = text.as_bytes().get(..106).ok_or(X12BoundaryError::Syntax {
             segment: 0,
@@ -132,7 +234,9 @@ impl<'a> Document<'a> {
             }
             offset += width + 1;
         }
-        let mut segments = Vec::with_capacity((text.len() / 24).min(MAX_X12_SEGMENTS));
+        let est_segments = (text.len() / 24).min(MAX_X12_SEGMENTS);
+        let mut segments = Vec::with_capacity(est_segments);
+        let mut elements_pool = Vec::with_capacity(est_segments.saturating_mul(6));
         let mut remaining = text;
         let elem_byte = syntax.element as u8;
         let comp_byte = syntax.component as u8;
@@ -189,7 +293,8 @@ impl<'a> Document<'a> {
                     reason: "invalid segment identifier",
                 });
             }
-            let mut elements = Vec::with_capacity(elem_count);
+            let elem_start = elements_pool.len();
+            elements_pool.reserve(elem_count);
             for element in parts {
                 let mut comps = 1usize;
                 let mut reps = 1usize;
@@ -206,54 +311,57 @@ impl<'a> Document<'a> {
                 if syntax.repetition.is_some() && reps > MAX_X12_LOOP_INSTANCES {
                     resource("x12_repetitions", reps, MAX_X12_LOOP_INSTANCES)?;
                 }
-                elements.push(element);
+                elements_pool.push(element);
             }
+            let elem_end = elements_pool.len();
             segments.push(Segment {
                 id,
-                elements,
-                original: &remaining[..end + 1],
+                elem_start,
+                elem_end,
             });
             remaining = &remaining[end + 1..];
         }
         Ok(Self {
             syntax,
-            source: text,
             segments,
+            elements_pool,
         })
-    }
-
-    pub(super) fn native_input(&self, profile: &Profile) -> Result<Cow<'a, str>, X12BoundaryError> {
-        if !profile.lenient
-            || self
-                .segments
-                .iter()
-                .all(|segment| profile.declared_ids.contains(segment.id))
-        {
-            return Ok(Cow::Borrowed(self.source));
-        }
-        let mut text = String::with_capacity(self.source.len());
-        for segment in &self.segments {
-            if profile.declared_ids.contains(segment.id) {
-                text.push_str(segment.original);
-                input_size(text.len())?;
-            }
-        }
-        Ok(Cow::Owned(text))
     }
 
     pub(super) fn validate(&self, profile: &Profile) -> Result<(), X12BoundaryError> {
         self.validate_with_name_limit(profile, MAX_X12_MATERIALIZED_NAME_BYTES)
+            .map(|_| ())
     }
 
-    pub(super) fn validate_with_name_limit(
+    pub(super) fn validate_and_borrow(
         &self,
         profile: &Profile,
         name_limit: usize,
-    ) -> Result<(), X12BoundaryError> {
+    ) -> Result<Vec<format_edi::x12::BorrowedX12Segment<'_>>, X12BoundaryError> {
+        let selected = self.validate_with_name_limit(profile, name_limit)?;
+        let component = self.syntax.component;
+        let repetition = self.syntax.repetition;
+        Ok(selected
+            .into_iter()
+            .map(|(_, segment)| format_edi::x12::BorrowedX12Segment {
+                id: segment.id,
+                elements: self.elements(segment),
+                component,
+                repetition,
+            })
+            .collect())
+    }
+
+    fn validate_with_name_limit(
+        &self,
+        profile: &Profile,
+        name_limit: usize,
+    ) -> Result<Vec<(usize, Segment<'a>)>, X12BoundaryError> {
         self.envelopes(profile)?;
-        let selected: Vec<_> = self
+        let selected: Vec<(usize, Segment<'a>)> = self
             .segments
             .iter()
+            .copied()
             .enumerate()
             .filter(|(_, segment)| !profile.lenient || profile.declared_ids.contains(segment.id))
             .collect();
@@ -267,26 +375,21 @@ impl<'a> Document<'a> {
         };
         let mut path = Vec::with_capacity(16);
         let mut owner = Vec::with_capacity(16);
-        reader.node(
-            SchemaCursor::root(&profile.schema),
-            &mut path,
-            &mut owner,
-            0,
-        )?;
+        reader.node(&profile.schema, 0, &mut path, &mut owner, 0)?;
         if reader.position != reader.selected.len() {
             return Err(reader.failure("unconsumed declared segment or fixed qualifier mismatch"));
         }
-        Ok(())
+        Ok(reader.selected)
     }
 
     fn envelopes(&self, profile: &Profile) -> Result<(), X12BoundaryError> {
         // Three explicit owners, each closed only by its own trailer. Equal
         // counts/control text never authorize a transition to a different owner.
-        let mut interchange: Option<(usize, &Segment<'_>, usize)> = None;
-        let mut group: Option<(&Segment<'_>, usize)> = None;
-        let mut transaction: Option<(usize, &Segment<'_>)> = None;
+        let mut interchange: Option<(usize, Segment<'a>, usize)> = None;
+        let mut group: Option<(Segment<'a>, usize)> = None;
+        let mut transaction: Option<(usize, Segment<'a>)> = None;
         let mut interchanges: usize = 0;
-        for (index, segment) in self.segments.iter().enumerate() {
+        for (index, &segment) in self.segments.iter().enumerate() {
             let ic_idx = if segment.id == "ISA" {
                 interchanges
             } else {
@@ -299,8 +402,9 @@ impl<'a> Document<'a> {
                 path: owner_path(profile, ic_idx, grp_idx, tx_idx, segment.id),
                 reason,
             };
+            let seg_elements = self.elements(segment);
             let width = |count| {
-                if segment.elements.len() == count {
+                if seg_elements.len() == count {
                     Ok(())
                 } else {
                     Err(fail("envelope element count is invalid"))
@@ -317,36 +421,36 @@ impl<'a> Document<'a> {
                         return Err(fail("unexpected interchange header"));
                     }
                     width(16)?;
-                    for (value, width) in segment.elements.iter().zip(WIDTHS) {
+                    for (value, width) in seg_elements.iter().zip(WIDTHS) {
                         if value.len() != width
                             || !value.bytes().all(|b| (b' '..=b'~').contains(&b))
                         {
                             return Err(fail("ISA requires fixed printable ASCII widths"));
                         }
                     }
-                    if segment.field(11) != profile.version
-                        || profile.version == "00401" && segment.field(10) != "U"
+                    if self.field(segment, 11) != profile.version
+                        || profile.version == "00401" && self.field(segment, 10) != "U"
                     {
                         return Err(X12BoundaryError::UnsupportedProfile {
                             segment: index,
                             reason: "ISA version/standards identifier disagrees with selected profile",
                         });
                     }
-                    if !single_char(segment.field(15), self.syntax.component)
+                    if !single_char(self.field(segment, 15), self.syntax.component)
                         || self
                             .syntax
                             .repetition
-                            .is_some_and(|r| !single_char(segment.field(10), r))
+                            .is_some_and(|r| !single_char(self.field(segment, 10), r))
                     {
                         return Err(fail("later ISA syntax differs from first interchange"));
                     }
-                    if !digits(segment.field(12), 9, 9)
-                        || segment.field(5).trim().is_empty()
-                        || segment.field(7).trim().is_empty()
-                        || !date(segment.field(8), true)
-                        || !clock(segment.field(9), 4, 4)
-                        || !matches!(segment.field(13), "0" | "1")
-                        || !matches!(segment.field(14), "P" | "T" | "I")
+                    if !digits(self.field(segment, 12), 9, 9)
+                        || self.field(segment, 5).trim().is_empty()
+                        || self.field(segment, 7).trim().is_empty()
+                        || !date(self.field(segment, 8), true)
+                        || !clock(self.field(segment, 9), 4, 4)
+                        || !matches!(self.field(segment, 13), "0" | "1")
+                        || !matches!(self.field(segment, 14), "P" | "T" | "I")
                     {
                         return Err(fail(
                             "invalid ISA identity, control, date, time or indicator",
@@ -360,19 +464,19 @@ impl<'a> Document<'a> {
                         return Err(fail("group header has no open interchange owner"));
                     }
                     width(8)?;
-                    if segment.field(0).trim().is_empty()
-                        || segment.field(1).trim().is_empty()
-                        || segment.field(2).trim().is_empty()
-                        || !digits(segment.field(5), 1, 9)
-                        || !date(segment.field(3), false)
-                        || !clock(segment.field(4), 4, 8)
+                    if self.field(segment, 0).trim().is_empty()
+                        || self.field(segment, 1).trim().is_empty()
+                        || self.field(segment, 2).trim().is_empty()
+                        || !digits(self.field(segment, 5), 1, 9)
+                        || !date(self.field(segment, 3), false)
+                        || !clock(self.field(segment, 4), 4, 8)
                     {
                         return Err(fail("invalid GS identity, control, date or time"));
                     }
                     if profile.envelope != EnvelopeProfile::RepeatingEnvelope
-                        && (segment.field(7).len() != profile.version.len() + 1
-                            || !segment.field(7).starts_with(profile.version)
-                            || !segment.field(7).ends_with('0'))
+                        && (self.field(segment, 7).len() != profile.version.len() + 1
+                            || !self.field(segment, 7).starts_with(profile.version)
+                            || !self.field(segment, 7).ends_with('0'))
                     {
                         return Err(X12BoundaryError::UnsupportedProfile {
                             segment: index,
@@ -388,10 +492,12 @@ impl<'a> Document<'a> {
                     let expected = profile
                         .st_width
                         .ok_or_else(|| descriptor("missing ST schema"))?;
-                    if !(2..=expected).contains(&segment.elements.len()) {
+                    if !(2..=expected).contains(&seg_elements.len()) {
                         return Err(fail("transaction envelope element count is invalid"));
                     }
-                    if !digits(segment.field(0), 3, 3) || !digits(segment.field(1), 4, 9) {
+                    if !digits(self.field(segment, 0), 3, 3)
+                        || !digits(self.field(segment, 1), 4, 9)
+                    {
                         return Err(fail("invalid ST identity or control"));
                     }
                     transaction = Some((index, segment));
@@ -400,8 +506,8 @@ impl<'a> Document<'a> {
                     let (start, header) =
                         transaction.ok_or_else(|| fail("transaction trailer has no open owner"))?;
                     width(2)?;
-                    if !count(segment.field(0), index - start + 1)
-                        || segment.field(1) != header.field(1)
+                    if !count(self.field(segment, 0), index - start + 1)
+                        || self.field(segment, 1) != self.field(header, 1)
                     {
                         return Err(fail(
                             "transaction count or control does not match its owner",
@@ -420,8 +526,12 @@ impl<'a> Document<'a> {
                     if transaction.is_some()
                         || transactions == 0
                         || profile.envelope == EnvelopeProfile::Single && transactions != 1
-                        || !count(segment.field(0), transactions)
-                        || !control_equal(segment.field(1), header.field(5), profile.envelope)
+                        || !count(self.field(segment, 0), transactions)
+                        || !control_equal(
+                            self.field(segment, 1),
+                            self.field(header, 5),
+                            profile.envelope,
+                        )
                     {
                         return Err(fail("group count/control or owner transition is invalid"));
                     }
@@ -439,8 +549,12 @@ impl<'a> Document<'a> {
                         || transaction.is_some()
                         || groups == 0
                         || profile.envelope == EnvelopeProfile::Single && groups != 1
-                        || !count(segment.field(0), groups)
-                        || !control_equal(segment.field(1), header.field(12), profile.envelope)
+                        || !count(self.field(segment, 0), groups)
+                        || !control_equal(
+                            self.field(segment, 1),
+                            self.field(header, 12),
+                            profile.envelope,
+                        )
                     {
                         return Err(fail(
                             "interchange count/control or owner transition is invalid",
@@ -579,7 +693,7 @@ fn clock(value: &str, minimum: usize, maximum: usize) -> bool {
 struct Reader<'a, 'd> {
     document: &'a Document<'d>,
     profile: &'a Profile,
-    selected: Vec<(usize, &'a Segment<'d>)>,
+    selected: Vec<(usize, Segment<'d>)>,
     position: usize,
     budget: Budget,
     name_limit: usize,
@@ -594,61 +708,46 @@ impl Reader<'_, '_> {
             reason,
         }
     }
-    fn matches(&self, node: SchemaCursor<'_>) -> bool {
-        let schema = node.schema();
-        let Some((_, segment)) = self.selected.get(self.position) else {
+    fn matches(&self, node_idx: usize) -> bool {
+        let Some(&(_, segment)) = self.selected.get(self.position) else {
             return false;
         };
-        if let Some(id) = node.segment_id() {
-            return id == segment.id
-                && children(schema).iter().enumerate().all(|(index, element)| {
-                    match &element.kind {
-                        SchemaKind::Scalar { .. } => element
-                            .fixed
-                            .as_deref()
-                            .is_none_or(|fixed| fixed == segment.field(index)),
-                        SchemaKind::Group { children, .. } => {
-                            children.iter().enumerate().all(|(at, child)| {
-                                child.fixed.as_deref().is_none_or(|fixed| {
-                                    segment
-                                        .field(index)
-                                        .split(self.document.syntax.component)
-                                        .nth(at)
-                                        .unwrap_or("")
-                                        == fixed
-                                })
-                            })
-                        }
-                        _ => false,
+        let triggers = &self.profile.wire_nodes[node_idx].triggers;
+        triggers.iter().any(|trigger| {
+            if trigger.segment_id.as_ref() != segment.id {
+                return false;
+            }
+            trigger.fixed_checks.iter().all(|check| {
+                let raw = self.document.field(segment, check.element);
+                match check.component {
+                    None => raw == check.value.as_ref(),
+                    Some(at) => {
+                        raw.split(self.document.syntax.component)
+                            .nth(at)
+                            .unwrap_or("")
+                            == check.value.as_ref()
                     }
-                });
-        }
-        for child in node.children() {
-            if self.matches(child) {
-                return true;
-            }
-            if !child.schema().repeating {
-                break;
-            }
-        }
-        false
+                }
+            })
+        })
     }
     fn node<'s>(
         &mut self,
-        node: SchemaCursor<'s>,
+        schema: &'s SchemaNode,
+        node_idx: usize,
         path: &mut Vec<&'s str>,
         owner: &mut Vec<OwnerSegment<'s>>,
         depth: usize,
     ) -> Result<(), X12BoundaryError> {
-        let schema = node.schema();
         self.budget.node(depth)?;
-        if node.segment_id().is_some() {
-            if !self.matches(node) {
+        if self.profile.wire_nodes[node_idx].is_segment {
+            if !self.matches(node_idx) {
                 return Err(self.failure("missing declared segment or fixed qualifier mismatch"));
             }
             let segment = self.selected[self.position].1;
             let schema_children = children(schema);
-            if segment.elements.len() > schema_children.len() {
+            let seg_elements = self.document.elements(segment);
+            if seg_elements.len() > schema_children.len() {
                 return Err(self.failure("undeclared elements would be lost by native parsing"));
             }
             for (index, element) in schema_children.iter().enumerate() {
@@ -662,7 +761,7 @@ impl Reader<'_, '_> {
                 });
                 let result = self.element(
                     element,
-                    segment.elements.get(index).copied(),
+                    seg_elements.get(index).copied(),
                     path,
                     owner,
                     depth + 1,
@@ -679,16 +778,18 @@ impl Reader<'_, '_> {
             self.position += 1;
             return Ok(());
         }
-        for child_node in node.children() {
-            let child = child_node.schema();
+        let child_schemas = children(schema);
+        let child_count = child_schemas.len();
+        for i in 0..child_count {
+            let child = &child_schemas[i];
+            let child_idx = self.profile.wire_nodes[node_idx].children[i];
             // The container slot exists even when its repeating collection is
             // empty. Charge once for this occurrence, not once per schema.
             self.budget.name(&child.name, self.name_limit)?;
             path.push(child.name.as_str());
             if child.repeating {
-                self.budget.node(depth + 1)?;
                 let mut count = 0;
-                while self.matches(child_node) {
+                while self.matches(child_idx) {
                     if self.profile.is_acknowledgment(path) {
                         return Err(self.failure(
                             "the repeating-interchange source profile cannot read acknowledgment content",
@@ -700,7 +801,7 @@ impl Reader<'_, '_> {
                         index: Some(count),
                     });
                     let before = self.position;
-                    self.node(child_node, path, owner, depth + 1)?;
+                    self.node(child, child_idx, path, owner, depth + 1)?;
                     owner.pop();
                     if self.position == before {
                         return Err(self.failure("loop made no progress"));
@@ -713,7 +814,7 @@ impl Reader<'_, '_> {
                     name: child.name.as_str(),
                     index: None,
                 });
-                self.node(child_node, path, owner, depth + 1)?;
+                self.node(child, child_idx, path, owner, depth + 1)?;
                 owner.pop();
             }
             path.pop();

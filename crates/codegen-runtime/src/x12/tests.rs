@@ -74,6 +74,7 @@ fn test_profile(note: SchemaNode) -> Profile {
         .segments()
         .find(|node| node.segment_id() == Some("ST"))
         .map(|node| children(node.schema()).len());
+    let wire_nodes = wire::compile_wire_nodes(&schema);
     Profile {
         line_ending: mapping::X12SegmentLineEnding::Lf,
         schema,
@@ -84,9 +85,11 @@ fn test_profile(note: SchemaNode) -> Profile {
         implied: Vec::new(),
         lexical: Vec::new(),
         lexical_trie: PathTrie::default(),
+        lexical_layout_valid: true,
         constraints: PathTrie::default(),
         declared_ids,
         st_width,
+        wire_nodes,
         autocomplete: None,
     }
 }
@@ -96,6 +99,13 @@ fn native(
     syntax: format_edi::x12::Separators,
 ) -> Result<Instance, X12BoundaryError> {
     format_edi::x12::from_str_with_separators(text, schema, false, Some(syntax))
+        .map_err(X12BoundaryError::Native)
+}
+fn native_borrowed(
+    segments: &[format_edi::x12::BorrowedX12Segment<'_>],
+    schema: &SchemaNode,
+) -> Result<Instance, X12BoundaryError> {
+    format_edi::x12::from_borrowed_segments(schema, segments, false)
         .map_err(X12BoundaryError::Native)
 }
 fn descriptor_for(profile: &Profile) -> String {
@@ -366,11 +376,12 @@ fn materialized_names_count_each_occurrence_and_synthesized_slots_before_native(
     if let SchemaKind::Group { children, .. } = &mut profile.schema.kind {
         children.push(SchemaNode::group("OtherLoop", vec![fields("XYZ", 1)]).repeating());
     }
+    profile.wire_nodes = wire::compile_wire_nodes(&profile.schema);
     // 26 root slots + 96 envelope field bytes + 2*(8+3+9+1+1)
     // includes missing E02/composite members and the empty OtherLoop collection.
     let expected = 166;
     let called = Cell::new(false);
-    let result = parse_admitted(&profile, WIRE, expected - 1, |_, _, _| {
+    let result = parse_admitted(&profile, WIRE, expected - 1, |_, _| {
         called.set(true);
         panic!("native allocation must not occur")
     });
@@ -378,7 +389,7 @@ fn materialized_names_count_each_occurrence_and_synthesized_slots_before_native(
     assert!(
         matches!(result,Err(X12BoundaryError::Resource{resource:"x12_materialized_name_bytes",observed,maximum}) if observed==expected && maximum==expected-1)
     );
-    let parsed = parse_admitted(&profile, WIRE, expected, native).unwrap();
+    let parsed = parse_admitted(&profile, WIRE, expected, native_borrowed).unwrap();
     fn names(instance: &Instance) -> usize {
         match instance {
             Instance::Group(fields) => fields
@@ -635,6 +646,7 @@ fn created_repeating_trailers_reserve_exact_text_ids_and_nodes_before_writer() {
             .repeating(),
         ],
     );
+    profile.wire_nodes = wire::compile_wire_nodes(&profile.schema);
     let execution = ExecutionContext::new(std::path::Path::new("authored.mfd"))
         .with_current_datetime("2030-06-15T09:45:00Z");
     for present in [false, true] {
@@ -810,4 +822,61 @@ fn borrowed_path_constraints_lexical_reserve_and_lazy_error_paths_preserve_diagn
         crate::SourcePathError::MissingFrame { frame, path }
             if frame == vec!["NTE".to_string()] && path == vec!["E01".to_string()]
     ));
+}
+
+#[test]
+fn large_sparse_x12_absent_repeating_children_do_not_exhaust_node_budget() {
+    // 10,000 loop iterations with 110 absent optional repeating sibling segments
+    // (= 1,100,000 absent repeating children > MAX_X12_NODES = 1,000,000) must
+    // pass preflight, serialization, and parsing because absent repeating children
+    // are not materialized on output or charged against the node budget.
+    let mut loop_children = Vec::with_capacity(111);
+    loop_children.push(fields("NTE", 1));
+    for idx in 0..110 {
+        let mut sibling = fields("REF", 1).repeating();
+        sibling.name = format!("REF_{idx}");
+        loop_children.push(sibling);
+    }
+    let profile = test_profile(SchemaNode::group("LoopNTE", loop_children).repeating());
+    let plain = test_profile(fields("NTE", 1).repeating());
+    let base = native(WIRE, &plain.schema, wire::Syntax::output(&plain).native()).unwrap();
+    let field = |name: &str| base.field(name).unwrap().clone();
+    let loops: Vec<Instance> = (0..10_000)
+        .map(|_| {
+            Instance::Group(
+                vec![(
+                    "NTE".into(),
+                    Instance::Group(
+                        vec![("E01".into(), Instance::Scalar(Value::String("x".into())))].into(),
+                    ),
+                )]
+                .into(),
+            )
+        })
+        .collect();
+    let mut se = field("SE");
+    if let Instance::Group(se_fields) = &mut se {
+        se_fields[0].1 = Instance::Scalar(Value::String("10002".into()));
+    }
+    let document = Instance::Group(
+        vec![
+            ("ISA".into(), field("ISA")),
+            ("GS".into(), field("GS")),
+            ("ST".into(), field("ST")),
+            ("LoopNTE".into(), Instance::Repeated(loops)),
+            ("SE".into(), se),
+            ("GE".into(), field("GE")),
+            ("IEA".into(), field("IEA")),
+        ]
+        .into(),
+    );
+    let descriptor = descriptor_for(&profile);
+    output::preflight(&profile, &document, output::OutputLimits::default()).unwrap();
+    let wire = serialize_x12(&descriptor, &document, None).unwrap();
+    assert!(wire.contains("SE*10002*0007~"));
+    let reparsed = parse_x12(&descriptor, &wire).unwrap();
+    let Some(Instance::Repeated(reparsed_loops)) = reparsed.field("LoopNTE") else {
+        panic!("expected LoopNTE repeated group");
+    };
+    assert_eq!(reparsed_loops.len(), 10_000);
 }

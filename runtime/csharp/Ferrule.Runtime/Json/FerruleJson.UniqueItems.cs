@@ -90,25 +90,14 @@ public static partial class FerruleJson
         int depth
     )
     {
-        var buffer = new BoundedJsonBufferWriter(
-            MaximumEscapedDocumentBytes,
-            $"Normalized JSON item in array '{schema.Name}'"
+        var itemWriter = new CanonicalJsonWriter(
+            compact: true,
+            initialCapacity: 256,
+            maxBufferBytes: MaximumEscapedDocumentBytes,
+            limitLabel: $"Normalized JSON item in array '{schema.Name}'"
         );
-        using (
-            var itemWriter = new Utf8JsonWriter(
-                buffer,
-                new JsonWriterOptions
-                {
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    MaxDepth = MaximumDepth,
-                    SkipValidation = false,
-                }
-            )
-        )
-        {
-            WriteSingleNode(itemWriter, schema, item, nodeBudget, depth);
-        }
-        var canonicalBytes = CanonicalOutputUtf8ByteCount(buffer.WrittenSpan);
+        WriteSingleNode(itemWriter, schema, item, nodeBudget, depth);
+        var canonicalBytes = itemWriter.WrittenCount;
         if (canonicalBytes > MaximumDocumentBytes)
         {
             throw Boundary(
@@ -116,7 +105,7 @@ public static partial class FerruleJson
             );
         }
         var document = JsonDocument.Parse(
-            buffer.WrittenMemory,
+            itemWriter.WrittenMemory,
             new JsonDocumentOptions
             {
                 MaxDepth = MaximumDepth,
@@ -129,27 +118,18 @@ public static partial class FerruleJson
 
     private static byte[] CreateUniqueItemKey(JsonElement value, UniqueItemBudget budget)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (
-            var writer = new Utf8JsonWriter(
-                buffer,
-                new JsonWriterOptions
-                {
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    MaxDepth = MaximumDepth,
-                    SkipValidation = false,
-                }
-            )
-        )
-        {
-            WriteCanonicalUniqueValue(writer, value, budget);
-        }
-        budget.AddBytes(CanonicalOutputUtf8ByteCount(buffer.WrittenSpan));
-        return buffer.WrittenSpan.ToArray();
+        using var writer = new CanonicalJsonWriter(
+            compact: true,
+            initialCapacity: 256,
+            usePool: true
+        );
+        WriteCanonicalUniqueValue(writer, value, budget);
+        budget.AddBytes(writer.WrittenCount);
+        return writer.ToBytes();
     }
 
     private static void WriteCanonicalUniqueValue(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonElement value,
         UniqueItemBudget budget
     )
@@ -171,10 +151,7 @@ public static partial class FerruleJson
                 writer.WriteStringValue(text);
                 return;
             case JsonValueKind.Number:
-                writer.WriteRawValue(
-                    CanonicalUniqueNumber(value.GetRawText(), budget),
-                    skipInputValidation: true
-                );
+                writer.WriteRawAscii(CanonicalUniqueNumber(value.GetRawText(), budget));
                 return;
             case JsonValueKind.Array:
                 writer.WriteStartArray();

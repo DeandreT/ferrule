@@ -149,7 +149,6 @@ impl Reservation<'_> {
         item: bool,
     ) -> Result<(), X12BoundaryError> {
         let schema = node.schema();
-        self.budget.node(depth)?;
         if schema.repeating && node.role() != SchemaRole::Root && !item {
             let items = match value {
                 None => &[][..],
@@ -171,11 +170,18 @@ impl Reservation<'_> {
             {
                 return self.created_trailer(node, path, depth);
             }
+            if matches!(
+                node.role(),
+                SchemaRole::Element { .. } | SchemaRole::Component
+            ) {
+                self.budget.node(depth)?;
+            }
             for value in items {
                 self.node(node, Some(value), path, depth + 1, true)?;
             }
             return Ok(());
         }
+        self.budget.node(depth)?;
         match &schema.kind {
             SchemaKind::Scalar { .. } => {
                 let minimum = self.physical_minimum(node.role());
@@ -232,6 +238,17 @@ impl Reservation<'_> {
                 for child_node in node.children() {
                     let child = child_node.schema();
                     let supplied = value.and_then(|value| value.field(&child.name));
+                    if supplied.is_none()
+                        && child.repeating
+                        && !matches!(
+                            child_node.role(),
+                            SchemaRole::Element { .. } | SchemaRole::Component
+                        )
+                        && !(self.profile.autocomplete.is_some()
+                            && matches!(child_node.segment_id(), Some("SE" | "GE" | "IEA")))
+                    {
+                        continue;
+                    }
                     if supplied.is_some() {
                         self.budget.name(&child.name, self.limits.names)?;
                     }

@@ -34,8 +34,10 @@ use crate::EdiFormatError;
 mod read;
 mod value;
 
+pub use read::BorrowedX12Segment;
 pub(crate) use read::{
-    read_edifact_segments, read_segments, read_segments_with_subcomponent_escape, read_x12_segments,
+    read_borrowed_x12_segments, read_edifact_segments, read_segments,
+    read_segments_with_subcomponent_escape, read_x12_segments,
 };
 
 use value::{escape, escape_owned, validate_unescaped, write_component};
@@ -469,8 +471,97 @@ pub(crate) fn write_segments_with_encoding_validated(
 ) -> Result<String, EdiFormatError> {
     let mut out = String::new();
     let mut options = *opts;
-    write_node(schema, instance, &mut options, &mut out, true, encoding)?;
+    write_segments_with_sink_validated(
+        schema,
+        instance,
+        &mut options,
+        &mut |segment_id, elements, opts| {
+            if let Some(encode) = encoding {
+                encode(segment_id, elements, opts)?;
+            }
+            serialize_segment(segment_id, elements, opts, &mut out)
+        },
+    )?;
     Ok(out)
+}
+
+pub(crate) fn write_segments_with_sink_validated(
+    schema: &SchemaNode,
+    instance: &Instance,
+    opts: &mut WriteOptions,
+    on_segment: &mut impl FnMut(&str, &mut Vec<String>, &WriteOptions) -> Result<(), EdiFormatError>,
+) -> Result<(), EdiFormatError> {
+    let mut cache = WritePlanCache::default();
+    let mut elements_scratch = Vec::with_capacity(16);
+    write_node(
+        schema,
+        instance,
+        opts,
+        true,
+        &mut cache,
+        &mut elements_scratch,
+        on_segment,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum WriteShape<'a> {
+    Segment {
+        id: &'a str,
+        elements: &'a [SchemaNode],
+    },
+    Container(&'a [SchemaNode]),
+}
+
+#[derive(Default)]
+struct WritePlanCache<'a> {
+    shapes: std::collections::HashMap<(*const SchemaNode, bool), WriteShape<'a>>,
+}
+
+impl<'a> WritePlanCache<'a> {
+    fn shape(
+        &mut self,
+        node: &'a SchemaNode,
+        is_root: bool,
+    ) -> Result<WriteShape<'a>, EdiFormatError> {
+        let key = (std::ptr::from_ref(node), is_root);
+        if let Some(&shape) = self.shapes.get(&key) {
+            return Ok(shape);
+        }
+        let shape = match shape_of(node, is_root)? {
+            Shape::Segment(elements) => {
+                let id = schema_segment_id(&node.name)
+                    .ok_or_else(|| EdiFormatError::UnsupportedSchema(node.name.clone()))?;
+                WriteShape::Segment { id, elements }
+            }
+            Shape::Container(children) => WriteShape::Container(children),
+        };
+        self.shapes.insert(key, shape);
+        Ok(shape)
+    }
+}
+
+fn find_field_ordered<'a>(
+    fields: &'a [(String, Instance)],
+    cursor: &mut usize,
+    visited: &mut usize,
+    name: &str,
+) -> Option<&'a Instance> {
+    if *visited == fields.len() {
+        return None;
+    }
+    if let Some((field_name, value)) = fields.get(*cursor)
+        && field_name == name
+    {
+        *cursor += 1;
+        *visited += 1;
+        return Some(value);
+    }
+    if let Some((_, value)) = fields.iter().find(|(field_name, _)| field_name == name) {
+        *visited += 1;
+        return Some(value);
+    }
+    None
 }
 
 /// Serializes already-tokenized segments with the same escaping rules as the
@@ -604,8 +695,15 @@ fn validate_single_instance(
                 return Err(instance_shape_error(schema, "a group", instance));
             };
             validate_group_fields(schema, children, fields)?;
+            let mut cursor = 0usize;
+            let mut visited = 0usize;
             for child in children {
-                if let Some((_, value)) = fields.iter().find(|(name, _)| name == &child.name) {
+                if visited == fields.len() {
+                    break;
+                }
+                if let Some(value) =
+                    find_field_ordered(fields, &mut cursor, &mut visited, &child.name)
+                {
                     validate_instance_shape(child, value)?;
                 }
             }
@@ -619,7 +717,30 @@ fn validate_group_fields(
     children: &[SchemaNode],
     fields: &[(String, Instance)],
 ) -> Result<(), EdiFormatError> {
+    // Fast path: fields are in strictly increasing schema child order (always true
+    // for private_view and parsed instances), which proves both declaration and
+    // uniqueness in a single linear pass over `children`.
+    let mut child_cursor = 0usize;
+    let mut ordered_end = 0usize;
     for (index, (name, _)) in fields.iter().enumerate() {
+        let mut found = None;
+        for (offset, child) in children[child_cursor..].iter().enumerate() {
+            if child.name == *name {
+                found = Some(child_cursor + offset);
+                break;
+            }
+        }
+        if let Some(pos) = found {
+            child_cursor = pos + 1;
+            ordered_end = index + 1;
+        } else {
+            break;
+        }
+    }
+    if ordered_end == fields.len() {
+        return Ok(());
+    }
+    for (index, (name, _)) in fields.iter().enumerate().skip(ordered_end) {
         if !children.iter().any(|child| child.name == *name) {
             return Err(EdiFormatError::UnexpectedField {
                 group: schema.name.clone(),
@@ -655,24 +776,34 @@ fn instance_shape_error(
     }
 }
 
-fn write_node(
-    node: &SchemaNode,
+fn write_node<'s>(
+    node: &'s SchemaNode,
     instance: &Instance,
     opts: &mut WriteOptions,
-    out: &mut String,
     is_root: bool,
-    encoding: Option<SegmentEncoding>,
+    cache: &mut WritePlanCache<'s>,
+    elements_scratch: &mut Vec<String>,
+    on_segment: &mut impl FnMut(&str, &mut Vec<String>, &WriteOptions) -> Result<(), EdiFormatError>,
 ) -> Result<(), EdiFormatError> {
     if let Instance::Repeated(items) = instance {
         for item in items {
-            write_node(node, item, opts, out, is_root, encoding)?;
+            write_node(
+                node,
+                item,
+                opts,
+                is_root,
+                cache,
+                elements_scratch,
+                on_segment,
+            )?;
         }
         return Ok(());
     }
-    match shape_of(node, is_root)? {
-        Shape::Segment(element_schemas) => {
-            let segment_id = schema_segment_id(&node.name)
-                .ok_or_else(|| EdiFormatError::UnsupportedSchema(node.name.clone()))?;
+    match cache.shape(node, is_root)? {
+        WriteShape::Segment {
+            id: segment_id,
+            elements: element_schemas,
+        } => {
             if let WriteStyle::Edifact { default_v4 } = opts.style
                 && segment_id == "UNB"
             {
@@ -706,59 +837,76 @@ fn write_node(
                     "HL7 header `{segment_id}` must declare its separator and encoding fields"
                 )));
             }
-            let mut elements = element_schemas
-                .iter()
-                .enumerate()
-                .map(|(index, element)| {
-                    validate_isa_separator(
-                        segment_id,
-                        index,
-                        element,
-                        instance.field(&element.name),
-                        opts,
-                    )?;
-                    let allowed_reserved = match (segment_id, index) {
-                        ("ISA", 10) => opts.repetition,
-                        ("ISA", 15) => Some(opts.component),
-                        _ => None,
-                    };
-                    let separator_default = match (segment_id, index) {
-                        ("ISA", 10) => opts.repetition.map(|value| value.to_string()),
-                        ("ISA", 11) => opts
-                            .interchange_version
-                            .map(|value| String::from_utf8_lossy(&value).into_owned()),
-                        ("ISA", 15) => Some(opts.component.to_string()),
-                        _ => None,
-                    };
-                    if matches!(opts.style, WriteStyle::Hl7 { .. })
-                        && matches!(segment_id, "FHS" | "BHS" | "MSH")
-                        && index < 2
-                    {
-                        return write_hl7_header_element(element, instance, index, opts);
-                    }
+            elements_scratch.clear();
+            let fields_slice = match instance {
+                Instance::Group(fields) => fields.as_slice(),
+                _ => &[],
+            };
+            let mut cursor = 0usize;
+            let mut visited = 0usize;
+            for (index, element) in element_schemas.iter().enumerate() {
+                let field_value =
+                    find_field_ordered(fields_slice, &mut cursor, &mut visited, &element.name);
+                validate_isa_separator(segment_id, index, element, field_value, opts)?;
+                let allowed_reserved = match (segment_id, index) {
+                    ("ISA", 10) => opts.repetition,
+                    ("ISA", 15) => Some(opts.component),
+                    _ => None,
+                };
+                let mut sep_buf = [0u8; 4];
+                let separator_default: Option<&str> = match (segment_id, index) {
+                    ("ISA", 10) => opts.repetition.map(|v| &*v.encode_utf8(&mut sep_buf)),
+                    ("ISA", 11) => opts
+                        .interchange_version
+                        .as_ref()
+                        .and_then(|v| std::str::from_utf8(v).ok()),
+                    ("ISA", 15) => Some(opts.component.encode_utf8(&mut sep_buf)),
+                    _ => None,
+                };
+                let value = if matches!(opts.style, WriteStyle::Hl7 { .. })
+                    && matches!(segment_id, "FHS" | "BHS" | "MSH")
+                    && index < 2
+                {
+                    write_hl7_header_element(element, instance, index, opts)?
+                } else {
                     write_element(
                         element,
-                        instance.field(&element.name),
+                        field_value,
                         opts,
                         allowed_reserved,
-                        separator_default.as_deref(),
-                    )
-                })
-                .collect::<Result<Vec<String>, _>>()?;
+                        separator_default,
+                    )?
+                };
+                elements_scratch.push(value);
+            }
             if segment_id != "ISA" {
-                while elements.last().is_some_and(String::is_empty) {
-                    elements.pop();
+                while elements_scratch.last().is_some_and(String::is_empty) {
+                    elements_scratch.pop();
                 }
             }
-            if let Some(encode) = encoding {
-                encode(segment_id, &mut elements, opts)?;
-            }
-            serialize_segment(segment_id, &elements, opts, out)?;
+            on_segment(segment_id, elements_scratch, opts)?;
         }
-        Shape::Container(children) => {
-            for child in children {
-                if let Some(field) = instance.field(&child.name) {
-                    write_node(child, field, opts, out, false, encoding)?;
+        WriteShape::Container(children) => {
+            if let Instance::Group(fields) = instance {
+                let mut cursor = 0usize;
+                let mut visited = 0usize;
+                for child in children {
+                    if visited == fields.len() {
+                        break;
+                    }
+                    if let Some(field) =
+                        find_field_ordered(fields, &mut cursor, &mut visited, &child.name)
+                    {
+                        write_node(
+                            child,
+                            field,
+                            opts,
+                            false,
+                            cache,
+                            elements_scratch,
+                            on_segment,
+                        )?;
+                    }
                 }
             }
         }
@@ -766,7 +914,7 @@ fn write_node(
     Ok(())
 }
 
-fn serialize_segment(
+pub(crate) fn serialize_segment(
     segment_id: &str,
     elements: &[String],
     opts: &WriteOptions,

@@ -251,7 +251,7 @@ public static partial class FerruleJson
     }
 
     private static void WriteConstrainedOutputItems(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         IReadOnlyList<FerruleInstance> items,
         NodeBudget budget,
@@ -326,7 +326,7 @@ public static partial class FerruleJson
 
             foreach (var document in documents)
             {
-                document.RootElement.WriteTo(writer);
+                writer.WriteJsonElement(document.RootElement, preserveNumbers: true);
             }
         }
         finally

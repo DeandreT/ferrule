@@ -158,39 +158,29 @@ public static partial class FerruleJson
     }
 
     private static void WriteDependentObject(
-        Utf8JsonWriter writer,
+        CanonicalJsonWriter writer,
         JsonSchemaNode schema,
         FerruleGroup group,
         NodeBudget budget,
         int depth
     )
     {
-        var buffer = new BoundedJsonBufferWriter(
-            MaximumEscapedDocumentBytes,
-            $"Normalized JSON object '{schema.Name}'"
+        using var objectWriter = new CanonicalJsonWriter(
+            compact: true,
+            initialCapacity: 512,
+            maxBufferBytes: MaximumEscapedDocumentBytes,
+            limitLabel: $"Normalized JSON object '{schema.Name}'",
+            usePool: true
         );
-        using (
-            var objectWriter = new Utf8JsonWriter(
-                buffer,
-                new JsonWriterOptions
-                {
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    MaxDepth = MaximumDepth,
-                    SkipValidation = false,
-                }
-            )
-        )
-        {
-            WriteObject(objectWriter, schema, group, budget, depth);
-        }
-        if (CanonicalOutputUtf8ByteCount(buffer.WrittenSpan) > MaximumDocumentBytes)
+        WriteObject(objectWriter, schema, group, budget, depth);
+        if (objectWriter.WrittenCount > MaximumDocumentBytes)
         {
             throw Boundary(
                 $"Normalized JSON object '{schema.Name}' exceeds the {MaximumDocumentBytes}-byte limit."
             );
         }
         using var document = JsonDocument.Parse(
-            buffer.WrittenMemory,
+            objectWriter.WrittenMemory,
             new JsonDocumentOptions
             {
                 MaxDepth = MaximumDepth,
@@ -206,62 +196,8 @@ public static partial class FerruleJson
             budget.OutputMatcher(),
             depth
         );
-        document.RootElement.WriteTo(writer);
+        writer.WriteJsonElement(document.RootElement, preserveNumbers: true);
     }
 
     private sealed record JsonDependentSchema(string Trigger, JsonSchemaPredicate Predicate);
-
-    private sealed class BoundedJsonBufferWriter : IBufferWriter<byte>
-    {
-        private readonly ArrayBufferWriter<byte> _buffer = new(256);
-        private readonly int _maximumBytes;
-        private readonly string _label;
-
-        public BoundedJsonBufferWriter(int maximumBytes, string label)
-        {
-            _maximumBytes = maximumBytes;
-            _label = label;
-        }
-
-        public ReadOnlyMemory<byte> WrittenMemory => _buffer.WrittenMemory;
-
-        public ReadOnlySpan<byte> WrittenSpan => _buffer.WrittenSpan;
-
-        public void Advance(int count)
-        {
-            if (count < 0 || count > _maximumBytes - _buffer.WrittenCount)
-            {
-                throw Boundary($"{_label} exceeds the {_maximumBytes}-byte limit.");
-            }
-            _buffer.Advance(count);
-        }
-
-        public Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            var requested = RequestedCapacity(sizeHint);
-            var memory = _buffer.GetMemory(requested);
-            return memory[..Math.Min(memory.Length, _maximumBytes - _buffer.WrittenCount)];
-        }
-
-        public Span<byte> GetSpan(int sizeHint = 0)
-        {
-            var requested = RequestedCapacity(sizeHint);
-            var span = _buffer.GetSpan(requested);
-            return span[..Math.Min(span.Length, _maximumBytes - _buffer.WrittenCount)];
-        }
-
-        private int RequestedCapacity(int sizeHint)
-        {
-            if (sizeHint < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(sizeHint));
-            }
-            var requested = Math.Max(1, sizeHint);
-            if (requested > _maximumBytes - _buffer.WrittenCount)
-            {
-                throw Boundary($"{_label} exceeds the {_maximumBytes}-byte limit.");
-            }
-            return requested;
-        }
-    }
 }
