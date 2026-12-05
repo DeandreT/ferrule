@@ -260,4 +260,62 @@ mod tests {
             assert_eq!(filtered(&text), (false, false), "{text}");
         }
     }
+
+    #[test]
+    fn filter_pin_signature_admits_one_unkeyed_unused_output_and_refuses_malformed() {
+        let valid_pins = |text: &str| {
+            let document = roxmltree::Document::parse(text).unwrap();
+            read(&document.root_element()).raw_filtered_count_pins_valid
+        };
+        let base = r#"<component name="filter" library="core" kind="3"><sources><datapoint pos="0" key="10"/><datapoint pos="1" key="11"/></sources><targets><datapoint pos="0" key="12"/><datapoint pos="1" key="13"/></targets></component>"#;
+        for text in [
+            base.to_string(),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="1"/>"#,
+            ),
+            base.replace(r#"<datapoint pos="1" key="13"/>"#, r#"<datapoint/>"#),
+            base.replace(
+                r#"<datapoint pos="0" key="12"/>"#,
+                r#"<datapoint pos="0"/>"#,
+            ),
+            base.replace(r#"<datapoint pos="0" key="12"/>"#, r#"<datapoint/>"#),
+            base.replace(r#"<datapoint pos="1" key="13"/>"#, ""),
+        ] {
+            assert!(valid_pins(&text), "should admit: {text}");
+        }
+        for text in [
+            base.replace(
+                r#"<datapoint pos="0" key="12"/><datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="0"/><datapoint pos="1"/>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="1" extra="1"/>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="0"/>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="2"/>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="1"><x/></datapoint>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="1" key="10"/>"#,
+            ),
+            base.replace(
+                r#"<datapoint pos="1" key="13"/>"#,
+                r#"<datapoint pos="1" key="12"/>"#,
+            ),
+            base.replace("</targets>", r#"<datapoint pos="2"/></targets>"#),
+        ] {
+            assert!(!valid_pins(&text), "should refuse: {text}");
+        }
+    }
 }
