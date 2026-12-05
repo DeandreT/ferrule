@@ -856,7 +856,7 @@ fn json_parser_context_and_constructed_variable_distinct_counts_preserve_semanti
 }
 
 #[test]
-fn ambiguous_self_join_and_nullable_json_distinct_counts_refuse_before_publication() {
+fn ambiguous_self_join_and_non_string_json_distinct_counts_refuse_before_publication() {
     let dir = TempDir::new("refusal_cases");
     dir.write(
         "nullable.schema.json",
@@ -868,7 +868,8 @@ fn ambiguous_self_join_and_nullable_json_distinct_counts_refuse_before_publicati
       "items": {
         "type": "object",
         "properties": {
-          "code": { "type": ["string", "null"] }
+          "code": { "type": ["string", "null"] },
+          "rank": { "type": ["integer", "null"] }
         },
         "required": ["code"]
       }
@@ -890,9 +891,9 @@ fn ambiguous_self_join_and_nullable_json_distinct_counts_refuse_before_publicati
 </xs:schema>"#,
     );
 
-    // 1. Nullable JSON string fed to distinct-values Count must refuse.
-    let nullable_mfd = dir.write(
-        "nullable-distinct.mfd",
+    // 1. Non-string JSON scalar fed to distinct-values Count must refuse.
+    let non_string_mfd = dir.write(
+        "non-string-distinct.mfd",
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <mapping version="26">
   <component name="defaultmap" uid="1">
@@ -909,7 +910,7 @@ fn ambiguous_self_join_and_nullable_json_distinct_counts_refuse_before_publicati
                         <entry name="array">
                           <entry name="item" type="json-item">
                             <entry name="object" outkey="11">
-                              <entry name="code" type="json-property"><entry name="string" outkey="12"/></entry>
+                              <entry name="rank" type="json-property"><entry name="number" outkey="12"/></entry>
                             </entry>
                           </entry>
                         </entry>
@@ -958,7 +959,7 @@ fn ambiguous_self_join_and_nullable_json_distinct_counts_refuse_before_publicati
   </component>
 </mapping>"#,
     );
-    assert!(import_strict(&nullable_mfd).is_err());
+    assert!(import_strict(&non_string_mfd).is_err());
 
     // 2. Same-source non-enclosing context (self-join) on filtered Count must refuse.
     let self_join_mfd = dir.write(
