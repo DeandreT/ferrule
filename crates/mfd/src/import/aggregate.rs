@@ -242,6 +242,19 @@ impl GraphBuilder<'_> {
         {
             return Ok(AggregateRoute::Existing(Some(node)));
         }
+        if op == AggregateOp::Count
+            && (self.owns_filtered_count_index(idx)
+                || self.source_abs_path(sequence_feed).is_none())
+            && let Some(node) = self.plain_structured_count(
+                idx,
+                active_anchor,
+                sequence_feed,
+                input_count,
+                arg_feed,
+            )
+        {
+            return Ok(AggregateRoute::Existing(Some(node)));
+        }
         if op == AggregateOp::Count && self.owns_filtered_count_index(idx) {
             return Ok(AggregateRoute::PhysicalCount);
         }
@@ -381,7 +394,9 @@ impl GraphBuilder<'_> {
                 let ctx = self.validate_json_count_context(idx, &source_path)?;
                 if let Some(json_count::CountContext::OtherSource(outer)) = &ctx
                     && let Some(anchor) = active_anchor
-                    && !anchor.starts_with(&self.context_path(outer))
+                    && self
+                        .repeating_context_path(outer)
+                        .is_none_or(|outer_anchor| !anchor.starts_with(&outer_anchor))
                 {
                     return Err(
                         "Count context from another source is not an active enclosing owner".into(),
