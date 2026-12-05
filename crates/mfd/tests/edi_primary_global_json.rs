@@ -440,3 +440,39 @@ fn unsupported_primary_and_raw_parser_controls_preserve_complete_refusals() {
         }
     }
 }
+
+#[test]
+fn default_open_json_target_object_admits_required_and_optional_parser_object_presence() {
+    for (fixture_name, cases_name, design) in [
+        ("required-edi-root.mfd", "cases.json", "root"),
+        (
+            "optional-edi-root.mfd",
+            "optional-root-cases.json",
+            "optional-root",
+        ),
+    ] {
+        let original = std::fs::read_to_string(fixture(fixture_name)).unwrap();
+        let temp = TemporaryFixture::new(&original);
+        std::fs::write(
+            temp.0.join("root-target.schema.json"),
+            r#"{"title":"Report","type":"object","properties":{"Label":{"type":["string","null"]}}}"#,
+        )
+        .unwrap();
+        let imported = temp.import();
+        assert!(
+            imported.warnings.is_empty(),
+            "{fixture_name}: {:?}",
+            imported.warnings
+        );
+        assert!(imported.project.target.dynamic_fields().is_some());
+        assert!(engine::validate(&imported.project).is_empty());
+        assert!(codegen::lower(&imported.project).is_ok());
+
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(fixture(cases_name)).unwrap()).unwrap();
+        for case in cases.iter().filter(|case| case["design"] == design) {
+            let source = typed(&case["primary_typed_value"], &imported.project.source);
+            verify(&imported.project, &source, case);
+        }
+    }
+}

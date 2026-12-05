@@ -1,4 +1,4 @@
-use ir::Value;
+use ir::{SchemaKind, SchemaNode, Value};
 use mapping::{
     AggregateOp, EdiBoundaryKind, IterationOutput, Node, ScopeConstruction, ScopeIteration,
     SortFilterOrder,
@@ -26,12 +26,12 @@ pub(super) fn install(
             && !target.is_variable
             && !target.is_pass_through
             && target.compute_when_key.is_none()
+            && target.dynamic_json.is_none()
             && (!path.is_empty()
                 || builder.sources.first().is_some_and(|source| {
                     builder.sources.len() == 1 && primary_root_source(source)
                 }))
-            && schema_node_at(&target.schema, path)
-                .is_some_and(super::json_parser::ordinary_object)
+            && schema_node_at(&target.schema, path).is_some_and(ordinary_target_object)
             && !copy_all
             && target.unambiguous_declared_input(*input)
             && !target.ambiguous_input_affects(*input, path)
@@ -129,6 +129,16 @@ pub(super) fn install(
     skipped
 }
 
+fn ordinary_target_object(node: &SchemaNode) -> bool {
+    // Omitted `additionalProperties` makes a JSON Schema object default-open
+    // (`dynamic_fields` is `Some`), even when the mapping binds only static fields.
+    matches!(node.kind, SchemaKind::Group { .. })
+        && !node.repeating
+        && !node.json_array_wrapper
+        && !node.json_any
+        && node.alternatives().is_empty()
+}
+
 fn primary_root_source(source: &SchemaComponent) -> bool {
     (source.format == ComponentFormat::Json
         && source.options.json_document
@@ -149,7 +159,6 @@ fn primary_root_source(source: &SchemaComponent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ir::SchemaNode;
     use mapping::{EdiConfigDependency, FormatOptions};
 
     fn source() -> SchemaComponent {

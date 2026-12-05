@@ -54,13 +54,8 @@
   },
   "inventory-json-to-846-distinct-count": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "has an unresolvable sequence input"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   },
@@ -120,13 +115,8 @@
   },
   "x12-856-to-consignment-json": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "filtered source into non-repeating JSON object `notices/consignment` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   },
@@ -140,10 +130,6 @@
       {
         "kind": "import_warning",
         "contains": "connected FileInstance input port"
-      },
-      {
-        "kind": "import_warning",
-        "contains": "filtered source into non-repeating JSON object `orders/deliverTo` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
       }
     ],
     "rust": "ok",
@@ -158,25 +144,15 @@
   },
   "x12-940-to-order-json": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "filtered source into non-repeating JSON object `orders/deliverTo` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   },
   "x12-943-to-intake-json": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "filtered source into non-repeating JSON object `receipts/origin` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   }
