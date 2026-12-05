@@ -51,6 +51,8 @@ pub(crate) use recursive::collect_from_root as collect_recursive_root;
 pub use resolve::{InstanceKind, SourcePathError, clone_scalar, resolve_scalar};
 pub use resolve::{OwnedSourceError, OwnedSourceIdentity};
 
+use std::sync::{Arc, OnceLock};
+
 use crate::{DynamicSourceLoader, ExecutionContext, Instance, RuntimeError, RuntimeValue, Value};
 
 /// One borrowed, statically declared secondary input.
@@ -106,9 +108,106 @@ pub struct ScopeContext<'a> {
 struct ScopeFrame<'a> {
     instance: &'a Instance,
     collection: Option<CollectionIdentity>,
+    extras: Option<Box<FrameExtras<'a>>>,
+}
+
+#[derive(Clone, Default)]
+struct FrameExtras<'a> {
     document_path: Option<&'a str>,
     join: Option<u64>,
     join_position: Option<(u64, usize)>,
+}
+
+impl<'a> ScopeFrame<'a> {
+    fn plain(instance: &'a Instance) -> Self {
+        Self {
+            instance,
+            collection: None,
+            extras: None,
+        }
+    }
+
+    fn document_path(&self) -> Option<&'a str> {
+        self.extras.as_deref().and_then(|e| e.document_path)
+    }
+
+    fn join(&self) -> Option<u64> {
+        self.extras.as_deref().and_then(|e| e.join)
+    }
+
+    fn join_position(&self) -> Option<(u64, usize)> {
+        self.extras.as_deref().and_then(|e| e.join_position)
+    }
+
+    fn join_position_mut(&mut self) -> Option<&mut (u64, usize)> {
+        self.extras
+            .as_deref_mut()
+            .and_then(|e| e.join_position.as_mut())
+    }
+
+    fn set_document_path(&mut self, document_path: Option<&'a str>) {
+        if let Some(path) = document_path {
+            self.extras
+                .get_or_insert_with(Default::default)
+                .document_path = Some(path);
+        } else if let Some(extras) = self.extras.as_deref_mut() {
+            extras.document_path = None;
+        }
+    }
+
+    fn set_join(&mut self, join: Option<u64>) {
+        if join.is_some() {
+            self.extras.get_or_insert_with(Default::default).join = join;
+        } else if let Some(extras) = self.extras.as_deref_mut() {
+            extras.join = None;
+        }
+    }
+
+    fn set_join_position(&mut self, join_position: Option<(u64, usize)>) {
+        if join_position.is_some() {
+            self.extras
+                .get_or_insert_with(Default::default)
+                .join_position = join_position;
+        } else if let Some(extras) = self.extras.as_deref_mut() {
+            extras.join_position = None;
+        }
+    }
+
+    fn reborrow<'b>(&self) -> ScopeFrame<'b>
+    where
+        'a: 'b,
+    {
+        ScopeFrame {
+            instance: self.instance,
+            collection: self.collection.clone(),
+            extras: self.extras.as_deref().map(|e| {
+                Box::new(FrameExtras {
+                    document_path: e.document_path,
+                    join: e.join,
+                    join_position: e.join_position,
+                })
+            }),
+        }
+    }
+}
+
+pub(super) fn empty_collection_path() -> Arc<[String]> {
+    static EMPTY: OnceLock<Arc<[String]>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from(Vec::<String>::new())))
+}
+
+pub(super) fn shared_path_from_strs(segments: &[&str]) -> Arc<[String]> {
+    if segments.is_empty() {
+        return empty_collection_path();
+    }
+    segments.iter().map(|s| (*s).to_string()).collect()
+}
+
+pub(super) fn shared_path_from_strings(segments: &[String]) -> Arc<[String]> {
+    if segments.is_empty() {
+        return empty_collection_path();
+    }
+    Arc::from(segments)
 }
 
 #[derive(Clone)]
@@ -119,15 +218,15 @@ enum CollectionIdentity {
         index: usize,
     },
     Repeated {
-        path: Vec<String>,
+        path: Arc<[String]>,
         index: usize,
     },
     Document {
-        path: Vec<String>,
+        path: Arc<[String]>,
         index: usize,
     },
     Grouped {
-        path: Vec<String>,
+        path: Arc<[String]>,
         index: usize,
     },
 }
@@ -182,13 +281,7 @@ impl<'a> ScopeContext<'a> {
             invocation_counters: None,
             json_projections: Default::default(),
             primary_source: source,
-            frames: vec![ScopeFrame {
-                instance: source,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            }],
+            frames: vec![ScopeFrame::plain(source)],
             named_inputs: &[],
             execution: None,
             dynamic_source_loader: None,
@@ -203,13 +296,7 @@ impl<'a> ScopeContext<'a> {
             invocation_counters: None,
             json_projections: Default::default(),
             primary_source: source,
-            frames: vec![ScopeFrame {
-                instance: source,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            }],
+            frames: vec![ScopeFrame::plain(source)],
             named_inputs: inputs,
             execution: None,
             dynamic_source_loader: None,
@@ -225,13 +312,7 @@ impl<'a> ScopeContext<'a> {
             invocation_counters: crate::invocation_counter::new_state(*execution),
             json_projections: Default::default(),
             primary_source: source,
-            frames: vec![ScopeFrame {
-                instance: source,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            }],
+            frames: vec![ScopeFrame::plain(source)],
             named_inputs: &[],
             execution: Some(*execution),
             dynamic_source_loader: None,
@@ -249,13 +330,7 @@ impl<'a> ScopeContext<'a> {
             invocation_counters: crate::invocation_counter::new_state(*execution),
             json_projections: Default::default(),
             primary_source: source,
-            frames: vec![ScopeFrame {
-                instance: source,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            }],
+            frames: vec![ScopeFrame::plain(source)],
             named_inputs: inputs,
             execution: Some(*execution),
             dynamic_source_loader: None,
@@ -350,7 +425,7 @@ impl<'a> ScopeContext<'a> {
         self.frames
             .iter()
             .rev()
-            .find_map(|frame| frame.document_path)
+            .find_map(ScopeFrame::document_path)
             .or_else(|| {
                 self.frames.iter().rev().find_map(|frame| {
                     frame
@@ -490,7 +565,7 @@ impl<'a> ScopeContext<'a> {
             .frames
             .iter_mut()
             .rev()
-            .find_map(|frame| frame.join_position.as_mut())
+            .find_map(ScopeFrame::join_position_mut)
         {
             *position = compact_index.max(1);
             return compact;
@@ -515,23 +590,15 @@ impl<'a> ScopeContext<'a> {
     where
         'a: 'b,
     {
+        let empty_path = empty_collection_path();
         items.items.iter().enumerate().map(move |(index, item)| {
-            let mut frames = self
-                .frames
-                .iter()
-                .map(|frame| ScopeFrame {
-                    instance: frame.instance,
-                    collection: frame.collection.clone(),
-                    document_path: frame.document_path,
-                    join: frame.join,
-                    join_position: frame.join_position,
-                })
-                .collect::<Vec<_>>();
+            let mut frames = Vec::with_capacity(self.frames.len() + 1);
+            frames.extend(self.frames.iter().map(ScopeFrame::reborrow));
             frames.push(collection_frame(
                 item,
                 items.owner.map_or_else(
                     || CollectionIdentity::Repeated {
-                        path: Vec::new(),
+                        path: Arc::clone(&empty_path),
                         index: index + 1,
                     },
                     |item| CollectionIdentity::Generated {
@@ -576,24 +643,12 @@ impl<'a> ScopeContext<'a> {
     where
         'a: 'b,
     {
-        let mut frames = self
-            .frames
-            .iter()
-            .map(|frame| ScopeFrame {
-                instance: frame.instance,
-                collection: frame.collection.clone(),
-                document_path: frame.document_path,
-                join: frame.join,
-                join_position: frame.join_position,
-            })
-            .collect::<Vec<_>>();
+        let mut frames = Vec::with_capacity(self.frames.len() + 1);
+        frames.extend(self.frames.iter().map(ScopeFrame::reborrow));
         frames.push(collection_frame(
             value,
             CollectionIdentity::Repeated {
-                path: collection
-                    .iter()
-                    .map(|segment| (*segment).to_string())
-                    .collect(),
+                path: shared_path_from_strs(collection),
                 index,
             },
         ));
@@ -618,21 +673,12 @@ impl<'a> ScopeContext<'a> {
     where
         'a: 'b,
     {
-        let mut frames = self
-            .frames
-            .iter()
-            .map(|frame| ScopeFrame {
-                instance: frame.instance,
-                collection: frame.collection.clone(),
-                document_path: frame.document_path,
-                join: frame.join,
-                join_position: frame.join_position,
-            })
-            .collect::<Vec<_>>();
+        let mut frames = Vec::with_capacity(self.frames.len() + 1);
+        frames.extend(self.frames.iter().map(ScopeFrame::reborrow));
         frames.push(collection_frame(
             item,
             CollectionIdentity::Repeated {
-                path: vec![collection.to_string()],
+                path: Arc::from([collection.to_string()]),
                 index,
             },
         ));
@@ -660,9 +706,7 @@ fn collection_frame<'a>(instance: &'a Instance, collection: CollectionIdentity) 
     ScopeFrame {
         instance,
         collection: Some(collection),
-        document_path: None,
-        join: None,
-        join_position: None,
+        extras: None,
     }
 }
 
@@ -674,9 +718,11 @@ fn document_frame<'a>(
     ScopeFrame {
         instance,
         collection: Some(collection),
-        document_path: Some(source_path),
-        join: None,
-        join_position: None,
+        extras: Some(Box::new(FrameExtras {
+            document_path: Some(source_path),
+            join: None,
+            join_position: None,
+        })),
     }
 }
 

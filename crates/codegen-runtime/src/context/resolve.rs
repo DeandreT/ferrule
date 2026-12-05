@@ -152,8 +152,6 @@ impl ScopeContext<'_> {
     /// authoritative: its absent optional group is an error rather than a
     /// fallback to another item's group through an outer frame.
     pub fn resolve_instance(&self, path: &[&str]) -> Result<&Instance, SourcePathError> {
-        let mut first_error = None;
-
         for frame in self.frames.iter().rev() {
             let Some(collection) = &frame.collection else {
                 continue;
@@ -171,27 +169,31 @@ impl ScopeContext<'_> {
             );
         }
 
+        let mut first_failure: Option<(&Instance, &[&str], usize)> = None;
         for frame in self.frames.iter().rev() {
-            match resolve_instance_in(frame.instance, path, &[], path, 0) {
-                Ok(instance) => return Ok(instance),
-                Err(error) => first_error.get_or_insert(error),
-            };
+            if let Some(instance) = probe_instance_in(frame.instance, path) {
+                return Ok(instance);
+            }
+            first_failure.get_or_insert((frame.instance, path, 0));
         }
 
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_instance_in(input, rest, &[], path, 1) {
-                Ok(instance) => return Ok(instance),
-                Err(error) => first_error.get_or_insert(error),
-            };
+            if let Some(instance) = probe_instance_in(input, rest) {
+                return Ok(instance);
+            }
+            first_failure.get_or_insert((input, rest, 1));
         }
 
-        Err(
-            first_error.unwrap_or_else(|| SourcePathError::MissingInstance {
+        match first_failure {
+            Some((source, suffix, offset)) => {
+                resolve_instance_in(source, suffix, &[], path, offset)
+            }
+            None => Err(SourcePathError::MissingInstance {
                 path: owned_path(path),
             }),
-        )
+        }
     }
 
     /// Resolves a complete structured source only within one active frame.
@@ -234,7 +236,7 @@ impl ScopeContext<'_> {
     /// repetition resolves to `Null` immediately and therefore shadows an
     /// outer field with the same path.
     pub fn resolve_scalar(&self, path: &[&str]) -> Result<Value, SourcePathError> {
-        let mut first_error = None;
+        let mut first_failure: Option<(&Instance, &[&str], usize)> = None;
 
         for frame in self.frames.iter().rev() {
             let Some(collection) = &frame.collection else {
@@ -244,40 +246,36 @@ impl ScopeContext<'_> {
             if prefix.is_empty() || !has_prefix(path, prefix) {
                 continue;
             }
-            match resolve_scalar_in(
-                frame.instance,
-                &path[prefix.len()..],
-                &[],
-                path,
-                prefix.len(),
-            ) {
-                Ok(value) => return Ok(value),
-                Err(error) => first_error.get_or_insert(error),
-            };
+            let suffix = &path[prefix.len()..];
+            if let Ok(value) = probe_scalar_in(frame.instance, suffix) {
+                return Ok(value);
+            }
+            first_failure.get_or_insert((frame.instance, suffix, prefix.len()));
         }
 
         for frame in self.frames.iter().rev() {
-            match resolve_scalar_in(frame.instance, path, &[], path, 0) {
-                Ok(value) => return Ok(value),
-                Err(error) => first_error.get_or_insert(error),
-            };
+            if let Ok(value) = probe_scalar_in(frame.instance, path) {
+                return Ok(value);
+            }
+            first_failure.get_or_insert((frame.instance, path, 0));
         }
 
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_scalar_in(input, rest, &[], path, 1) {
-                Ok(value) => return Ok(value),
-                Err(error) => first_error.get_or_insert(error),
-            };
+            if let Ok(value) = probe_scalar_in(input, rest) {
+                return Ok(value);
+            }
+            first_failure.get_or_insert((input, rest, 1));
         }
 
-        Err(
-            first_error.unwrap_or_else(|| SourcePathError::ExpectedScalar {
+        match first_failure {
+            Some((source, suffix, offset)) => resolve_scalar_in(source, suffix, &[], path, offset),
+            None => Err(SourcePathError::ExpectedScalar {
                 path: owned_path(path),
                 found: InstanceKind::Group,
             }),
-        )
+        }
     }
 
     /// Reads a statically validated SourceField expression. An absolute path
@@ -303,18 +301,16 @@ impl ScopeContext<'_> {
         let mut first_owner = None;
         let mut first_absence = None;
         for frame in self.frames.iter().rev() {
-            match resolve_scalar_in(frame.instance, path, &[], path, 0) {
+            match probe_scalar_in(frame.instance, path) {
                 Ok(value) => return Ok(value),
-                Err(error) => {
+                Err(missing_field) => {
                     let owns_path = path.is_empty()
                         || first_repeated(frame.instance)
                             .is_some_and(|instance| instance.field(path[0]).is_some());
                     if owns_path && first_owner.is_none() {
                         first_owner = Some((frame.instance, path, 0));
                     }
-                    if matches!(error, SourcePathError::MissingField { .. })
-                        && first_absence.is_none()
-                    {
+                    if missing_field && first_absence.is_none() {
                         first_absence = Some((frame.instance, path, 0));
                     }
                 }
@@ -323,7 +319,7 @@ impl ScopeContext<'_> {
         if let Some((name, rest)) = path.split_first()
             && let Some(input) = self.named_input(name)
         {
-            match resolve_scalar_in(input, rest, &[], path, 1) {
+            match probe_scalar_in(input, rest) {
                 Ok(value) => return Ok(value),
                 Err(_) if first_owner.is_none() => first_owner = Some((input, rest, 1)),
                 Err(_) => {}
@@ -407,6 +403,39 @@ fn first_repeated(instance: &Instance) -> Option<&Instance> {
         Instance::Repeated(items) => items.first(),
         _ => Some(instance),
     }
+}
+
+/// Allocation-free scalar probe. `Err(true)` means a missing named field on a
+/// group or document set; `Err(false)` means a structural/traversal mismatch.
+fn probe_scalar_in(source: &Instance, path: &[&str]) -> Result<Value, bool> {
+    let mut current = source;
+    for field_name in path {
+        let Some(next) = first_repeated(current) else {
+            return Ok(Value::Null);
+        };
+        current = next;
+        let Some(next) = current.field(field_name) else {
+            return Err(matches!(
+                current,
+                Instance::Group(_) | Instance::DocumentSet(_)
+            ));
+        };
+        current = next;
+    }
+
+    let Some(current) = first_repeated(current) else {
+        return Ok(Value::Null);
+    };
+    current.as_scalar().cloned().ok_or(false)
+}
+
+fn probe_instance_in<'a>(source: &'a Instance, path: &[&str]) -> Option<&'a Instance> {
+    let mut current = source;
+    for field_name in path {
+        current = first_repeated(current)?;
+        current = current.field(field_name)?;
+    }
+    first_repeated(current)
 }
 
 fn combined_owned_path(prefix: &[&str], path: &[&str]) -> Vec<String> {

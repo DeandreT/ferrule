@@ -32,6 +32,7 @@ mod property_names;
 mod required_property_precedence;
 #[cfg(test)]
 mod scalar_item_nullability;
+mod stream;
 #[cfg(test)]
 mod string_int_range;
 pub(crate) mod text;
@@ -191,7 +192,7 @@ pub fn serialize_json_compact_bytes(
     schema: &str,
     instance: &Instance,
 ) -> Result<Vec<u8>, JsonBoundaryError> {
-    serialize_json_compact(schema, instance).map(String::into_bytes)
+    prepared::shared(schema)?.serialize_json_compact_bytes(instance)
 }
 
 fn parse_schema(schema: &str) -> Result<SchemaNode, JsonBoundaryError> {

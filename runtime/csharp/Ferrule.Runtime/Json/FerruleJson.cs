@@ -70,7 +70,8 @@ public static partial class FerruleJson
             throw Boundary("JSON input is not UTF-8.");
         }
 
-        if (!embedded || !PreparedEmbeddedSchemas.TryGetValue(schemaJson, out var schema))
+        var preparedTable = embedded ? PreparedEmbeddedSchemas : PreparedPlainSchemas;
+        if (!preparedTable.TryGetValue(schemaJson, out var schema))
         {
             RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
             schema = PreparedSchema(schemaJson, embedded);
@@ -88,6 +89,13 @@ public static partial class FerruleJson
 #if FERRULE_JSON_PROJECTION_INSTRUMENTATION
             Interlocked.Increment(ref _documentDomDecodeAttempts);
 #endif
+            if (
+                GetFastReadPlan(schema) is { } fastPlan
+                && fastPlan.TryRead(utf8.Span, out var fastInstance)
+            )
+            {
+                return fastInstance;
+            }
             using var parsed = JsonDocument.Parse(
                 utf8,
                 new JsonDocumentOptions
@@ -180,18 +188,49 @@ public static partial class FerruleJson
     {
         ArgumentNullException.ThrowIfNull(schemaJson);
         ArgumentNullException.ThrowIfNull(document);
+        var preparedTable =
+            embedded ? PreparedEmbeddedSchemas
+            : enforceHostLimits ? PreparedPlainSchemas
+            : PreparedFunctionSchemas;
+        if (!preparedTable.TryGetValue(schemaJson, out var schema))
+        {
+            if (enforceHostLimits)
+            {
+                RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
+            }
+            schema = PreparedSchema(schemaJson, embedded, enforceHostLimits);
+        }
         if (enforceHostLimits)
         {
-            RequireUtf8Limit(schemaJson, MaximumSchemaBytes, "embedded JSON schema");
             RequireUtf8Limit(document, MaximumDocumentBytes, "JSON input");
         }
-        var schema = PreparedSchema(schemaJson, embedded);
         try
         {
             var input = document.Length > 0 && document[0] == '\uFEFF' ? document[1..] : document;
 #if FERRULE_JSON_PROJECTION_INSTRUMENTATION
             Interlocked.Increment(ref _documentDomDecodeAttempts);
 #endif
+            if (input.Length <= 4_000_000 && GetFastReadPlan(schema) is { } fastPlan)
+            {
+                var maxUtf8 = Encoding.UTF8.GetMaxByteCount(input.Length);
+                var rented = ArrayPool<byte>.Shared.Rent(maxUtf8);
+                try
+                {
+                    var written = StrictUtf8.GetBytes(input, rented);
+                    if (fastPlan.TryRead(rented.AsSpan(0, written), out var fastInstance))
+                    {
+                        return fastInstance;
+                    }
+                }
+                catch (EncoderFallbackException)
+                {
+                    // Fall through to JsonDocument/ValidateInputJsonScalars for identical errors.
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
             using var parsed = JsonDocument.Parse(
                 input,
                 new JsonDocumentOptions
@@ -1793,7 +1832,7 @@ public static partial class FerruleJson
         budget.Visit(depth);
         if (schema.NullLayers.Whole && element.ValueKind == JsonValueKind.Null)
         {
-            return new FerruleScalar(FerruleValue.JsonNull);
+            return FerruleScalar.JsonNull;
         }
 
         if (schema.Repeating)
@@ -1864,7 +1903,7 @@ public static partial class FerruleJson
 
         if (schema.NullLayers.Single && element.ValueKind == JsonValueKind.Null)
         {
-            return new FerruleScalar(FerruleValue.JsonNull);
+            return FerruleScalar.JsonNull;
         }
 
         if (schema.JsonTuple is { } tuple)
@@ -1874,7 +1913,7 @@ public static partial class FerruleJson
 
         if (schema.IsScalar)
         {
-            return new FerruleScalar(ReadScalar(schema, element, budget));
+            return FerruleScalar.FromValue(ReadScalar(schema, element, budget));
         }
 
         RequireKind(element, JsonValueKind.Object, schema.Name, "object");
@@ -1893,7 +1932,7 @@ public static partial class FerruleJson
             for (var index = 0; index < properties.Count; index++)
             {
                 var property = properties[index];
-                var child = schema.Child(property.Name) ?? dynamic;
+                var child = FindChild(schema, property.Name) ?? dynamic;
                 fields.Add(
                     new FerruleField(
                         property.Name,
@@ -2060,17 +2099,15 @@ public static partial class FerruleJson
         // absent, not an empty container.
         if (schema.NullLayers.Whole || IsSingleTupleFrame(schema))
         {
-            return new FerruleScalar(FerruleValue.Null);
+            return FerruleScalar.Null;
         }
 
         if (schema.Repeating)
         {
-            return new FerruleRepeated(Array.Empty<FerruleInstance>());
+            return FerruleRepeated.Empty;
         }
 
-        return schema.IsScalar
-            ? new FerruleScalar(FerruleValue.Null)
-            : new FerruleGroup(Array.Empty<FerruleField>());
+        return schema.IsScalar ? FerruleScalar.Null : FerruleGroup.Empty;
     }
 
     private static void WriteNode(
@@ -3381,13 +3418,15 @@ public static partial class FerruleJson
     private static bool TryExactDouble(long value, out double output)
     {
         output = value;
-        return new BigInteger(output) == new BigInteger(value);
+        return output >= (double)long.MinValue
+            && output < -(double)long.MinValue
+            && (long)output == value;
     }
 
     private static bool TryExactDouble(ulong value, out double output)
     {
         output = value;
-        return new BigInteger(output) == new BigInteger(value);
+        return output < 18446744073709551616.0 && (ulong)output == value;
     }
 
     private static bool TryOutputBoolean(FerruleValue value, out bool output)
@@ -3540,6 +3579,23 @@ public static partial class FerruleJson
         }
         property = default!;
         return false;
+    }
+
+    private static JsonSchemaNode? FindChild(JsonSchemaNode schema, string name)
+    {
+        var children = schema.Children;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            if (
+                ReferenceEquals(child.Name, name)
+                || string.Equals(child.Name, name, StringComparison.Ordinal)
+            )
+            {
+                return child;
+            }
+        }
+        return null;
     }
 
     private static string[] RequiredStrings(JsonElement element, string name)

@@ -91,17 +91,18 @@ public static class FerruleSequences
             );
         }
 
-        var values = new List<FerruleValue>();
+        var values = new FerruleValue[(int)requested];
+        var itemIndex = 0;
         var start = 0;
         while (true)
         {
             var next = text.IndexOf(separator, start, StringComparison.Ordinal);
             if (next < 0)
             {
-                values.Add(FerruleValue.FromString(text[start..]));
+                values[itemIndex] = FerruleValue.FromString(text[start..]);
                 break;
             }
-            values.Add(FerruleValue.FromString(text[start..next]));
+            values[itemIndex++] = FerruleValue.FromString(text[start..next]);
             start = next + separator.Length;
         }
         return new ReadOnlyCollection<FerruleValue>(values);
@@ -141,19 +142,22 @@ public static class FerruleSequences
             );
         }
 
-        var runes = text.EnumerateRunes().ToArray();
         var size = chunkLength.Value > int.MaxValue ? int.MaxValue : (int)chunkLength.Value;
-        var values = new List<FerruleValue>();
-        for (var start = 0; start < runes.Length; )
+        var values = new FerruleValue[(int)requested];
+        var itemIndex = 0;
+        var charStart = 0;
+        var chunkRunes = 0;
+        for (var pos = 0; pos < text.Length; )
         {
-            var count = Math.Min(size, runes.Length - start);
-            var builder = new StringBuilder();
-            for (var index = 0; index < count; index++)
+            var step = char.IsHighSurrogate(text[pos]) && pos + 1 < text.Length ? 2 : 1;
+            pos += step;
+            chunkRunes++;
+            if (chunkRunes == size || pos == text.Length)
             {
-                builder.Append(runes[start + index].ToString());
+                values[itemIndex++] = FerruleValue.FromString(text[charStart..pos]);
+                charStart = pos;
+                chunkRunes = 0;
             }
-            values.Add(FerruleValue.FromString(builder.ToString()));
-            start += count;
         }
         return new ReadOnlyCollection<FerruleValue>(values);
     }

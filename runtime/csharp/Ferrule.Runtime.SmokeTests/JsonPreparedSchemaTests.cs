@@ -160,6 +160,60 @@ internal static partial class Program
             Equal(accepted, expected.StartsWith("ok:", StringComparison.Ordinal));
             Equal(expected, PreparedOutcome(() => FerruleJson.Serialize(stringSchema, instance)));
         }
+
+        // Fast Utf8JsonReader path parity: duplicate keys, invalid-first duplicate
+        // key fallback, escaped property names, exact integer-to-double boundaries,
+        // and ExactDecimal Int128 multiplication.
+        const string fastSchema =
+            "{\"name\":\"Row\",\"kind\":{\"kind\":\"group\",\"required\":[\"id\"],\"children\":["
+            + "{\"name\":\"id\",\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}},"
+            + "{\"name\":\"count\",\"kind\":{\"kind\":\"scalar\",\"ty\":\"int\"}},"
+            + "{\"name\":\"amount\",\"kind\":{\"kind\":\"scalar\",\"ty\":\"float\"}},"
+            + "{\"name\":\"active\",\"kind\":{\"kind\":\"scalar\",\"ty\":\"bool\"}},"
+            + "{\"name\":\"note\",\"nullable\":true,\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}},"
+            + "{\"name\":\"tags\",\"repeating\":true,\"kind\":{\"kind\":\"scalar\",\"ty\":\"int\"}}]}}";
+        foreach (
+            var doc in new[]
+            {
+                "{\"id\":\"A1\",\"count\":5,\"amount\":12.5,\"active\":true,\"note\":null,\"tags\":[0,1,255,256]}",
+                "{\"id\":\"A2\",\"count\":1,\"count\":9,\"amount\":-9223372036854775808,\"active\":false,\"tags\":[]}",
+                "{\"id\":\"A3\",\"count\":\"bad\",\"count\":9,\"amount\":9007199254740992,\"active\":true,\"tags\":[]}",
+                "{\"\\u0069d\":\"A4\",\"count\":0,\"amount\":9223372036854775808,\"active\":true,\"note\":\"\"}",
+                "{\"id\":\"A5\",\"amount\":9007199254740993}",
+                "{\"id\":\"A6\",\"amount\":18446744073709551615}",
+                "{\"count\":1}",
+                "{\"id\":\"A7\",\"unknown\":1}",
+                "{\"id\":\"A8\",\"count\":1} trailing",
+            }
+        )
+        {
+            var utf8 = System.Text.Encoding.UTF8.GetBytes(doc);
+            var textOutcome = PreparedOutcome(() =>
+                Render(fastSchema, FerruleJson.Parse(fastSchema, doc))
+            );
+            var bytesOutcome = PreparedOutcome(() =>
+                Render(fastSchema, FerruleJson.ParseBytes(fastSchema, utf8))
+            );
+            Equal(textOutcome, bytesOutcome);
+        }
+
+        // ExactDecimal Int128 multiply & ASCII fast-path casing parity.
+        Equal(
+            FerruleValue.FromDouble(0.3),
+            FerruleFunctions.CallMultiply([FerruleValue.FromDouble(0.1), FerruleValue.FromInt64(3)])
+        );
+        Equal(
+            FerruleValue.FromString("SKU-0001"),
+            FerruleFunctions.CallUpper([FerruleValue.FromString("SKU-0001")])
+        );
+        Equal(
+            FerruleValue.FromString("SKU-0001"),
+            FerruleFunctions.CallUpper([FerruleValue.FromString("sku-0001")])
+        );
+        Equal(
+            FerruleValue.FromString("STRASSE"),
+            FerruleFunctions.CallUpper([FerruleValue.FromString("Straße")])
+        );
     }
 
     /// <summary>Renders a parse result through an independent unprepared copy of its schema.</summary>

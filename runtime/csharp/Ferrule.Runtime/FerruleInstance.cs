@@ -11,10 +11,43 @@ public abstract class FerruleInstance
 
 public sealed class FerruleScalar : FerruleInstance
 {
+    internal static readonly FerruleScalar Null = new(FerruleValue.Null);
+    internal static readonly FerruleScalar JsonNull = new(FerruleValue.JsonNull);
+    internal static readonly FerruleScalar True = new(FerruleValue.FromBoolean(true));
+    internal static readonly FerruleScalar False = new(FerruleValue.FromBoolean(false));
+    internal static readonly FerruleScalar EmptyString = new(FerruleValue.FromString(string.Empty));
+    private static readonly FerruleScalar[] SmallInt64Cache = CreateSmallInt64Cache();
+
+    private static FerruleScalar[] CreateSmallInt64Cache()
+    {
+        var cache = new FerruleScalar[256];
+        for (var i = 0; i < cache.Length; i++)
+        {
+            cache[i] = new FerruleScalar(FerruleValue.FromInt64(i));
+        }
+        return cache;
+    }
+
     public FerruleScalar(FerruleValue value)
     {
         Value = value;
     }
+
+    internal static FerruleScalar FromInt64(long value) =>
+        (ulong)value < (ulong)SmallInt64Cache.Length
+            ? SmallInt64Cache[value]
+            : new FerruleScalar(FerruleValue.FromInt64(value));
+
+    internal static FerruleScalar FromValue(FerruleValue value) =>
+        value.Kind switch
+        {
+            FerruleValueKind.Null => Null,
+            FerruleValueKind.JsonNull => JsonNull,
+            FerruleValueKind.Bool => value.BooleanValue ? True : False,
+            FerruleValueKind.Int64 => FromInt64(value.Int64Value),
+            FerruleValueKind.String when value.StringValue.Length == 0 => EmptyString,
+            _ => new FerruleScalar(value),
+        };
 
     public FerruleValue Value { get; }
 }
@@ -37,11 +70,20 @@ public sealed class FerruleField
 /// <summary>An insertion-ordered group whose public construction requires unique field names.</summary>
 public sealed class FerruleGroup : FerruleInstance
 {
-    private const int SmallGroupThreshold = 12;
+    private const int SmallGroupThreshold = 24;
 
-    private readonly IReadOnlyList<FerruleField> _fields;
+    internal static readonly FerruleGroup Empty = new(
+        ReadOnlyCollection<FerruleField>.Empty,
+        Array.Empty<FerruleField>(),
+        null,
+        false,
+        null,
+        null
+    );
+
+    private IReadOnlyList<FerruleField>? _fields;
     private readonly FerruleField[]? _array;
-    private readonly Dictionary<string, FerruleInstance>? _fieldsByName;
+    private Dictionary<string, FerruleInstance>? _fieldsByName;
     private readonly bool _schemaDeclarations;
     private readonly FerruleXmlTypeOrigin? _origin;
     private readonly FerruleSourceRowOrigin? _sourceOrigin;
@@ -57,7 +99,16 @@ public sealed class FerruleGroup : FerruleInstance
     internal static FerruleGroup FromOwnedFields(
         FerruleField[] fields,
         bool schemaDeclarations = false
-    ) => new(fields, schemaDeclarations, origin: null, sourceOrigin: null, takeOwnership: true);
+    ) =>
+        fields.Length == 0 && !schemaDeclarations
+            ? Empty
+            : new(
+                fields,
+                schemaDeclarations,
+                origin: null,
+                sourceOrigin: null,
+                takeOwnership: true
+            );
 
     internal FerruleGroup RebuildFields(IEnumerable<FerruleField> fields) =>
         new(fields, _schemaDeclarations);
@@ -91,7 +142,7 @@ public sealed class FerruleGroup : FerruleInstance
     }
 
     private FerruleGroup(
-        IReadOnlyList<FerruleField> fields,
+        IReadOnlyList<FerruleField>? fields,
         FerruleField[]? array,
         Dictionary<string, FerruleInstance>? fieldsByName,
         bool schemaDeclarations,
@@ -121,7 +172,7 @@ public sealed class FerruleGroup : FerruleInstance
         if (fields.Length == 0)
         {
             _fields = ReadOnlyCollection<FerruleField>.Empty;
-            _array = [];
+            _array = Array.Empty<FerruleField>();
             _fieldsByName = null;
             return;
         }
@@ -156,7 +207,7 @@ public sealed class FerruleGroup : FerruleInstance
             if (sourceArray.Length == 0)
             {
                 _fields = ReadOnlyCollection<FerruleField>.Empty;
-                _array = [];
+                _array = Array.Empty<FerruleField>();
                 _fieldsByName = null;
                 return;
             }
@@ -168,7 +219,7 @@ public sealed class FerruleGroup : FerruleInstance
             if (sourceList.Count == 0)
             {
                 _fields = ReadOnlyCollection<FerruleField>.Empty;
-                _array = [];
+                _array = Array.Empty<FerruleField>();
                 _fieldsByName = null;
                 return;
             }
@@ -180,7 +231,7 @@ public sealed class FerruleGroup : FerruleInstance
             if (sourceReadOnly.Count == 0)
             {
                 _fields = ReadOnlyCollection<FerruleField>.Empty;
-                _array = [];
+                _array = Array.Empty<FerruleField>();
                 _fieldsByName = null;
                 return;
             }
@@ -197,7 +248,7 @@ public sealed class FerruleGroup : FerruleInstance
             if (ordered.Count == 0)
             {
                 _fields = ReadOnlyCollection<FerruleField>.Empty;
-                _array = [];
+                _array = Array.Empty<FerruleField>();
                 _fieldsByName = null;
                 return;
             }
@@ -216,33 +267,47 @@ public sealed class FerruleGroup : FerruleInstance
     private static void InitializeFromOwnedArray(
         FerruleField[] owned,
         bool schemaDeclarations,
-        out IReadOnlyList<FerruleField> fields,
+        out IReadOnlyList<FerruleField>? fields,
         out FerruleField[]? array,
         out Dictionary<string, FerruleInstance>? fieldsByName
     )
     {
+        if (schemaDeclarations)
+        {
+            for (var i = 0; i < owned.Length; i++)
+            {
+                ArgumentNullException.ThrowIfNull(owned[i]);
+            }
+            fields = null;
+            array = owned;
+            fieldsByName = null;
+            return;
+        }
+
         if (owned.Length <= SmallGroupThreshold)
         {
             for (var i = 0; i < owned.Length; i++)
             {
                 var field = owned[i];
                 ArgumentNullException.ThrowIfNull(field);
-                if (!schemaDeclarations)
+                var fieldName = field.Name;
+                for (var j = 0; j < i; j++)
                 {
-                    for (var j = 0; j < i; j++)
+                    var otherName = owned[j].Name;
+                    if (
+                        ReferenceEquals(otherName, fieldName)
+                        || string.Equals(otherName, fieldName, StringComparison.Ordinal)
+                    )
                     {
-                        if (StringComparer.Ordinal.Equals(owned[j].Name, field.Name))
-                        {
-                            throw new FerruleRuntimeException(
-                                FerruleRuntimeError.DuplicateField,
-                                $"Ferrule group field '{field.Name}' is duplicated."
-                            );
-                        }
+                        throw new FerruleRuntimeException(
+                            FerruleRuntimeError.DuplicateField,
+                            $"Ferrule group field '{fieldName}' is duplicated."
+                        );
                     }
                 }
             }
 
-            fields = new ReadOnlyCollection<FerruleField>(owned);
+            fields = null;
             array = owned;
             fieldsByName = null;
             return;
@@ -253,7 +318,7 @@ public sealed class FerruleGroup : FerruleInstance
         {
             var field = owned[i];
             ArgumentNullException.ThrowIfNull(field);
-            if (!byName.TryAdd(field.Name, field.Value) && !schemaDeclarations)
+            if (!byName.TryAdd(field.Name, field.Value))
             {
                 throw new FerruleRuntimeException(
                     FerruleRuntimeError.DuplicateField,
@@ -262,7 +327,7 @@ public sealed class FerruleGroup : FerruleInstance
             }
         }
 
-        fields = new ReadOnlyCollection<FerruleField>(owned);
+        fields = null;
         array = owned;
         fieldsByName = byName;
     }
@@ -326,31 +391,49 @@ public sealed class FerruleGroup : FerruleInstance
         return new FerruleGroup(new ReadOnlyCollection<FerruleField>(fields), fields);
     }
 
-    public IReadOnlyList<FerruleField> Fields => _fields;
+    public IReadOnlyList<FerruleField> Fields =>
+        _fields ??= _array is { Length: > 0 } array
+            ? new ReadOnlyCollection<FerruleField>(array)
+            : ReadOnlyCollection<FerruleField>.Empty;
 
     public bool TryGetField(string name, [NotNullWhen(true)] out FerruleInstance? value)
     {
-        if (_fieldsByName is not null)
-            return _fieldsByName.TryGetValue(name, out value);
+        var byName = _fieldsByName;
+        if (byName is not null)
+            return byName.TryGetValue(name, out value);
         ArgumentNullException.ThrowIfNull(name, "key");
         if (_array is { } array)
         {
+            if (array.Length > SmallGroupThreshold)
+            {
+                byName = BuildLookup(array);
+                _fieldsByName = byName;
+                return byName.TryGetValue(name, out value);
+            }
             for (var i = 0; i < array.Length; i++)
             {
-                if (StringComparer.Ordinal.Equals(array[i].Name, name))
+                var field = array[i];
+                if (
+                    ReferenceEquals(field.Name, name)
+                    || string.Equals(field.Name, name, StringComparison.Ordinal)
+                )
                 {
-                    value = array[i].Value;
+                    value = field.Value;
                     return true;
                 }
             }
         }
-        else
+        else if (_fields is { } fields)
         {
-            for (var i = 0; i < _fields.Count; i++)
+            for (var i = 0; i < fields.Count; i++)
             {
-                if (StringComparer.Ordinal.Equals(_fields[i].Name, name))
+                var field = fields[i];
+                if (
+                    ReferenceEquals(field.Name, name)
+                    || string.Equals(field.Name, name, StringComparison.Ordinal)
+                )
                 {
-                    value = _fields[i].Value;
+                    value = field.Value;
                     return true;
                 }
             }
@@ -358,6 +441,16 @@ public sealed class FerruleGroup : FerruleInstance
 
         value = null;
         return false;
+    }
+
+    private static Dictionary<string, FerruleInstance> BuildLookup(FerruleField[] array)
+    {
+        var lookup = new Dictionary<string, FerruleInstance>(array.Length, StringComparer.Ordinal);
+        for (var i = 0; i < array.Length; i++)
+        {
+            lookup.TryAdd(array[i].Name, array[i].Value);
+        }
+        return lookup;
     }
 }
 

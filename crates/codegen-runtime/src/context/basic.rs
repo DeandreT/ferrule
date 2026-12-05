@@ -632,9 +632,9 @@ impl<'ctx> BasicScopeContext<'ctx> {
             eprintln!(
                 "RAW {label} LEGACY_FRAME {index} instance={:?} collection={collection:?} document_path={:?} join_present={} join_position={:?}",
                 frame.instance,
-                frame.document_path,
-                frame.join.is_some(),
-                frame.join_position
+                frame.document_path(),
+                frame.join().is_some(),
+                frame.join_position()
             );
         }
         for (index, origin) in self.origins.iter().enumerate() {
@@ -2326,7 +2326,7 @@ impl<'ctx> OwnedWalkObserver<'ctx> for BasicOwnedObserver<'_, 'ctx> {
             legacy.frames.push(super::collection_frame(
                 frame.instance,
                 CollectionIdentity::Repeated {
-                    path: legacy_path,
+                    path: Arc::from(legacy_path),
                     index: frame.index,
                 },
             ));
@@ -2343,13 +2343,7 @@ impl<'ctx> OwnedWalkObserver<'ctx> for BasicOwnedObserver<'_, 'ctx> {
             self.budget.borrowed(path)?;
             paired_capacity::<String>(path.len())?;
             let origin_path = path.iter().map(|s| (*s).to_string()).collect();
-            legacy.frames.push(ScopeFrame {
-                instance: terminal,
-                collection: None,
-                document_path: None,
-                join: None,
-                join_position: None,
-            });
+            legacy.frames.push(ScopeFrame::plain(terminal));
             origins.push(Origin {
                 owner: self.key,
                 path: origin_path,

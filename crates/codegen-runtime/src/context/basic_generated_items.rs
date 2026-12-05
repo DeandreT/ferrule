@@ -43,7 +43,7 @@ impl<'ctx> BasicScopeContext<'ctx> {
             item,
             owner.map_or_else(
                 || CollectionIdentity::Repeated {
-                    path: Vec::new(),
+                    path: super::super::empty_collection_path(),
                     index: position,
                 },
                 |item| CollectionIdentity::Generated {

@@ -100,6 +100,7 @@ impl<'de> Deserialize<'de> for DocumentMember {
 }
 
 impl Instance {
+    #[inline]
     pub fn field(&self, name: &str) -> Option<&Instance> {
         match self {
             Instance::Group(fields) => fields.iter().find(|(n, _)| n == name).map(|(_, v)| v),
@@ -108,6 +109,7 @@ impl Instance {
         }
     }
 
+    #[inline]
     pub fn as_scalar(&self) -> Option<&Value> {
         match self {
             Instance::Scalar(v) => Some(v),
@@ -115,6 +117,7 @@ impl Instance {
         }
     }
 
+    #[inline]
     pub fn as_repeated(&self) -> Option<&[Instance]> {
         match self {
             Instance::Repeated(items) => Some(items),
@@ -122,6 +125,7 @@ impl Instance {
         }
     }
 
+    #[inline]
     pub fn as_mapped_sequence(&self) -> Option<&[Instance]> {
         match self {
             Instance::MappedSequence(items) => Some(items),
@@ -129,6 +133,7 @@ impl Instance {
         }
     }
 
+    #[inline]
     pub fn as_document_set(&self) -> Option<&[DocumentMember]> {
         match self {
             Instance::DocumentSet(documents) => Some(documents),

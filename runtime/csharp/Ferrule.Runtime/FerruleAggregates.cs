@@ -188,24 +188,46 @@ public static class FerruleAggregates
 
     private static FerruleValue Sum(IReadOnlyList<FerruleValue> values)
     {
-        var numbers = NumericValues(FerruleAggregateOperation.Sum, values);
-        if (numbers.All(number => number.IsInteger))
+        // Fast path: fold pure integers directly without allocating a NumericValue list.
+        // Validate all remaining items in order if a double appears or an overflow occurs.
+        long intSum = 0;
+        var intOverflow = false;
+        OverflowException? overflowException = null;
+        var hasDouble = false;
+        for (var i = 0; i < values.Count; i++)
         {
-            long sum = 0;
-            try
+            if (!TryNumericValue(FerruleAggregateOperation.Sum, values[i], out var number))
             {
-                foreach (var number in numbers)
+                continue;
+            }
+            if (!number.IsInteger)
+            {
+                hasDouble = true;
+                continue;
+            }
+            if (!hasDouble && !intOverflow)
+            {
+                try
                 {
-                    sum = checked(sum + number.Integer);
+                    intSum = checked(intSum + number.Integer);
+                }
+                catch (OverflowException exception)
+                {
+                    intOverflow = true;
+                    overflowException = exception;
                 }
             }
-            catch (OverflowException exception)
+        }
+        if (!hasDouble)
+        {
+            if (intOverflow)
             {
-                throw IntegerOverflow(FerruleAggregateOperation.Sum, exception);
+                throw IntegerOverflow(FerruleAggregateOperation.Sum, overflowException!);
             }
-            return FerruleValue.FromInt64(sum);
+            return FerruleValue.FromInt64(intSum);
         }
 
+        var numbers = NumericValues(FerruleAggregateOperation.Sum, values);
         return FerruleValue.FromDouble(CompensatedSum(numbers));
     }
 
@@ -224,22 +246,26 @@ public static class FerruleAggregates
         IReadOnlyList<FerruleValue> values
     )
     {
-        var numbers = NumericValues(operation, values);
-        if (numbers.Count == 0)
-        {
-            return FerruleValue.Null;
-        }
-
-        var best = numbers[0];
+        var hasBest = false;
+        NumericValue best = default;
         var wanted = operation == FerruleAggregateOperation.Min ? -1 : 1;
-        for (var index = 1; index < numbers.Count; index++)
+        for (var i = 0; i < values.Count; i++)
         {
-            if (Compare(numbers[index], best) == wanted)
+            if (!TryNumericValue(operation, values[i], out var number))
             {
-                best = numbers[index];
+                continue;
+            }
+            if (!hasBest)
+            {
+                best = number;
+                hasBest = true;
+            }
+            else if (Compare(number, best) == wanted)
+            {
+                best = number;
             }
         }
-        return best.IntoValue();
+        return hasBest ? best.IntoValue() : FerruleValue.Null;
     }
 
     private static FerruleValue Join(IReadOnlyList<FerruleValue> values, FerruleValue? argument)
@@ -351,7 +377,7 @@ public static class FerruleAggregates
         }
         if (value.Kind == FerruleValueKind.String)
         {
-            var text = value.StringValue.Trim();
+            var text = value.StringValue.AsSpan().Trim();
             if (
                 long.TryParse(
                     text,

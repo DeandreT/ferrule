@@ -165,7 +165,7 @@ impl<'ctx> BasicScopeContext<'ctx> {
         legacy.frames.push(super::super::collection_frame(
             item,
             CollectionIdentity::Repeated {
-                path: legacy_path,
+                path: std::sync::Arc::from(legacy_path),
                 index,
             },
         ));
