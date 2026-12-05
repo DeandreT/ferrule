@@ -21,14 +21,14 @@ pub(crate) fn boundary_has_x12(
                         "edi" | "x12" | "edifact" | "hl7"
                     )
                 });
-            edi_path && matches!(format_edi::dialect_of(schema), Ok(format_edi::Dialect::X12))
+            edi_path && cli::schema_is_x12(schema)
         }
     }
 }
 
 pub(crate) fn segment_description(enabled: bool, name: &str) -> Option<&'static str> {
     enabled
-        .then(|| format_edi::x12::segment_description(name))
+        .then(|| cli::x12_segment_description(name))
         .flatten()
 }
 

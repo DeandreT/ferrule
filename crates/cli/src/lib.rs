@@ -28,6 +28,7 @@ use mapping::{
     TabularBoundaryKind,
 };
 
+mod authoring_formats;
 mod bundle;
 mod cancellation;
 mod code_generation;
@@ -52,6 +53,10 @@ mod project_paths;
 mod read_set;
 mod route_capability;
 mod sqlite_query;
+pub use authoring_formats::{
+    LoadedProtobufSchema, project_embedded_protobuf_schema, schema_is_x12, swift_header_refusals,
+    x12_segment_description,
+};
 pub use bundle::{BundleCatalog, BundleCatalogKind, BundleOptions, BundleOutcome, bundle_project};
 pub use dynamic_source_fault::{
     DynamicSourceReadError, UndeclaredDynamicSource, UnsuppliedPayloadSource,
@@ -828,74 +833,49 @@ fn read_instance_with_pdf_reader(
             .with_context(|| format!("reading input {}", path.display()))?;
             Instance::Repeated(rows)
         }
-        SelectedFormat::Xlsx => {
-            if let Some(layout) = &options.xlsx_hierarchical {
-                if options.xlsx_grid.is_some()
-                    || options.xlsx_composite.is_some()
-                    || options.xlsx_worksheet_set.is_some()
-                    || has_legacy_xlsx_layout(options)
-                {
+        SelectedFormat::Xlsx => match options.xlsx_layout()? {
+            mapping::XlsxLayoutRef::Hierarchical {
+                layout,
+                update_existing,
+            } => {
+                if update_existing {
                     anyhow::bail!(
                         "`xlsx_hierarchical` cannot be combined with other XLSX layout options"
                     );
                 }
                 format_xlsx::read_hierarchical(path, schema, layout)
                     .with_context(|| format!("reading input {}", path.display()))?
-            } else if let Some(layout) = &options.xlsx_grid {
-                if options.xlsx_composite.is_some()
-                    || options.xlsx_worksheet_set.is_some()
-                    || has_legacy_xlsx_layout(options)
-                {
-                    anyhow::bail!(
-                        "`xlsx_grid` cannot be combined with `xlsx_composite` or legacy XLSX sheet, row, column, transposed, or header options"
-                    );
-                }
+            }
+            mapping::XlsxLayoutRef::Grid(layout) => {
                 let rows = format_xlsx::read_grid(path, schema, layout)
                     .with_context(|| format!("reading input {}", path.display()))?;
                 Instance::Repeated(rows)
-            } else if let Some(layout) = &options.xlsx_worksheet_set {
-                if options.xlsx_composite.is_some() || has_legacy_xlsx_layout(options) {
-                    anyhow::bail!(
-                        "`xlsx_worksheet_set` cannot be combined with `xlsx_composite` or legacy XLSX sheet, row, column, transposed, or header options"
-                    );
-                }
+            }
+            mapping::XlsxLayoutRef::WorksheetSet(layout) => {
                 format_xlsx::read_worksheet_set(path, schema, layout)
                     .with_context(|| format!("reading input {}", path.display()))?
-            } else if let Some(layout) = &options.xlsx_composite {
-                if has_legacy_xlsx_layout(options) {
-                    anyhow::bail!(
-                        "`xlsx_composite` cannot be combined with legacy XLSX sheet, row, column, or header options"
-                    );
-                }
+            }
+            mapping::XlsxLayoutRef::Composite(layout) => {
                 format_xlsx::read_composite(path, schema, layout)
                     .with_context(|| format!("reading input {}", path.display()))?
-            } else {
-                if !options.xlsx_rows.is_empty() && !options.xlsx_headers.is_empty() {
-                    anyhow::bail!(
-                        "transposed XLSX input cannot be combined with flat header overrides"
-                    );
-                }
-                let rows = if options.xlsx_rows.is_empty() {
-                    format_xlsx::read(
-                        path,
-                        schema,
-                        options.xlsx_sheet.as_deref(),
-                        options.xlsx_start_row.unwrap_or(1),
-                        &options.xlsx_columns,
-                        options.has_header_row.unwrap_or(true),
-                    )
-                } else {
-                    format_xlsx::read_transposed(
-                        path,
-                        schema,
-                        options.xlsx_sheet.as_deref(),
-                        &options.xlsx_rows,
-                    )
-                }
-                .with_context(|| format!("reading input {}", path.display()))?;
+            }
+            mapping::XlsxLayoutRef::Transposed { sheet, rows } => {
+                let rows = format_xlsx::read_transposed(path, schema, sheet, rows)
+                    .with_context(|| format!("reading input {}", path.display()))?;
                 Instance::Repeated(rows)
             }
-        }
+            mapping::XlsxLayoutRef::Flat {
+                sheet,
+                start_row,
+                columns,
+                has_header,
+                ..
+            } => {
+                let rows = format_xlsx::read(path, schema, sheet, start_row, columns, has_header)
+                    .with_context(|| format!("reading input {}", path.display()))?;
+                Instance::Repeated(rows)
+            }
+        },
         SelectedFormat::Xml(Origin::Fallback) => format_xml::read(path, schema)
             .with_context(|| format!("reading input {}", path.display()))?,
         SelectedFormat::Json(mode, Origin::Fallback) => if mode == JsonMode::Lines {
@@ -1009,29 +989,6 @@ fn x12_separators(separators: mapping::X12Separators) -> format_edi::x12::Separa
     }
 }
 
-fn has_any_xlsx_layout(options: &FormatOptions) -> bool {
-    has_legacy_xlsx_layout(options)
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
-}
-
-fn has_legacy_xlsx_layout(options: &FormatOptions) -> bool {
-    has_flat_xlsx_layout(options) || options.xlsx_update_existing
-}
-
-/// Flat and transposed table options. Update-existing is not among them
-/// because hierarchical targets accept it too.
-fn has_flat_xlsx_layout(options: &FormatOptions) -> bool {
-    options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || !options.xlsx_rows.is_empty()
-        || options.has_header_row.is_some()
-}
-
 fn extension_of(path: &Path) -> anyhow::Result<String> {
     path.extension()
         .and_then(|e| e.to_str())
@@ -1068,33 +1025,14 @@ fn validate_tabular_fallback(
         return Ok(());
     }
     match options.tabular_kind {
-        Some(TabularBoundaryKind::Csv) if has_xlsx_specific_layout(options) => {
+        Some(TabularBoundaryKind::Csv) if options.has_xlsx_options() => {
             bail!("CSV fallback identity cannot be combined with XLSX layout options for {side}")
         }
-        Some(TabularBoundaryKind::Xlsx)
-            if options.delimiter.is_some()
-                || options.csv_quote.is_some()
-                || options.csv_quote_disabled
-                || options.csv_utf8_bom
-                || options.csv_preserve_empty_strings =>
-        {
+        Some(TabularBoundaryKind::Xlsx) if options.has_csv_dialect_options() => {
             bail!("XLSX fallback identity cannot be combined with CSV dialect options for {side}")
         }
         Some(_) | None => Ok(()),
     }
-}
-
-fn has_xlsx_specific_layout(options: &FormatOptions) -> bool {
-    options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
 }
 
 fn is_recognized_instance_extension(extension: &str) -> bool {

@@ -121,15 +121,5 @@ pub(crate) fn can_update_existing_workbook(options: &FormatOptions, path: &str) 
 }
 
 pub(crate) fn has_workbook_options(options: &FormatOptions) -> bool {
-    options.tabular_kind == Some(mapping::TabularBoundaryKind::Xlsx)
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
+    options.tabular_kind == Some(mapping::TabularBoundaryKind::Xlsx) || options.has_xlsx_options()
 }

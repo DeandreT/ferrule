@@ -16,8 +16,6 @@ engine = { workspace = true }
 ir = { workspace = true }
 mapping = { workspace = true }
 functions = { workspace = true, default-features = false }
-format-edi = { workspace = true }
-format-protobuf = { workspace = true }
 cli = { workspace = true }
 pdf-worker = { path = "../pdf-worker" }
 mfd = { workspace = true }
@@ -33,6 +31,7 @@ rfd = { workspace = true }
 [dev-dependencies]
 edit-ops = { workspace = true }
 format-json = { workspace = true }
+format-protobuf = { workspace = true }
 format-xlsx = { workspace = true }
 calamine = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }

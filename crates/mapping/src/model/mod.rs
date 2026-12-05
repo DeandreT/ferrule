@@ -4,8 +4,9 @@ mod project;
 mod scope;
 
 pub use format_options::{
-    EdiConfigDependency, FormatOptions, XlsxColumn, XlsxCompositeLayout, XlsxFixedCell,
-    XlsxFixedRecord, XlsxGridLayout, XlsxGridRegion, XlsxRow, XlsxTableRegion,
+    EdiConfigDependency, FormatImportProvenance, FormatOptionFamilies, FormatOptions, XlsxColumn,
+    XlsxCompositeLayout, XlsxFixedCell, XlsxFixedRecord, XlsxGridLayout, XlsxGridRegion,
+    XlsxLayoutConflict, XlsxLayoutRef, XlsxOptions, XlsxRow, XlsxTableRegion,
     XlsxWorksheetSetLayout,
 };
 pub use graph::{

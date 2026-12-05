@@ -2317,7 +2317,6 @@ dependencies = [
  "egui_kittest",
  "egui_system_font_provider",
  "engine",
- "format-edi",
  "format-json",
  "format-protobuf",
  "format-xlsx",

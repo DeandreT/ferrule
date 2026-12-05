@@ -58,17 +58,7 @@ fn unsupported_family(options: &FormatOptions) -> Option<UnsupportedContractFami
         Some(Family::Idoc)
     } else if options.swift_mt.is_some() || options.swift_mt_output.is_some() {
         Some(Family::SwiftMt)
-    } else if options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
-        || options.xlsx_update_existing
-    {
+    } else if options.has_xlsx_options() {
         Some(Family::Xlsx)
     } else if options.lenient_segments
         || !options.edi_implied_decimals.is_empty()

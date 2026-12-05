@@ -7,8 +7,7 @@ use mapping::{EdiAutocomplete, EdiBoundaryKind, FormatOptions};
 use super::super as cli;
 use super::super::format_selection::{self, Direction, JsonMode, Origin, SelectedFormat};
 use super::super::{
-    formatted_edi_output, has_flat_xlsx_layout, protobuf_layout, transposed_xlsx_records,
-    x12_separators,
+    formatted_edi_output, protobuf_layout, transposed_xlsx_records, x12_separators,
 };
 use super::profile::{self, BoundaryProfile};
 use super::{
@@ -499,54 +498,56 @@ fn render_xlsx_payload(
             "update-existing XLSX output requires a persistent workbook and is unavailable as a payload"
         );
     }
-    if let Some(layout) = &options.xlsx_hierarchical {
-        if options.xlsx_grid.is_some()
-            || options.xlsx_composite.is_some()
-            || options.xlsx_worksheet_set.is_some()
-            || has_flat_xlsx_layout(options)
-        {
-            bail!("`xlsx_hierarchical` cannot be combined with other XLSX layout options");
+    match options.xlsx_layout()? {
+        mapping::XlsxLayoutRef::Hierarchical { layout, .. } => {
+            let (bytes, worksheets) = format_xlsx::to_bytes_hierarchical(schema, instance, layout)
+                .context("rendering hierarchical XLSX output payload")?;
+            Ok((bytes, worksheets))
         }
-        let (bytes, worksheets) = format_xlsx::to_bytes_hierarchical(schema, instance, layout)
-            .context("rendering hierarchical XLSX output payload")?;
-        return Ok((bytes, worksheets));
+        mapping::XlsxLayoutRef::Grid(_) => {
+            bail!("grid XLSX output is not supported; XLSX grids are input-only")
+        }
+        mapping::XlsxLayoutRef::Composite(layout) if !layout.grids.is_empty() => {
+            bail!("grid XLSX output is not supported; XLSX grids are input-only")
+        }
+        mapping::XlsxLayoutRef::WorksheetSet(_) => {
+            bail!("worksheet-set XLSX output is not supported; `xlsx_worksheet_set` is input-only")
+        }
+        mapping::XlsxLayoutRef::Composite(_) => {
+            bail!("composite XLSX output is not supported; `xlsx_composite` is input-only")
+        }
+        mapping::XlsxLayoutRef::Transposed { sheet, rows } => {
+            let records = transposed_xlsx_records(instance, options)?;
+            let bytes = format_xlsx::to_bytes_transposed(schema, records, sheet, rows)
+                .context("rendering transposed XLSX output payload")?;
+            Ok((bytes, records.len()))
+        }
+        mapping::XlsxLayoutRef::Flat {
+            sheet,
+            start_row,
+            columns,
+            headers,
+            has_header,
+            ..
+        } => {
+            let rows = instance
+                .as_repeated()
+                .context("mapping did not produce a repeating row set for an XLSX output")?;
+            let bytes = format_xlsx::to_bytes_with_options(
+                schema,
+                rows,
+                format_xlsx::FlatTableWriteOptions {
+                    sheet,
+                    start_row,
+                    columns,
+                    headers,
+                    has_header,
+                },
+            )
+            .context("rendering XLSX output payload")?;
+            Ok((bytes, rows.len()))
+        }
     }
-    if options.has_xlsx_grid() {
-        bail!("grid XLSX output is not supported; XLSX grids are input-only");
-    }
-    if options.xlsx_worksheet_set.is_some() {
-        bail!("worksheet-set XLSX output is not supported; `xlsx_worksheet_set` is input-only");
-    }
-    if options.xlsx_composite.is_some() {
-        bail!("composite XLSX output is not supported; `xlsx_composite` is input-only");
-    }
-    if !options.xlsx_rows.is_empty() {
-        let records = transposed_xlsx_records(instance, options)?;
-        let bytes = format_xlsx::to_bytes_transposed(
-            schema,
-            records,
-            options.xlsx_sheet.as_deref(),
-            &options.xlsx_rows,
-        )
-        .context("rendering transposed XLSX output payload")?;
-        return Ok((bytes, records.len()));
-    }
-    let rows = instance
-        .as_repeated()
-        .context("mapping did not produce a repeating row set for an XLSX output")?;
-    let bytes = format_xlsx::to_bytes_with_options(
-        schema,
-        rows,
-        format_xlsx::FlatTableWriteOptions {
-            sheet: options.xlsx_sheet.as_deref(),
-            start_row: options.xlsx_start_row.unwrap_or(1),
-            columns: &options.xlsx_columns,
-            headers: &options.xlsx_headers,
-            has_header: options.has_header_row.unwrap_or(true),
-        },
-    )
-    .context("rendering XLSX output payload")?;
-    Ok((bytes, rows.len()))
 }
 
 fn render_edi_payload(

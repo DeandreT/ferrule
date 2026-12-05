@@ -11,7 +11,7 @@ use crate::format_selection::{
     self, Direction, JsonMode, Origin, SelectedFormat, reject_inactive_root_xml_read_options,
     validate_csv_metadata_identity,
 };
-use crate::{has_flat_xlsx_layout, protobuf_layout, x12_separators};
+use crate::{protobuf_layout, x12_separators};
 
 pub(super) fn output_format<'a>(
     path: &'a Path,
@@ -120,84 +120,72 @@ pub(super) fn write_output(
             .with_context(|| format!("writing output {}", path.display()))?;
             Ok(rows.len())
         }
-        SelectedFormat::Xlsx => {
-            if let Some(layout) = &options.xlsx_hierarchical {
-                if options.xlsx_grid.is_some()
-                    || options.xlsx_composite.is_some()
-                    || options.xlsx_worksheet_set.is_some()
-                    || has_flat_xlsx_layout(options)
-                {
-                    bail!("`xlsx_hierarchical` cannot be combined with other XLSX layout options");
-                }
-                if options.xlsx_update_existing {
-                    return format_xlsx::update_hierarchical(
+        SelectedFormat::Xlsx => match options.xlsx_layout()? {
+            mapping::XlsxLayoutRef::Hierarchical {
+                layout,
+                update_existing,
+            } => {
+                if update_existing {
+                    format_xlsx::update_hierarchical(
                         path,
                         schema,
                         instance,
                         layout,
                         &format_xlsx::XlsxLimits::default(),
                     )
-                    .with_context(|| format!("updating output {}", path.display()));
+                    .with_context(|| format!("updating output {}", path.display()))
+                } else {
+                    format_xlsx::write_hierarchical(path, schema, instance, layout)
+                        .with_context(|| format!("writing output {}", path.display()))
                 }
-                return format_xlsx::write_hierarchical(path, schema, instance, layout)
-                    .with_context(|| format!("writing output {}", path.display()));
             }
-            if options.has_xlsx_grid() {
-                bail!("grid XLSX output is not supported; XLSX grids are input-only");
+            mapping::XlsxLayoutRef::Grid(_) => {
+                bail!("grid XLSX output is not supported; XLSX grids are input-only")
             }
-            if options.xlsx_worksheet_set.is_some() {
+            mapping::XlsxLayoutRef::Composite(layout) if !layout.grids.is_empty() => {
+                bail!("grid XLSX output is not supported; XLSX grids are input-only")
+            }
+            mapping::XlsxLayoutRef::WorksheetSet(_) => {
                 bail!(
                     "worksheet-set XLSX output is not supported; `xlsx_worksheet_set` is input-only"
-                );
+                )
             }
-            if options.xlsx_composite.is_some() {
-                bail!("composite XLSX output is not supported; `xlsx_composite` is input-only");
+            mapping::XlsxLayoutRef::Composite(_) => {
+                bail!("composite XLSX output is not supported; `xlsx_composite` is input-only")
             }
-            if !options.xlsx_rows.is_empty() {
+            mapping::XlsxLayoutRef::Transposed { sheet, rows } => {
                 let records = transposed_xlsx_records(instance, options)?;
-                format_xlsx::write_transposed(
-                    path,
-                    schema,
-                    records,
-                    options.xlsx_sheet.as_deref(),
-                    &options.xlsx_rows,
-                )
-                .with_context(|| format!("writing output {}", path.display()))?;
-                return Ok(records.len());
+                format_xlsx::write_transposed(path, schema, records, sheet, rows)
+                    .with_context(|| format!("writing output {}", path.display()))?;
+                Ok(records.len())
             }
-            let rows = instance
-                .as_repeated()
-                .context("mapping did not produce a repeating row set for an XLSX output")?;
-            let result = if options.xlsx_update_existing {
-                format_xlsx::update_with_options(
-                    path,
-                    schema,
-                    rows,
-                    format_xlsx::FlatTableWriteOptions {
-                        sheet: options.xlsx_sheet.as_deref(),
-                        start_row: options.xlsx_start_row.unwrap_or(1),
-                        columns: &options.xlsx_columns,
-                        headers: &options.xlsx_headers,
-                        has_header: options.has_header_row.unwrap_or(true),
-                    },
-                )
-            } else {
-                format_xlsx::write_with_options(
-                    path,
-                    schema,
-                    rows,
-                    format_xlsx::FlatTableWriteOptions {
-                        sheet: options.xlsx_sheet.as_deref(),
-                        start_row: options.xlsx_start_row.unwrap_or(1),
-                        columns: &options.xlsx_columns,
-                        headers: &options.xlsx_headers,
-                        has_header: options.has_header_row.unwrap_or(true),
-                    },
-                )
-            };
-            result.with_context(|| format!("writing output {}", path.display()))?;
-            Ok(rows.len())
-        }
+            mapping::XlsxLayoutRef::Flat {
+                sheet,
+                start_row,
+                columns,
+                headers,
+                has_header,
+                update_existing,
+            } => {
+                let rows = instance
+                    .as_repeated()
+                    .context("mapping did not produce a repeating row set for an XLSX output")?;
+                let write_options = format_xlsx::FlatTableWriteOptions {
+                    sheet,
+                    start_row,
+                    columns,
+                    headers,
+                    has_header,
+                };
+                let result = if update_existing {
+                    format_xlsx::update_with_options(path, schema, rows, write_options)
+                } else {
+                    format_xlsx::write_with_options(path, schema, rows, write_options)
+                };
+                result.with_context(|| format!("writing output {}", path.display()))?;
+                Ok(rows.len())
+            }
+        },
         SelectedFormat::Xml(Origin::Fallback) => {
             format_xml::write_with_options(path, schema, instance, &xml_write_options(options))
                 .with_context(|| format!("writing output {}", path.display()))?;
