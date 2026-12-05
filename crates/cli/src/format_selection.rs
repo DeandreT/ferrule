@@ -1,6 +1,8 @@
 //! Internal boundary identity and conflict checking. Route admission, metadata
 //! prerequisites and codec work deliberately stay at their original call sites.
 
+use mapping::FormatOptionFamilies;
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,15 +236,11 @@ pub(super) fn validate_csv_metadata_identity(
 }
 
 fn reject_fixed_width_csv_options(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-    {
+    let forbidden = FormatOptionFamilies::CSV_DIALECT
+        .union(FormatOptionFamilies::HEADER_ROW)
+        .union(FormatOptionFamilies::XML_DOCUMENT)
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET);
+    if options.format_families().intersects(forbidden) {
         bail!(
             "`fixed_width` cannot be combined with `delimiter`, `csv_quote`, `has_header_row`, \
              `xml_document`, or `local_xml_file_set` for {side}"
@@ -252,30 +250,11 @@ fn reject_fixed_width_csv_options(options: &FormatOptions, side: &str) -> anyhow
 }
 
 fn reject_idoc_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options
-        .edi_kind
-        .is_some_and(|kind| kind != EdiBoundaryKind::Idoc)
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.swift_mt.is_some()
-        || has_any_xlsx_layout(options)
-    {
+    let mut allowed = FormatOptionFamilies::IDOC.union(FormatOptionFamilies::LENIENT_SEGMENTS);
+    if options.edi_kind == Some(EdiBoundaryKind::Idoc) {
+        allowed = allowed.union(FormatOptionFamilies::EDI_KIND);
+    }
+    if options.format_families().has_other_than(allowed) {
         bail!("`idoc` cannot be combined with another format's options for {side}");
     }
     Ok(())
@@ -298,58 +277,20 @@ fn reject_swift_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result
     if side == "input" {
         reject_unsupported_edi_source_constraints(options)?;
     }
-    if options
-        .edi_kind
-        .is_some_and(|kind| kind != EdiBoundaryKind::SwiftMt)
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.idoc.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
-    {
+    let mut allowed = FormatOptionFamilies::SWIFT_MT.union(FormatOptionFamilies::LENIENT_SEGMENTS);
+    if options.edi_kind == Some(EdiBoundaryKind::SwiftMt) {
+        allowed = allowed.union(FormatOptionFamilies::EDI_KIND);
+    }
+    if options.format_families().has_other_than(allowed) {
         bail!("`swift_mt` cannot be combined with another format's options for {side}");
     }
     Ok(())
 }
 
 fn reject_xbrl_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || has_any_xlsx_layout(options)
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::XBRL)
     {
         bail!("`xbrl` cannot be combined with another format's options for {side}");
     }
@@ -357,28 +298,9 @@ fn reject_xbrl_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<
 }
 
 fn reject_protobuf_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::PROTOBUF)
     {
         bail!("`protobuf` cannot be combined with another format's options for {side}");
     }
@@ -386,28 +308,9 @@ fn reject_protobuf_conflicts(options: &FormatOptions, side: &str) -> anyhow::Res
 }
 
 fn reject_flextext_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::FLEXTEXT)
     {
         bail!("`flextext` cannot be combined with another format's options for {side}");
     }
@@ -415,28 +318,9 @@ fn reject_flextext_conflicts(options: &FormatOptions, side: &str) -> anyhow::Res
 }
 
 fn reject_pdf_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::PDF)
     {
         bail!("`pdf` cannot be combined with another format's options for {side}");
     }
@@ -471,54 +355,17 @@ fn reject_edi_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<(
     if options.x12_interchange_version.is_some() && kind != EdiBoundaryKind::X12 {
         bail!("X12 interchange version requires `edi_kind` `X12` for {side}");
     }
-    if options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
-    {
+    let allowed = FormatOptionFamilies::EDI_KIND.union(FormatOptionFamilies::LENIENT_SEGMENTS);
+    if options.format_families().has_other_than(allowed) {
         bail!("`edi_kind` cannot be combined with another format's options for {side}");
     }
     Ok(())
 }
 
 fn reject_json_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<()> {
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::JSON)
     {
         bail!(
             "`json_document`/`json5`/`json_lines` cannot be combined with another format's options for {side}"
@@ -582,26 +429,13 @@ fn reject_xml_conflicts(options: &FormatOptions, side: &str) -> anyhow::Result<(
         .external_source
         .as_ref()
         .is_some_and(|boundary| boundary.payload() == ExternalPayloadFormat::Xml);
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
-        || (options.external_source.is_some() && !external_xml)
+    let mut allowed = FormatOptionFamilies::XML_DOCUMENT
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET)
+        .union(FormatOptionFamilies::HTTP_GET);
+    if external_xml {
+        allowed = allowed.union(FormatOptionFamilies::EXTERNAL_SOURCE);
+    }
+    if options.format_families().has_other_than(allowed)
         || (options.local_xml_file_set && side == "output")
         || (options.local_xml_file_set
             && (options.http_get.is_some() || options.external_source.is_some()))
@@ -618,32 +452,12 @@ fn reject_external_source_conflicts(options: &FormatOptions, side: &str) -> anyh
         .external_source
         .as_ref()
         .context("missing captured external source metadata")?;
-    let owns_identity = match boundary.payload() {
-        ExternalPayloadFormat::Json => !options.xml_document,
-        ExternalPayloadFormat::Xml => {
-            !options.json_document && !options.json5 && !options.json_lines
-        }
+    let payload_identity = match boundary.payload() {
+        ExternalPayloadFormat::Json => FormatOptionFamilies::JSON,
+        ExternalPayloadFormat::Xml => FormatOptionFamilies::XML_DOCUMENT,
     };
-    if !owns_identity
-        || options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.local_xml_file_set
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_any_xlsx_layout(options)
-    {
+    let allowed = FormatOptionFamilies::EXTERNAL_SOURCE.union(payload_identity);
+    if options.format_families().has_other_than(allowed) {
         bail!(
             "captured external source metadata conflicts with another format's options for {side}"
         );

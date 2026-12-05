@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use mapping::{FormatOptions, ProtobufOptions, ProtobufSchemaFile};
+use mapping::FormatOptions;
 
 /// A schema graph is loaded once; choosing a root changes only its projection.
 #[derive(Debug, Clone)]
@@ -11,8 +11,7 @@ pub(crate) struct ProtobufBoundaryDraft {
     pub(crate) root_message: String,
     pub(crate) root_messages: Vec<String>,
     pub(crate) selection_error: Option<String>,
-    layout: format_protobuf::Layout,
-    bundle: format_protobuf::SchemaBundle,
+    loaded: cli::LoadedProtobufSchema,
     schema: Option<ir::SchemaNode>,
 }
 
@@ -29,15 +28,8 @@ impl ProtobufBoundaryDraft {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let bundle = format_protobuf::SchemaBundle::read_relative(base, root_path)
-            .context("loading Protocol Buffers schema and local imports")?;
-        let layout = bundle.layout().context("parsing Protocol Buffers schema")?;
-        let root_messages = layout
-            .messages()
-            .iter()
-            .filter(|message| !message.is_map_entry())
-            .map(|message| message.full_name().to_owned())
-            .collect::<Vec<_>>();
+        let loaded = cli::LoadedProtobufSchema::load_relative(base, root_path)?;
+        let root_messages = loaded.selectable_messages();
         if root_messages.is_empty() {
             bail!("Protocol Buffers schema has no selectable message types");
         }
@@ -47,8 +39,7 @@ impl ProtobufBoundaryDraft {
             root_message: String::new(),
             root_messages,
             selection_error: None,
-            layout,
-            bundle,
+            loaded,
             schema: None,
         })
     }
@@ -61,8 +52,7 @@ impl ProtobufBoundaryDraft {
             if !self.root_messages.contains(&self.root_message) {
                 bail!("choose a root message from this schema");
             }
-            format_protobuf::to_ir_schema(&self.layout, &self.root_message)
-                .context("the selected Protocol Buffers root cannot be mapped")
+            self.loaded.project_root(&self.root_message)
         })();
         match result {
             Ok(schema) => self.schema = Some(schema),
@@ -100,21 +90,7 @@ impl ProtobufBoundaryDraft {
     pub(crate) fn options(&self) -> anyhow::Result<FormatOptions> {
         self.validate()?;
         Ok(FormatOptions {
-            protobuf: Some(ProtobufOptions {
-                schema: self.bundle.root_source().to_owned(),
-                root_message: self.root_message.clone(),
-                schema_path: (!self.bundle.imports().is_empty())
-                    .then(|| self.bundle.root_path().to_owned()),
-                imports: self
-                    .bundle
-                    .imports()
-                    .iter()
-                    .map(|file| ProtobufSchemaFile {
-                        path: file.path().to_owned(),
-                        source: file.source().to_owned(),
-                    })
-                    .collect(),
-            }),
+            protobuf: Some(self.loaded.to_options(self.root_message.clone())),
             ..FormatOptions::default()
         })
     }
@@ -212,17 +188,7 @@ pub(crate) fn validate_schema_replacement(
     let Some(protobuf) = &options.protobuf else {
         return Ok(canonical);
     };
-    let layout = format_protobuf::Layout::parse_files(
-        protobuf.schema_path.as_deref().unwrap_or("root.proto"),
-        &protobuf.schema,
-        protobuf
-            .imports
-            .iter()
-            .map(|file| (file.path.as_str(), file.source.as_str())),
-    )
-    .context("the existing Protocol Buffers schema cannot be read")?;
-    let expected = format_protobuf::to_ir_schema(&layout, &protobuf.root_message)
-        .context("the existing Protocol Buffers root cannot be mapped")?;
+    let expected = cli::project_embedded_protobuf_schema(protobuf)?;
     if *schema != expected && without_unqualified_xml(schema) != expected {
         bail!(
             "selected schema does not match the embedded Protocol Buffers root `{}`; \
@@ -296,19 +262,9 @@ message Unused { bool enabled = 1; }"#,
         assert_eq!(protobuf.imports[0].path, "types/address.proto");
         std::fs::remove_file(schema_path)?;
         std::fs::remove_file(directory.0.join("types/address.proto"))?;
-        let embedded: ProtobufOptions = serde_json::from_slice(&serde_json::to_vec(&protobuf)?)?;
-        let layout = format_protobuf::Layout::parse_files(
-            embedded.schema_path.as_deref().unwrap_or("schema.proto"),
-            &embedded.schema,
-            embedded
-                .imports
-                .iter()
-                .map(|file| (file.path.as_str(), file.source.as_str())),
-        )?;
-        assert_eq!(
-            format_protobuf::to_ir_schema(&layout, &embedded.root_message)?,
-            schema
-        );
+        let embedded: mapping::ProtobufOptions =
+            serde_json::from_slice(&serde_json::to_vec(&protobuf)?)?;
+        assert_eq!(cli::project_embedded_protobuf_schema(&embedded)?, schema);
         Ok(())
     }
 

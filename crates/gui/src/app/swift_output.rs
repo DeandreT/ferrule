@@ -75,7 +75,7 @@ pub(super) fn parse_headers(
 /// Header values the writer would refuse, including repeated basic headers
 /// and output message input references, one entry per refusal.
 pub(super) fn header_issues(output: &SwiftMtOutputOptions) -> Vec<String> {
-    format_edi::swift::header_refusals(output)
+    cli::swift_header_refusals(output)
         .into_iter()
         .map(|(message, refusal)| format!("Message {message}: {refusal}"))
         .collect()

@@ -128,15 +128,16 @@ pub use json5_interchange::{
 };
 pub use model::{
     AggregateOp, Binding, DynamicBinding, DynamicChild, DynamicSourcePath, EdiConfigDependency,
-    ExecutionContract, FailureIteration, FailureRule, FailureSelection, FormatOptions, FunctionId,
-    FunctionParameter, FunctionParameterId, Graph, IterationOutput,
-    MAX_RUNTIME_PARAMETER_NAME_BYTES, NamedSource, NamedTarget, Node, NodeId, OwnedAggregate,
-    OwnedAggregateValue, OwnedCollectionFind, OwnedJoinAggregate, OwnedJoinField,
+    ExecutionContract, FailureIteration, FailureRule, FailureSelection, FormatImportProvenance,
+    FormatOptionFamilies, FormatOptions, FunctionId, FunctionParameter, FunctionParameterId, Graph,
+    IterationOutput, MAX_RUNTIME_PARAMETER_NAME_BYTES, NamedSource, NamedTarget, Node, NodeId,
+    OwnedAggregate, OwnedAggregateValue, OwnedCollectionFind, OwnedJoinAggregate, OwnedJoinField,
     OwnedJoinSourcePosition, OwnedLookup, OwnedPosition, OwnedRowDocumentPath,
     OwnedSourceDocumentPath, OwnedSourceField, Project, RuntimeValue, Scope, ScopeConstruction,
     SequenceExpr, SequenceWindow, SortFilterOrder, SortKey, UserFunction, XlsxColumn,
-    XlsxCompositeLayout, XlsxFixedCell, XlsxFixedRecord, XlsxGridLayout, XlsxGridRegion, XlsxRow,
-    XlsxTableRegion, XlsxWorksheetSetLayout, XmlMixedContentElement, XmlMixedContentReplacement,
+    XlsxCompositeLayout, XlsxFixedCell, XlsxFixedRecord, XlsxGridLayout, XlsxGridRegion,
+    XlsxLayoutConflict, XlsxLayoutRef, XlsxOptions, XlsxRow, XlsxTableRegion,
+    XlsxWorksheetSetLayout, XmlMixedContentElement, XmlMixedContentReplacement,
 };
 pub use node_inputs::{NodeInput, NodeInputRole, NodeInputSlot};
 pub use owned_join::{

@@ -20,8 +20,8 @@ use mapping::{EdiBoundaryKind, ExternalPayloadFormat, FormatOptions};
 
 use super::format_selection::{self, Direction, JsonMode, Origin, SelectedFormat};
 use super::{
-    TraceSink, absolute_mapping_path, has_legacy_xlsx_layout, project_directory, protobuf_layout,
-    require_valid, resolve_run_path, x12_separators,
+    TraceSink, absolute_mapping_path, project_directory, protobuf_layout, require_valid,
+    resolve_run_path, x12_separators,
 };
 
 pub const MAX_PAYLOAD_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
@@ -1202,64 +1202,46 @@ fn read_xlsx_payload(
     schema: &SchemaNode,
     options: &FormatOptions,
 ) -> anyhow::Result<Instance> {
-    if let Some(layout) = &options.xlsx_hierarchical {
-        if options.xlsx_grid.is_some()
-            || options.xlsx_composite.is_some()
-            || options.xlsx_worksheet_set.is_some()
-            || has_legacy_xlsx_layout(options)
-        {
-            bail!("`xlsx_hierarchical` cannot be combined with other XLSX layout options");
+    match options.xlsx_layout()? {
+        mapping::XlsxLayoutRef::Hierarchical {
+            layout,
+            update_existing,
+        } => {
+            if update_existing {
+                bail!("`xlsx_hierarchical` cannot be combined with other XLSX layout options");
+            }
+            format_xlsx::from_bytes_hierarchical(bytes, schema, layout)
+                .context("parsing hierarchical XLSX input payload")
         }
-        return format_xlsx::from_bytes_hierarchical(bytes, schema, layout)
-            .context("parsing hierarchical XLSX input payload");
-    }
-    if let Some(layout) = &options.xlsx_grid {
-        if options.xlsx_composite.is_some()
-            || options.xlsx_worksheet_set.is_some()
-            || has_legacy_xlsx_layout(options)
-        {
-            bail!("`xlsx_grid` conflicts with other XLSX layout options");
-        }
-        return format_xlsx::from_bytes_grid(bytes, schema, layout)
+        mapping::XlsxLayoutRef::Grid(layout) => format_xlsx::from_bytes_grid(bytes, schema, layout)
             .map(Instance::Repeated)
-            .context("parsing grid XLSX input payload");
-    }
-    if let Some(layout) = &options.xlsx_worksheet_set {
-        if options.xlsx_composite.is_some() || has_legacy_xlsx_layout(options) {
-            bail!("`xlsx_worksheet_set` conflicts with other XLSX layout options");
+            .context("parsing grid XLSX input payload"),
+        mapping::XlsxLayoutRef::WorksheetSet(layout) => {
+            format_xlsx::from_bytes_worksheet_set(bytes, schema, layout)
+                .context("parsing worksheet-set XLSX input payload")
         }
-        return format_xlsx::from_bytes_worksheet_set(bytes, schema, layout)
-            .context("parsing worksheet-set XLSX input payload");
-    }
-    if let Some(layout) = &options.xlsx_composite {
-        if has_legacy_xlsx_layout(options) {
-            bail!("`xlsx_composite` conflicts with legacy XLSX layout options");
+        mapping::XlsxLayoutRef::Composite(layout) => {
+            format_xlsx::from_bytes_composite(bytes, schema, layout)
+                .context("parsing composite XLSX input payload")
         }
-        return format_xlsx::from_bytes_composite(bytes, schema, layout)
-            .context("parsing composite XLSX input payload");
+        mapping::XlsxLayoutRef::Transposed { sheet, rows } => {
+            let rows = format_xlsx::from_bytes_transposed(bytes, schema, sheet, rows)
+                .context("parsing XLSX input payload")?;
+            Ok(Instance::Repeated(rows))
+        }
+        mapping::XlsxLayoutRef::Flat {
+            sheet,
+            start_row,
+            columns,
+            has_header,
+            ..
+        } => {
+            let rows =
+                format_xlsx::from_bytes(bytes, schema, sheet, start_row, columns, has_header)
+                    .context("parsing XLSX input payload")?;
+            Ok(Instance::Repeated(rows))
+        }
     }
-    if !options.xlsx_rows.is_empty() && !options.xlsx_headers.is_empty() {
-        bail!("transposed XLSX input cannot be combined with flat header overrides");
-    }
-    let rows = if options.xlsx_rows.is_empty() {
-        format_xlsx::from_bytes(
-            bytes,
-            schema,
-            options.xlsx_sheet.as_deref(),
-            options.xlsx_start_row.unwrap_or(1),
-            &options.xlsx_columns,
-            options.has_header_row.unwrap_or(true),
-        )
-    } else {
-        format_xlsx::from_bytes_transposed(
-            bytes,
-            schema,
-            options.xlsx_sheet.as_deref(),
-            &options.xlsx_rows,
-        )
-    }
-    .context("parsing XLSX input payload")?;
-    Ok(Instance::Repeated(rows))
 }
 
 #[cfg(test)]
