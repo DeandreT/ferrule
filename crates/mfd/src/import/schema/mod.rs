@@ -153,6 +153,22 @@ pub(super) fn refine_copied_fallback_target_groups(
     );
 }
 
+pub(super) fn refine_copied_edi_parser_error_source_shapes(
+    components: &mut [SchemaComponent],
+    edge_from: &BTreeMap<u32, u32>,
+    copy_all_targets: &BTreeSet<u32>,
+    virtual_edi_parser_error_outputs: &BTreeSet<u32>,
+    authoritative_edi_target_inputs: &BTreeSet<u32>,
+) {
+    edi::refine_copied_parser_error_source_shapes(
+        components,
+        edge_from,
+        copy_all_targets,
+        virtual_edi_parser_error_outputs,
+        authoritative_edi_target_inputs,
+    );
+}
+
 pub(super) fn read_xlsx_component(
     component: &roxmltree::Node<'_, '_>,
     warnings: &mut Vec<String>,
@@ -1056,12 +1072,27 @@ pub(super) fn read_csv_component(
 /// external configuration files are not portable with the design, so the
 /// fallback preserves connected paths while being explicit about the lost
 /// types, qualifiers, and exact cardinalities.
+#[cfg(test)]
 pub(super) fn read_edi_component(
     component: &roxmltree::Node,
     resources: &ResourceResolver,
     warnings: &mut Vec<String>,
 ) -> Option<SchemaComponent> {
     edi::read(
+        component,
+        resources.mapping_path(),
+        Some(resources),
+        warnings,
+        true,
+    )
+}
+
+pub(super) fn read_edi_component_with_provenance(
+    component: &roxmltree::Node,
+    resources: &ResourceResolver,
+    warnings: &mut Vec<String>,
+) -> Option<edi::EdiComponentRead> {
+    edi::read_with_provenance(
         component,
         resources.mapping_path(),
         Some(resources),
