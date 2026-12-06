@@ -56,9 +56,14 @@ fn read_json_component_resolved(
 
     // Strip the synthetic FileInstance/document levels down to the JSON
     // document root wrapper (an entry conventionally named `root`).
+    // Skip a validated static `compute-when="once"` sibling on JSON variables.
+    let is_variable_decl = data
+        .children()
+        .any(|n| n.has_tag_name("parameter") && n.attribute("usageKind") == Some("variable"));
     let mut entry = root_el
         .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "entry")?;
+        .filter(|n| n.is_element() && n.tag_name().name() == "entry")
+        .find(|n| !(is_variable_decl && json_variable::is_static_compute_when_once(root_el, *n)))?;
     while matches!(
         entry.attribute("name"),
         Some("FileInstance") | Some("document")

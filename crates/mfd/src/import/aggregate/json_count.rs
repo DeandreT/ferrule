@@ -38,24 +38,27 @@ impl GraphBuilder<'_> {
             }
             if let Some(intermediate) = self.intermediate_feed(feed) {
                 pending.push(intermediate.feed);
-                for variable in self
-                    .intermediates
-                    .iter()
-                    .copied()
-                    .filter(|component| component.output_keys.contains(&feed))
-                {
-                    if let Some(output_path) = variable.ports.get(&feed) {
-                        for (key, candidate_path) in &variable.ports {
-                            if variable.input_keys.contains(key)
-                                && candidate_path.len() < output_path.len()
-                                && output_path.starts_with(candidate_path)
-                                && let Some(&ancestor_feed) = self.edge_from.get(key)
-                            {
-                                pending.push(ancestor_feed);
-                            }
+            }
+            let mut matched_variable = false;
+            for variable in self
+                .intermediates
+                .iter()
+                .copied()
+                .filter(|component| component.output_keys.contains(&feed))
+            {
+                matched_variable = true;
+                if let Some(output_path) = variable.ports.get(&feed) {
+                    for (key, candidate_path) in &variable.ports {
+                        if variable.input_keys.contains(key)
+                            && output_path.starts_with(candidate_path)
+                            && let Some(&upstream) = self.edge_from.get(key)
+                        {
+                            pending.push(upstream);
                         }
                     }
                 }
+            }
+            if matched_variable {
                 continue;
             }
             let Some(&idx) = self.fn_by_output.get(&feed) else {
@@ -129,14 +132,29 @@ impl GraphBuilder<'_> {
             return None;
         }
         let output_path = variable.ports.get(&feed)?;
+        let repeating_json_group = variable.format == ComponentFormat::Json
+            && schema_node_at(&variable.schema, output_path).is_some_and(|node| node.repeating);
         let mut matching_inputs = variable.ports.iter().filter_map(|(key, path)| {
             (variable.input_keys.contains(key) && path == output_path)
-                .then(|| self.edge_from.get(key).copied())
+                .then(|| self.edge_from.get(key).copied().map(|edge| (*key, edge)))
                 .flatten()
         });
-        let upstream = matching_inputs.next()?;
+        let (input_key, upstream) = matching_inputs.next()?;
         if matching_inputs.next().is_some() {
             return None;
+        }
+        // Keep array-container ports distinct from item/object ports on repeating JSON variables
+        // and require a proved item/object role on both sides (never a raw array container).
+        if repeating_json_group {
+            let output_role = variable.json_array_role(feed);
+            if !matches!(
+                output_role,
+                Some(JsonArrayRole::Item | JsonArrayRole::ItemObject)
+            ) || output_role != json_array_input_role(variable, input_key)
+                || is_json_array_container_feed(self, upstream)
+            {
+                return None;
+            }
         }
         let resolved = self.resolve_plain_source_group_inner(upstream, remaining_hops - 1)?;
         if !self.verify_plain_variable_ancestors(
@@ -161,13 +179,22 @@ impl GraphBuilder<'_> {
             let prefix = &path[..prefix_len];
             let mut drivers = variable.ports.iter().filter_map(|(key, candidate_path)| {
                 (variable.input_keys.contains(key) && candidate_path.as_slice() == prefix)
-                    .then(|| self.edge_from.get(key).copied())
+                    .then(|| self.edge_from.get(key).copied().map(|edge| (*key, edge)))
                     .flatten()
             });
-            let Some(driver_feed) = drivers.next() else {
+            let Some((driver_key, driver_feed)) = drivers.next() else {
                 continue;
             };
             if drivers.next().is_some() {
+                return false;
+            }
+            if variable.format == ComponentFormat::Json
+                && schema_node_at(&variable.schema, prefix).is_some_and(|node| node.repeating)
+                && (!matches!(
+                    json_array_input_role(variable, driver_key),
+                    Some(JsonArrayRole::Item | JsonArrayRole::ItemObject)
+                ) || is_json_array_container_feed(self, driver_feed))
+            {
                 return false;
             }
             let Some(ancestor) = self.resolve_plain_source_group_inner(driver_feed, remaining_hops)
@@ -242,13 +269,22 @@ impl GraphBuilder<'_> {
             let prefix = &output_path[..prefix_len];
             let mut drivers = variable.ports.iter().filter_map(|(key, path)| {
                 (variable.input_keys.contains(key) && path.as_slice() == prefix)
-                    .then(|| self.edge_from.get(key).copied())
+                    .then(|| self.edge_from.get(key).copied().map(|edge| (*key, edge)))
                     .flatten()
             });
-            let Some(driver_feed) = drivers.next() else {
+            let Some((driver_key, driver_feed)) = drivers.next() else {
                 continue;
             };
             if drivers.next().is_some() {
+                return None;
+            }
+            if variable.format == ComponentFormat::Json
+                && schema_node_at(&variable.schema, prefix).is_some_and(|node| node.repeating)
+                && (!matches!(
+                    json_array_input_role(variable, driver_key),
+                    Some(JsonArrayRole::Item | JsonArrayRole::ItemObject)
+                ) || is_json_array_container_feed(self, driver_feed))
+            {
                 return None;
             }
             let resolved = self.resolve_plain_source_group(driver_feed)?;
@@ -929,7 +965,7 @@ impl GraphBuilder<'_> {
                         anchor,
                     )
                 } else {
-                    Some(self.context_path(row_source_path))
+                    self.collection_path(row_source_path.source, &row_source_path.path)
                 }
             }
         }
@@ -1360,6 +1396,27 @@ impl GraphBuilder<'_> {
             args,
         }))
     }
+}
+
+fn json_array_input_role(variable: &SchemaComponent, key: u32) -> Option<JsonArrayRole> {
+    variable.unambiguous_declared_input(key).then(|| {
+        variable
+            .port_declarations
+            .as_ref()
+            .and_then(|facts| facts.json_array_role(key))
+    })?
+}
+
+fn is_json_array_container_feed(builder: &GraphBuilder<'_>, feed: u32) -> bool {
+    builder.source_abs_path(feed).is_some_and(|source_path| {
+        builder
+            .sources
+            .get(source_path.source)
+            .is_some_and(|source| {
+                source.format == ComponentFormat::Json
+                    && source.json_array_role(feed) == Some(JsonArrayRole::Array)
+            })
+    })
 }
 
 fn is_ordinary_json_source(source: &SchemaComponent) -> bool {

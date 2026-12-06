@@ -276,6 +276,25 @@ impl GraphBuilder<'_> {
             if let Some(intermediate) = self.intermediate_feed(feed) {
                 pending.push(intermediate.feed);
             }
+            // Repeating JSON variables with descendant scalar inputs do not yield
+            // an `intermediate_feed`, so also trace matching/enclosing inputs directly.
+            for variable in self
+                .intermediates
+                .iter()
+                .copied()
+                .filter(|component| component.output_keys.contains(&feed))
+            {
+                if let Some(output_path) = variable.ports.get(&feed) {
+                    for (key, candidate_path) in &variable.ports {
+                        if variable.input_keys.contains(key)
+                            && output_path.starts_with(candidate_path)
+                            && let Some(&upstream) = self.edge_from.get(key)
+                        {
+                            pending.push(upstream);
+                        }
+                    }
+                }
+            }
             let Some(&idx) = self.fn_by_output.get(&feed) else {
                 continue;
             };
