@@ -317,6 +317,15 @@ pub(super) fn build(
     if markers.len() < 2 || !feeds.iter().any(|feed| conditional_feed(*feed, builder)) {
         return None;
     }
+    // When every connected clone is driven by a well-formed conditional over a
+    // repeating source collection strictly below the enclosing frame, let the
+    // repeating-collection lowering emit filtered source iterations instead of
+    // forcing enclosing-frame OptionalPresence.
+    if is_deeper_repeating_conditional_iteration(
+        iteration, path, &markers, &feeds, target, builder, scopes,
+    ) {
+        return None;
+    }
     let plans = match plan(
         path, &markers, iteration, target, bindings, builder, scopes, declared,
     ) {
@@ -357,6 +366,149 @@ fn conditional_feed(feed: u32, builder: &GraphBuilder<'_>) -> bool {
         .and_then(|index| builder.fn_components.get(*index))
         .is_some_and(|component| {
             component.library == "core" && component.kind == 4 && component.name == "if-else"
+        })
+}
+
+fn is_deeper_repeating_conditional_iteration(
+    iteration: &TargetIteration,
+    path: &[String],
+    markers: &[u32],
+    feeds: &[u32],
+    target: &SchemaComponent,
+    builder: &GraphBuilder<'_>,
+    scopes: &ScopeBuilder,
+) -> bool {
+    if iteration.output != IterationOutput::Repeated
+        || iteration.join.is_some()
+        || iteration.projects_whole_group
+        || iteration
+            .additional_feeds
+            .iter()
+            .any(|(_, _, copy_all)| *copy_all)
+    {
+        return false;
+    }
+    for marker in markers {
+        let mut has_descendant = false;
+        let mut drivers = Vec::new();
+        for (input, input_path) in &target.ports {
+            if !input_path.starts_with(path)
+                || !builder.edge_from.contains_key(input)
+                || !target
+                    .input_ancestors
+                    .get(input)
+                    .is_some_and(|ancestors| ancestors.contains(marker))
+            {
+                continue;
+            }
+            if input_path == path {
+                drivers.push(builder.edge_from[input]);
+            } else {
+                has_descendant = true;
+            }
+        }
+        if drivers.is_empty() && has_descendant {
+            return false;
+        }
+        if drivers.len() > 1 || drivers.iter().any(|feed| !feeds.contains(feed)) {
+            return false;
+        }
+    }
+    let enclosing = scopes.enclosing_anchor(path);
+    !feeds.is_empty()
+        && feeds.iter().all(|feed| {
+            is_qualified_conditional_repeating_feed(
+                *feed, &enclosing, path, target, builder, scopes,
+            )
+        })
+}
+
+/// Whether `feed` is a well-formed core `if-else` whose scalar operands belong
+/// to a repeating source group strictly below `enclosing`, and every repeating
+/// target ancestor above `target_path` is already iterated.
+pub(super) fn is_qualified_conditional_repeating_feed(
+    feed: u32,
+    enclosing: &[String],
+    target_path: &[String],
+    target: &SchemaComponent,
+    builder: &GraphBuilder<'_>,
+    scopes: &ScopeBuilder,
+) -> bool {
+    if !schema_node_at(&target.schema, target_path)
+        .is_some_and(|node| node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
+    {
+        return false;
+    }
+    for length in 0..target_path.len() {
+        let ancestor = &target_path[..length];
+        if schema_node_at(&target.schema, ancestor).is_some_and(|node| node.repeating)
+            && !scopes.anchors.contains_key(ancestor)
+        {
+            return false;
+        }
+    }
+    if !conditional_feed(feed, builder) || !unique_producer(feed, builder) {
+        return false;
+    }
+    let Some(component) = builder
+        .fn_by_output
+        .get(&feed)
+        .and_then(|index| builder.fn_components.get(*index))
+    else {
+        return false;
+    };
+    if !component.raw_single_output_valid
+        || component.output_pins.as_slice() != [Some(feed)]
+        || component.outputs.as_slice() != [feed]
+    {
+        return false;
+    }
+    let Some(operator) = component
+        .presence_operator
+        .as_ref()
+        .filter(|operator| operator.output == feed)
+    else {
+        return false;
+    };
+    if operator.inputs.len() != 3
+        || operator.feeds.len() != 3
+        || operator.inputs[0].is_none()
+        || (operator.inputs[1].is_none() && operator.inputs[2].is_none())
+    {
+        return false;
+    }
+    for (input, raw_feed) in operator.inputs.iter().zip(&operator.feeds) {
+        if let Some(input) = input
+            && builder.edge_from.get(input).copied() != *raw_feed
+        {
+            return false;
+        }
+    }
+    let resolved = builder.resolve_iteration_feed(feed);
+    if resolved.source_key != feed {
+        return false;
+    }
+    let Some(collection) = resolved.computed_source else {
+        return false;
+    };
+    if !builder
+        .schema_node(&collection)
+        .is_some_and(|node| node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
+    {
+        return false;
+    }
+    let context = builder.context_path(&collection);
+    if !(context.starts_with(enclosing) && context.len() > enclosing.len()) {
+        return false;
+    }
+    let Some(dependencies) = builder.scalar_dependencies(feed) else {
+        return false;
+    };
+    !dependencies.is_empty()
+        && dependencies.iter().all(|dependency| {
+            builder
+                .schema_node(dependency)
+                .is_some_and(|node| !node.repeating && node.is_scalar())
         })
 }
 

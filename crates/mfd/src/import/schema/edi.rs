@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ir::{SchemaKind, SchemaNode};
@@ -9,7 +9,13 @@ use mapping::{
 
 use crate::resource::ResourceResolver;
 
-use super::{ComponentFormat, SchemaComponent};
+use super::{ComponentFormat, SchemaComponent, schema_node_at};
+
+pub(in crate::import) struct EdiComponentRead {
+    pub(in crate::import) component: SchemaComponent,
+    pub(in crate::import) virtual_parser_error_leaf_outputs: BTreeSet<u32>,
+    pub(in crate::import) authoritative_schema: bool,
+}
 
 #[path = "edi/config_source.rs"]
 mod config_source;
@@ -119,6 +125,17 @@ pub(super) fn read(
     warnings: &mut Vec<String>,
     runtime_boundary: bool,
 ) -> Option<SchemaComponent> {
+    read_with_provenance(component, mfd_path, resources, warnings, runtime_boundary)
+        .map(|read| read.component)
+}
+
+pub(super) fn read_with_provenance(
+    component: &roxmltree::Node,
+    mfd_path: &Path,
+    resources: Option<&ResourceResolver>,
+    warnings: &mut Vec<String>,
+    runtime_boundary: bool,
+) -> Option<EdiComponentRead> {
     let name = component.attribute("name").unwrap_or_default().to_string();
     let data = component
         .children()
@@ -390,10 +407,11 @@ pub(super) fn read(
             }
         };
     }
+    let mut virtual_parser_error_leaf_outputs = BTreeSet::new();
     if !is_variable && has_compiled_schema && kind == "EDIX12" {
         // Occurrence proof cannot use virtual entries merged after compilation.
         let compiled_schema = schema.clone();
-        merge_parser_error_entries(&entry, &mut schema);
+        merge_parser_error_entries(&entry, &mut schema, &mut virtual_parser_error_leaf_outputs);
         occurrence_authoritative &= schema == compiled_schema;
     }
     // External configuration compilation is authoritative. Embedded Ferrule
@@ -487,64 +505,68 @@ pub(super) fn read(
         ));
     }
 
-    Some(SchemaComponent {
-        name,
-        format: ComponentFormat::Edi,
-        schema,
-        input_instance: text
-            .attribute("inputinstance")
-            .map(str::to_string)
-            .or_else(|| super::nested_file_instance(&root, "inputinstance")),
-        output_instance: text
-            .attribute("outputinstance")
-            .map(str::to_string)
-            .or_else(|| super::nested_file_instance(&root, "outputinstance")),
-        options: if is_variable {
-            FormatOptions::default()
-        } else {
-            FormatOptions {
-                lenient_segments: true,
-                edi_kind: match kind {
-                    "EDIX12" => Some(EdiBoundaryKind::X12),
-                    "EDIFACT" => Some(EdiBoundaryKind::Edifact),
-                    "EDIHL7" => Some(EdiBoundaryKind::Hl7),
-                    "EDITRADACOMS" => Some(EdiBoundaryKind::Tradacoms),
-                    "EDIFIXED" => Some(EdiBoundaryKind::Idoc),
-                    "SWIFTMT" => Some(EdiBoundaryKind::SwiftMt),
-                    _ => None,
-                },
-                edi_config_reference: edi_config_dependency,
-                edi_implied_decimals,
-                edi_lexical_formats,
-                edi_value_constraints,
-                edi_autocomplete,
-                x12_separators,
-                x12_interchange_version,
-                idoc,
-                idoc_native_config,
-                idoc_native_text_settings,
-                swift_mt,
-                ..FormatOptions::default()
-            }
+    Some(EdiComponentRead {
+        component: SchemaComponent {
+            name,
+            format: ComponentFormat::Edi,
+            schema,
+            input_instance: text
+                .attribute("inputinstance")
+                .map(str::to_string)
+                .or_else(|| super::nested_file_instance(&root, "inputinstance")),
+            output_instance: text
+                .attribute("outputinstance")
+                .map(str::to_string)
+                .or_else(|| super::nested_file_instance(&root, "outputinstance")),
+            options: if is_variable {
+                FormatOptions::default()
+            } else {
+                FormatOptions {
+                    lenient_segments: true,
+                    edi_kind: match kind {
+                        "EDIX12" => Some(EdiBoundaryKind::X12),
+                        "EDIFACT" => Some(EdiBoundaryKind::Edifact),
+                        "EDIHL7" => Some(EdiBoundaryKind::Hl7),
+                        "EDITRADACOMS" => Some(EdiBoundaryKind::Tradacoms),
+                        "EDIFIXED" => Some(EdiBoundaryKind::Idoc),
+                        "SWIFTMT" => Some(EdiBoundaryKind::SwiftMt),
+                        _ => None,
+                    },
+                    edi_config_reference: edi_config_dependency,
+                    edi_implied_decimals,
+                    edi_lexical_formats,
+                    edi_value_constraints,
+                    edi_autocomplete,
+                    x12_separators,
+                    x12_interchange_version,
+                    idoc,
+                    idoc_native_config,
+                    idoc_native_text_settings,
+                    swift_mt,
+                    ..FormatOptions::default()
+                }
+            },
+            is_source: out_count >= in_count,
+            is_default_output: super::is_default_output(component),
+            is_variable,
+            is_pass_through: false,
+            compute_when_key: None,
+            ports,
+            input_keys,
+            output_keys,
+            input_ancestors,
+            input_branch_paths: ancestry.branches,
+            ambiguous_branch_inputs: ancestry.ambiguous_inputs,
+            has_target_node_controls: super::has_target_node_controls(component),
+            json_schema_authoritative: false,
+            port_declarations: Some(declarations.finish(root)),
+            db_queries: Vec::new(),
+            db_xml_columns: BTreeMap::new(),
+            dynamic_json: None,
+            target_schema_hints: None,
         },
-        is_source: out_count >= in_count,
-        is_default_output: super::is_default_output(component),
-        is_variable,
-        is_pass_through: false,
-        compute_when_key: None,
-        ports,
-        input_keys,
-        output_keys,
-        input_ancestors,
-        input_branch_paths: ancestry.branches,
-        ambiguous_branch_inputs: ancestry.ambiguous_inputs,
-        has_target_node_controls: super::has_target_node_controls(component),
-        json_schema_authoritative: false,
-        port_declarations: Some(declarations.finish(root)),
-        db_queries: Vec::new(),
-        db_xml_columns: BTreeMap::new(),
-        dynamic_json: None,
-        target_schema_hints: None,
+        virtual_parser_error_leaf_outputs,
+        authoritative_schema: has_compiled_schema || has_embedded_schema,
     })
 }
 
@@ -976,10 +998,208 @@ fn typed_entry_tree_schema(entry: &roxmltree::Node<'_, '_>, is_root: bool) -> Op
     Some(node)
 }
 
+/// Virtual X12 `ParserErrors_*` entries have no external configuration
+/// definition, so an unexpanded copy-all source entry stays a placeholder
+/// string leaf during entry-tree inference. When a copy-all edge connects it
+/// to one matching non-repeating group on a typed X12 target (such as `C030`,
+/// `MF_AK5 -> AK5`, or `MF_AK9 -> AK9`) with no descendant bindings or
+/// competing target shape, recover its group structure from that target.
+pub(super) fn refine_copied_parser_error_source_shapes(
+    components: &mut [SchemaComponent],
+    edge_from: &BTreeMap<u32, u32>,
+    copy_all_targets: &BTreeSet<u32>,
+    virtual_edi_parser_error_outputs: &BTreeSet<u32>,
+    authoritative_edi_target_inputs: &BTreeSet<u32>,
+) {
+    if virtual_edi_parser_error_outputs.is_empty() || authoritative_edi_target_inputs.is_empty() {
+        return;
+    }
+    let mut inferred = BTreeMap::<(usize, Vec<String>), Option<SchemaNode>>::new();
+    let mut rejected = BTreeSet::<(usize, Vec<String>)>::new();
+    for target in components.iter().filter(|component| {
+        component.format == ComponentFormat::Edi
+            && component.is_target()
+            && component.options.edi_kind == Some(EdiBoundaryKind::X12)
+    }) {
+        for (input, target_path) in &target.ports {
+            if target_path.is_empty()
+                || !copy_all_targets.contains(input)
+                || !authoritative_edi_target_inputs.contains(input)
+            {
+                continue;
+            }
+            let Some(feed) = edge_from
+                .get(input)
+                .filter(|feed| virtual_edi_parser_error_outputs.contains(feed))
+            else {
+                continue;
+            };
+            let Some(target_group) = schema_node_at(&target.schema, target_path)
+                .filter(|node| !node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
+            else {
+                continue;
+            };
+            if target.ports.iter().any(|(descendant, path)| {
+                path.len() > target_path.len()
+                    && path.starts_with(target_path)
+                    && edge_from.contains_key(descendant)
+            }) {
+                continue;
+            }
+            let mut owners = components.iter().enumerate().filter_map(|(index, source)| {
+                (source.format == ComponentFormat::Edi
+                    && source.is_source
+                    && !source.is_variable
+                    && source.options.edi_kind == Some(EdiBoundaryKind::X12)
+                    && source.output_keys.contains(feed))
+                .then_some((index, source))
+            });
+            let Some((source_index, source)) = owners.next() else {
+                continue;
+            };
+            if owners.next().is_some() {
+                continue;
+            }
+            let Some(source_path) = source.ports.get(feed) else {
+                continue;
+            };
+            let Some(source_node) = schema_node_at(&source.schema, source_path) else {
+                continue;
+            };
+            if !is_plain_virtual_parser_error_leaf(source_node)
+                || !parser_error_source_matches_target(&source_node.name, &target_group.name)
+            {
+                continue;
+            }
+            if source.output_keys.iter().any(|output| {
+                source.ports.get(output).is_some_and(|path| {
+                    path.len() > source_path.len() && path.starts_with(source_path)
+                })
+            }) {
+                continue;
+            }
+            let Some(replacement) =
+                sanitize_virtual_parser_error_group(&source_node.name, target_group, 0)
+            else {
+                continue;
+            };
+            let key = (source_index, source_path.clone());
+            inferred
+                .entry(key.clone())
+                .and_modify(|candidate| {
+                    if candidate.as_ref() != Some(&replacement) {
+                        *candidate = None;
+                        rejected.insert(key.clone());
+                    }
+                })
+                .or_insert(Some(replacement));
+        }
+    }
+    for ((source_index, source_path), replacement) in inferred {
+        if rejected.contains(&(source_index, source_path.clone())) {
+            continue;
+        }
+        let Some(replacement) = replacement else {
+            continue;
+        };
+        if let Some(source) = components
+            .get_mut(source_index)
+            .and_then(|component| schema_node_at_mut(&mut component.schema, &source_path))
+        {
+            *source = replacement;
+        }
+    }
+}
+
+fn is_plain_virtual_parser_error_leaf(node: &SchemaNode) -> bool {
+    !node.repeating
+        && matches!(
+            node.kind,
+            SchemaKind::Scalar {
+                ty: ir::ScalarType::String
+            }
+        )
+        && node.fixed.is_none()
+        && node.default.is_none()
+        && node.value_generation.is_none()
+}
+
+fn parser_error_source_matches_target(source_name: &str, target_name: &str) -> bool {
+    if source_name.starts_with("ParserErrors_")
+        || target_name.starts_with("ParserErrors_")
+        || is_x12_envelope_segment(target_name)
+    {
+        return false;
+    }
+    source_name == target_name
+        || is_inferred_segment(source_name) && source_name.strip_prefix("MF_") == Some(target_name)
+}
+
+fn is_x12_envelope_segment(name: &str) -> bool {
+    let segment = name.strip_prefix("MF_").unwrap_or(name);
+    matches!(segment, "ISA" | "GS" | "ST" | "SE" | "GE" | "IEA")
+}
+
+fn sanitize_virtual_parser_error_group(
+    name: &str,
+    target_group: &SchemaNode,
+    depth: usize,
+) -> Option<SchemaNode> {
+    if depth > 8 || target_group.repeating || is_x12_envelope_segment(name) {
+        return None;
+    }
+    let SchemaKind::Group {
+        children,
+        dynamic: None,
+        ..
+    } = &target_group.kind
+    else {
+        return None;
+    };
+    if children.is_empty() {
+        return None;
+    }
+    let mut sanitized = Vec::with_capacity(children.len());
+    for child in children {
+        if child.repeating
+            || child.name.starts_with("ParserErrors_")
+            || is_x12_envelope_segment(&child.name)
+        {
+            return None;
+        }
+        let next = match &child.kind {
+            SchemaKind::Scalar { ty } => SchemaNode::scalar(child.name.clone(), *ty),
+            SchemaKind::Group { .. } => {
+                sanitize_virtual_parser_error_group(&child.name, child, depth + 1)?
+            }
+            SchemaKind::ScalarUnion { .. } => return None,
+        };
+        sanitized.push(next);
+    }
+    Some(SchemaNode::group(name, sanitized))
+}
+
+fn schema_node_at_mut<'a>(
+    mut schema: &'a mut SchemaNode,
+    path: &[String],
+) -> Option<&'a mut SchemaNode> {
+    for segment in path {
+        let SchemaKind::Group { children, .. } = &mut schema.kind else {
+            return None;
+        };
+        schema = children.iter_mut().find(|child| child.name == *segment)?;
+    }
+    Some(schema)
+}
+
 /// The reference application exposes parser-generated acknowledgement details as virtual X12
 /// entry branches. They are not part of the message configuration, but their
 /// connected scalar ports still need schema identities for graph validation.
-fn merge_parser_error_entries(entry: &roxmltree::Node, schema: &mut SchemaNode) {
+fn merge_parser_error_entries(
+    entry: &roxmltree::Node,
+    schema: &mut SchemaNode,
+    virtual_leaf_outputs: &mut BTreeSet<u32>,
+) {
     let SchemaKind::Group { children, .. } = &mut schema.kind else {
         return;
     };
@@ -991,13 +1211,32 @@ fn merge_parser_error_entries(entry: &roxmltree::Node, schema: &mut SchemaNode) 
                 && let Some(parser_errors) =
                     entry_tree_schema(&child_entry, false, parent_is_segment)
             {
+                for member in child_entry
+                    .children()
+                    .filter(|node| node.has_tag_name("entry"))
+                {
+                    collect_virtual_leaf_outkeys(&member, virtual_leaf_outputs);
+                }
                 children.push(parser_errors);
             }
             continue;
         }
         if let Some(child_schema) = children.iter_mut().find(|child| child.name == name) {
-            merge_parser_error_entries(&child_entry, child_schema);
+            merge_parser_error_entries(&child_entry, child_schema, virtual_leaf_outputs);
         }
+    }
+}
+
+fn collect_virtual_leaf_outkeys(entry: &roxmltree::Node, outkeys: &mut BTreeSet<u32>) {
+    let mut has_child_entry = false;
+    for child in entry.children().filter(|node| node.has_tag_name("entry")) {
+        has_child_entry = true;
+        collect_virtual_leaf_outkeys(&child, outkeys);
+    }
+    if !has_child_entry
+        && let Some(key) = entry.attribute("outkey").and_then(|key| key.parse().ok())
+    {
+        outkeys.insert(key);
     }
 }
 

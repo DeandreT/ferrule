@@ -856,6 +856,40 @@ fn build_one_with_singular_feeds(
             None => presence,
         });
     }
+    let enclosing_anchor = scopes.enclosing_anchor(&target_path);
+    if iteration.output == IterationOutput::Repeated
+        && join.is_none()
+        && sequence.is_none()
+        && conditional_group_driver::is_qualified_conditional_repeating_feed(
+            feed.source_key,
+            &enclosing_anchor,
+            &target_path,
+            target,
+            builder,
+            scopes,
+        )
+    {
+        let Some(selected) = builder.scalar_node_at_anchor(feed.source_key, &iteration_anchor)
+        else {
+            builder.warnings.push(format!(
+                "filter feeding `{}` has a missing or unsupported predicate; iteration skipped",
+                target_path.join("/")
+            ));
+            skipped.push(target_path);
+            return;
+        };
+        let presence = builder.alloc(Node::Call {
+            function: "exists".into(),
+            args: vec![selected],
+        });
+        filter = Some(match filter {
+            Some(existing) => builder.alloc(Node::Call {
+                function: "and".into(),
+                args: vec![existing, presence],
+            }),
+            None => presence,
+        });
+    }
     if !database_controls.windows.is_empty()
         && (feed.db_where_component.is_some()
             || feed.has_filter

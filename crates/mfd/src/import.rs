@@ -110,13 +110,13 @@ use graph::{GraphBuilder, read_copy_all_targets, read_edge_inputs};
 use pipeline::{TargetInputCoverage, entry_keys, trace_xml_sinks};
 use schema::{
     ComponentFormat, SchemaComponent, enrich_unresolved_edi_source_schemas, note_skipped_library,
-    read_csv_component, read_db_component_in_package, read_edi_component,
+    read_csv_component, read_db_component_in_package, read_edi_component_with_provenance,
     read_fixed_width_component, read_flextext_component, read_http_get_component,
     read_json_component_in_package, read_pdf_component, read_protobuf_component,
     read_schema_component_in_package, read_schema_component_in_package_with_provenance,
     read_wsdl_component, read_xbrl_component, read_xlsx_component,
-    refine_copied_fallback_source_shapes, refine_copied_fallback_target_groups,
-    refine_wsdl_target_schemas, schema_node_at,
+    refine_copied_edi_parser_error_source_shapes, refine_copied_fallback_source_shapes,
+    refine_copied_fallback_target_groups, refine_wsdl_target_schemas, schema_node_at,
 };
 
 pub(crate) fn parse_native_pdf_template_text(
@@ -527,6 +527,8 @@ fn import_resolved_attempt(
     let mut xml_boundary_witnesses = Vec::new();
     let mut fallback_xml_source_outputs = BTreeSet::new();
     let mut fallback_xml_target_inputs = BTreeSet::new();
+    let mut virtual_edi_parser_error_outputs = BTreeSet::new();
+    let mut authoritative_edi_target_inputs = BTreeSet::new();
     let source_node_functions = source_node_function::read(&mapping_el, &mut warnings);
 
     if let Some(children) = structure
@@ -756,8 +758,13 @@ fn import_resolved_attempt(
                             None => warnings.push(format!("skipped csv component `{name}`")),
                         }
                     } else if flavor == "edi" {
-                        match read_edi_component(&component, resources, &mut warnings) {
-                            Some(sc) => {
+                        match read_edi_component_with_provenance(
+                            &component,
+                            resources,
+                            &mut warnings,
+                        ) {
+                            Some(read) => {
+                                let sc = read.component;
                                 if !sc.is_variable {
                                     document_paths::warn_with_admitted_outputs(
                                         component,
@@ -769,6 +776,14 @@ fn import_resolved_attempt(
                                             .unwrap_or_default(),
                                         &mut warnings,
                                     );
+                                    if sc.is_source {
+                                        virtual_edi_parser_error_outputs
+                                            .extend(read.virtual_parser_error_leaf_outputs);
+                                    }
+                                }
+                                if read.authoritative_schema && sc.is_target() {
+                                    authoritative_edi_target_inputs
+                                        .extend(sc.input_keys.iter().copied());
                                 }
                                 schema_components.push(sc);
                             }
@@ -1229,6 +1244,13 @@ fn import_resolved_attempt(
         &fallback_xml_source_outputs,
         &fallback_xml_target_inputs,
         &mut warnings,
+    );
+    refine_copied_edi_parser_error_source_shapes(
+        &mut schema_components,
+        edge_from,
+        &copy_all_targets,
+        &virtual_edi_parser_error_outputs,
+        &authoritative_edi_target_inputs,
     );
     schema::restore_connected_structural_ports(&mut schema_components, edge_from);
     refine_copied_json_root_schemas(&mut schema_components, edge_from, &copy_all_targets);
