@@ -9,7 +9,7 @@ use crate::{
 };
 
 impl SchemaNode {
-    pub fn scalar(name: impl Into<String>, ty: ScalarType) -> Self {
+    fn with_kind(name: impl Into<String>, kind: SchemaKind) -> Self {
         Self {
             name: name.into(),
             xml_namespace: None,
@@ -56,8 +56,12 @@ impl SchemaNode {
             xml_repeating_sequences: Vec::new(),
             xml_repeating_choices: Vec::new(),
             database_relation: None,
-            kind: SchemaKind::Scalar { ty },
+            kind,
         }
+    }
+
+    pub fn scalar(name: impl Into<String>, ty: ScalarType) -> Self {
+        Self::with_kind(name, SchemaKind::Scalar { ty })
     }
 
     pub fn scalar_fixed(name: impl Into<String>, ty: ScalarType, value: impl Into<String>) -> Self {
@@ -67,111 +71,20 @@ impl SchemaNode {
     }
 
     pub fn scalar_union(name: impl Into<String>, types: ScalarTypeSet) -> Self {
-        Self {
-            name: name.into(),
-            xml_namespace: None,
-            xml_closed_source_selection: false,
-            xml_name_alternatives: Vec::new(),
-            xml_wildcard_namespace: None,
-            xml_wildcard_process_contents: XmlWildcardProcessContents::Skip,
-            xml_wildcard_excluded_names: None,
-            repeating: false,
-            recursive_ref: None,
-            attribute: false,
-            text: false,
-            nillable: false,
-            xml_optional: false,
-            xml_attribute_required: false,
-            nullable: false,
-            container_nullable: false,
-            json_object_item_nullable: None,
-            json_array_wrapper: false,
-            json_tuple: None,
-            json_any: false,
-            json_undeclared_property: false,
-            fixed: None,
-            json_allowed_values: None,
-            numeric_range: None,
-            json_multiple_of: None,
-            item_count_range: None,
-            json_contains: None,
-            json_dependent_schemas: None,
-            property_count_range: None,
-            json_property_dependencies: None,
-            json_pattern_property_names: None,
-            json_property_names: None,
-            json_unique_items: false,
-            string_length_range: None,
-            json_patterns: None,
-            json_formats: JsonFormatAnnotations::default(),
-            default: None,
-            value_generation: None,
-            alternative_mode: GroupAlternativeMode::Exclusive,
-            xml_alternative_kind: XmlAlternativeKind::XsiType,
-            xml_type_alternatives: false,
-            xml_default_type: None,
-            xml_repeating_sequences: Vec::new(),
-            xml_repeating_choices: Vec::new(),
-            database_relation: None,
-            kind: SchemaKind::ScalarUnion { types },
-        }
+        Self::with_kind(name, SchemaKind::ScalarUnion { types })
     }
 
     pub fn group(name: impl Into<String>, children: Vec<SchemaNode>) -> Self {
-        Self {
-            name: name.into(),
-            xml_namespace: None,
-            xml_closed_source_selection: false,
-            xml_name_alternatives: Vec::new(),
-            xml_wildcard_namespace: None,
-            xml_wildcard_process_contents: XmlWildcardProcessContents::Skip,
-            xml_wildcard_excluded_names: None,
-            repeating: false,
-            recursive_ref: None,
-            attribute: false,
-            text: false,
-            nillable: false,
-            xml_optional: false,
-            xml_attribute_required: false,
-            nullable: false,
-            container_nullable: false,
-            json_object_item_nullable: None,
-            json_array_wrapper: false,
-            json_tuple: None,
-            json_any: false,
-            json_undeclared_property: false,
-            fixed: None,
-            json_allowed_values: None,
-            numeric_range: None,
-            json_multiple_of: None,
-            item_count_range: None,
-            json_contains: None,
-            json_dependent_schemas: None,
-            property_count_range: None,
-            json_property_dependencies: None,
-            json_pattern_property_names: None,
-            json_property_names: None,
-            json_unique_items: false,
-            string_length_range: None,
-            json_patterns: None,
-            json_formats: JsonFormatAnnotations::default(),
-            default: None,
-            value_generation: None,
-            alternative_mode: GroupAlternativeMode::Exclusive,
-            xml_alternative_kind: XmlAlternativeKind::XsiType,
-            xml_type_alternatives: false,
-            xml_default_type: None,
-            xml_repeating_sequences: Vec::new(),
-            xml_repeating_choices: Vec::new(),
-            database_relation: None,
-            kind: SchemaKind::Group {
+        Self::with_kind(
+            name,
+            SchemaKind::Group {
                 children,
                 alternatives: Vec::new(),
                 required: Vec::new(),
                 xml_restricted_alternatives: Vec::new(),
                 dynamic: None,
             },
-        }
+        )
     }
 
     /// Creates a finite marker for an element whose group shape recursively

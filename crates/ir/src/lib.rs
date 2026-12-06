@@ -55,8 +55,8 @@ pub use primary_root::{
     primary_root_type_identity_is_valid, primary_root_xml_type_equals,
     xml_inactive_root_type_members_are_supported, xml_root_view_read_policy_is_supported,
 };
-pub use schema_node::SchemaNode;
 pub(crate) use schema_node::schema_deserialization_is_active;
+pub use schema_node::{SchemaJsonMetadata, SchemaNode, SchemaXmlMetadata};
 pub use xml_structured_input::{
     MAX_STRUCTURED_XML_DEPTH, MAX_STRUCTURED_XML_DOCUMENT_BYTES,
     MAX_STRUCTURED_XML_MATERIALIZED_BYTES, MAX_STRUCTURED_XML_MATERIALIZED_NODES,

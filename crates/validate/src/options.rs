@@ -1,5 +1,8 @@
 use ir::{SchemaKind, SchemaNode};
-use mapping::{EdiAutocomplete, EdiBoundaryKind, FormatOptions, WsdlMessageRole, XbrlBoundaryMode};
+use mapping::{
+    EdiAutocomplete, EdiBoundaryKind, FormatOptionFamilies, FormatOptions, WsdlMessageRole,
+    XbrlBoundaryMode, XlsxLayoutConflict, XlsxLayoutRef, XlsxRow,
+};
 
 use super::ValidationIssue;
 
@@ -46,26 +49,14 @@ pub(super) fn validate_csv_dialect_options(
     options: &FormatOptions,
     issues: &mut Vec<ValidationIssue>,
 ) {
-    let conflicting_format = options
-        .tabular_kind
-        .is_some_and(|kind| kind != mapping::TabularBoundaryKind::Csv)
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.xbrl.is_some()
-        || options.protobuf.is_some()
-        || options.wsdl.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || has_xlsx_format_options(options);
+    let allowed = FormatOptionFamilies::CSV_DIALECT
+        .union(FormatOptionFamilies::HEADER_ROW)
+        .union(FormatOptionFamilies::LENIENT_SEGMENTS);
+    let conflicting_format = options.format_families().has_other_than(allowed)
+        || options
+            .tabular_kind
+            .is_some_and(|kind| kind != mapping::TabularBoundaryKind::Csv)
+        || options.wsdl.is_some();
     if options.csv_preserve_empty_strings && conflicting_format {
         issues.push(ValidationIssue::new(
             location,
@@ -156,30 +147,13 @@ pub(super) fn validate_json5_options(
             "JSON5 document syntax cannot be combined with JSON Lines",
         ));
     }
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
+    if options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::JSON)
         || options.idoc_native_config.is_some()
         || options.idoc_native_text_settings.is_some()
-        || options.swift_mt.is_some()
-        || options.xml_document
         || options.wsdl.is_some()
-        || options.local_xml_file_set
         || options.tabular_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_xlsx_format_options(options)
     {
         issues.push(ValidationIssue::new(
             location,
@@ -207,13 +181,25 @@ pub(super) fn validate_structured_edi_options(
             "an unresolved EDI configuration dependency cannot be combined with an embedded EDI layout",
         ));
     }
-    if options.idoc.is_some() && has_non_idoc_format_options(options) {
+    if options.idoc.is_some()
+        && has_conflicting_format_options(
+            options,
+            FormatOptionFamilies::IDOC.union(FormatOptionFamilies::LENIENT_SEGMENTS),
+            false,
+        )
+    {
         issues.push(ValidationIssue::new(
             location,
             "`idoc` cannot be combined with another format's options",
         ));
     }
-    if options.swift_mt.is_some() && has_non_swift_format_options(options) {
+    if options.swift_mt.is_some()
+        && has_conflicting_format_options(
+            options,
+            FormatOptionFamilies::SWIFT_MT.union(FormatOptionFamilies::LENIENT_SEGMENTS),
+            true,
+        )
+    {
         issues.push(ValidationIssue::new(
             location,
             "`swift_mt` cannot be combined with another format's options",
@@ -297,59 +283,22 @@ pub(super) fn validate_idoc_native_options(
     }
 }
 
-fn has_non_idoc_format_options(options: &FormatOptions) -> bool {
-    options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.swift_mt.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
+fn has_conflicting_format_options(
+    options: &FormatOptions,
+    allowed: FormatOptionFamilies,
+    check_idoc_native: bool,
+) -> bool {
+    let allowed = allowed
+        .union(FormatOptionFamilies::EDI_KIND)
+        .union(FormatOptionFamilies::XML_DOCUMENT)
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET)
+        .union(FormatOptionFamilies::JSON);
+    options.format_families().has_other_than(allowed)
+        || (check_idoc_native
+            && (options.idoc_native_config.is_some()
+                || options.idoc_native_text_settings.is_some()))
         || options.json_lines
         || options.json5
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_xlsx_format_options(options)
-}
-
-fn has_non_swift_format_options(options: &FormatOptions) -> bool {
-    options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.idoc_native_config.is_some()
-        || options.idoc_native_text_settings.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.json_lines
-        || options.json5
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_xlsx_format_options(options)
-}
-
-fn has_xlsx_format_options(options: &FormatOptions) -> bool {
-    options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
 }
 
 pub(super) fn validate_external_source_options(
@@ -367,44 +316,12 @@ pub(super) fn validate_external_source_options(
             "captured external responses are valid only for mapping sources",
         ));
     }
-    if has_non_external_source_format_options(options) {
+    if has_conflicting_format_options(options, FormatOptionFamilies::EXTERNAL_SOURCE, true) {
         issues.push(ValidationIssue::new(
             location,
             "`external_source` cannot be combined with another format's options",
         ));
     }
-}
-
-fn has_non_external_source_format_options(options: &FormatOptions) -> bool {
-    options.lenient_segments
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.idoc_native_config.is_some()
-        || options.idoc_native_text_settings.is_some()
-        || options.swift_mt.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.json_lines
-        || options.json5
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
 }
 
 pub(super) fn validate_xbrl_options(
@@ -430,44 +347,12 @@ pub(super) fn validate_xbrl_options(
             format!("XBRL boundary mode `{actual_mode}` is invalid on a mapping {expected_side}"),
         ));
     }
-    if has_non_xbrl_format_options(options) {
+    if has_conflicting_format_options(options, FormatOptionFamilies::XBRL, true) {
         issues.push(ValidationIssue::new(
             location,
             "`xbrl` cannot be combined with another format's options",
         ));
     }
-}
-
-fn has_non_xbrl_format_options(options: &FormatOptions) -> bool {
-    options.lenient_segments
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.idoc.is_some()
-        || options.idoc_native_config.is_some()
-        || options.idoc_native_text_settings.is_some()
-        || options.swift_mt.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.json_lines
-        || options.json5
-        || options.protobuf.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
 }
 
 pub(super) fn validate_xlsx_options(
@@ -477,6 +362,7 @@ pub(super) fn validate_xlsx_options(
     source_side: bool,
     issues: &mut Vec<ValidationIssue>,
 ) {
+    let layout = options.xlsx_layout();
     let retained_layouts = usize::from(options.xlsx_composite.is_some())
         + usize::from(options.xlsx_worksheet_set.is_some())
         + usize::from(options.xlsx_grid.is_some())
@@ -484,29 +370,17 @@ pub(super) fn validate_xlsx_options(
     if retained_layouts > 1 {
         issues.push(ValidationIssue::new(
             location,
-            "retained XLSX composite, worksheet-set, grid, and hierarchical layouts are mutually exclusive",
+            XlsxLayoutConflict::MultipleRetainedLayouts.to_string(),
         ));
     }
-    let retained_layout = retained_layouts > 0;
     // Update-existing is checked against each layout below.
-    let legacy_layout = options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || !options.xlsx_rows.is_empty()
-        || options.has_header_row.is_some();
-    if retained_layout && legacy_layout {
+    if retained_layouts > 0 && options.has_flat_xlsx_layout() {
         issues.push(ValidationIssue::new(
             location,
-            "a retained XLSX layout cannot be combined with flat or transposed XLSX options",
+            XlsxLayoutConflict::RetainedWithLegacyOptions.to_string(),
         ));
     }
-    let non_flat_layout = !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some();
-    if !options.xlsx_headers.is_empty() && non_flat_layout {
+    if !options.xlsx_headers.is_empty() && !matches!(layout, Ok(XlsxLayoutRef::Flat { .. })) {
         issues.push(ValidationIssue::new(
             location,
             "`xlsx_headers` can be used only with a flat XLSX table",
@@ -531,12 +405,10 @@ pub(super) fn validate_xlsx_options(
         } else {
             None
         };
-        if let Some(layout) = refused_layout {
+        if let Some(refused) = refused_layout {
             issues.push(ValidationIssue::new(
                 location,
-                format!(
-                    "`xlsx_update_existing` cannot update {layout} XLSX layout; only flat tables and hierarchical layouts update existing workbooks"
-                ),
+                XlsxLayoutConflict::UpdateExistingUnsupportedLayout(refused).to_string(),
             ));
         }
     }
@@ -627,10 +499,11 @@ fn validate_transposed_xlsx_target(
     if options
         .xlsx_rows
         .iter()
-        .any(|row| !(1..=MAX_XLSX_ROW).contains(row) || !seen.insert(*row))
+        .any(|row| !(1..=XlsxRow::MAX).contains(row) || !seen.insert(*row))
     {
         refuse(format!(
-            "transposed XLSX target rows must be distinct worksheet rows from 1 to {MAX_XLSX_ROW}"
+            "transposed XLSX target rows must be distinct worksheet rows from 1 to {}",
+            XlsxRow::MAX
         ));
     }
     let SchemaKind::Group { children, .. } = &schema.kind else {
@@ -673,8 +546,6 @@ fn validate_transposed_xlsx_target(
     }
 }
 
-const MAX_XLSX_ROW: u32 = 1_048_576;
-
 pub(super) fn validate_wsdl_options(
     location: &str,
     options: &FormatOptions,
@@ -705,30 +576,11 @@ pub(super) fn validate_wsdl_options(
             "a WSDL message requires XML document identity",
         ));
     }
-    let conflict = options.edi_kind.is_some()
-        || options.idoc.is_some()
+    let allowed = FormatOptionFamilies::XML_DOCUMENT.union(FormatOptionFamilies::LENIENT_SEGMENTS);
+    let conflict = options.format_families().has_other_than(allowed)
         || options.idoc_native_config.is_some()
         || options.idoc_native_text_settings.is_some()
-        || options.swift_mt.is_some()
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json_lines
-        || options.json5
-        || options.tabular_kind.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || has_xlsx_format_options(options);
+        || options.tabular_kind.is_some();
     if conflict {
         issues.push(ValidationIssue::new(
             location,
@@ -791,5 +643,82 @@ mod idoc_text_tests {
                 .message
                 .contains("conflicts with the EDI autocomplete")
         }));
+    }
+
+    #[test]
+    fn format_family_cross_exclusions_preserve_allowed_combinations() {
+        let external = mapping::ExternalSourceOptions::user_function(
+            "lookup",
+            "captured external response",
+            mapping::ExternalPayloadFormat::Json,
+        )
+        .unwrap();
+        let mut issues = Vec::new();
+        validate_external_source_options(
+            "source",
+            &FormatOptions {
+                external_source: Some(external.clone()),
+                json_document: true,
+                xml_document: true,
+                ..FormatOptions::default()
+            },
+            true,
+            &mut issues,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+
+        for conflicting in [
+            FormatOptions {
+                external_source: Some(external.clone()),
+                json5: true,
+                ..FormatOptions::default()
+            },
+            FormatOptions {
+                external_source: Some(external.clone()),
+                json_lines: true,
+                ..FormatOptions::default()
+            },
+            FormatOptions {
+                external_source: Some(external),
+                xlsx_sheet: Some("Sheet1".into()),
+                ..FormatOptions::default()
+            },
+        ] {
+            issues.clear();
+            validate_external_source_options("source", &conflicting, true, &mut issues);
+            assert_eq!(issues.len(), 1, "{issues:?}");
+            assert_eq!(
+                issues[0].message,
+                "`external_source` cannot be combined with another format's options"
+            );
+        }
+
+        issues.clear();
+        validate_csv_dialect_options(
+            "source",
+            &FormatOptions {
+                csv_preserve_empty_strings: true,
+                csv_utf8_bom: true,
+                tabular_kind: Some(mapping::TabularBoundaryKind::Csv),
+                has_header_row: Some(true),
+                ..FormatOptions::default()
+            },
+            &mut issues,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+
+        validate_csv_dialect_options(
+            "source",
+            &FormatOptions {
+                csv_preserve_empty_strings: true,
+                csv_utf8_bom: true,
+                xlsx_sheet: Some("Sheet1".into()),
+                ..FormatOptions::default()
+            },
+            &mut issues,
+        );
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(issues[0].message.contains("csv_preserve_empty_strings"));
+        assert!(issues[1].message.contains("csv_utf8_bom"));
     }
 }

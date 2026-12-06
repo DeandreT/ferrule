@@ -2,7 +2,8 @@ use std::path::Path;
 
 use ir::{SchemaKind, SchemaNode};
 use mapping::{
-    ExternalPayloadFormat, FormatOptions, Project, Scope, ScopeConstruction, TabularBoundaryKind,
+    ExternalPayloadFormat, FormatOptionFamilies, FormatOptions, Project, Scope, ScopeConstruction,
+    TabularBoundaryKind,
 };
 
 use crate::MfdError;
@@ -793,28 +794,13 @@ fn validate_tabular_identity(
         return Ok(());
     }
     match (side_format(path, options), options.tabular_kind) {
-        (SideFormat::Csv, Some(TabularBoundaryKind::Csv))
-            if options.xlsx_sheet.is_some()
-                || options.xlsx_start_row.is_some()
-                || !options.xlsx_columns.is_empty()
-                || !options.xlsx_headers.is_empty()
-                || options.xlsx_update_existing
-                || !options.xlsx_rows.is_empty()
-                || options.xlsx_composite.is_some()
-                || options.xlsx_worksheet_set.is_some()
-                || options.xlsx_grid.is_some()
-                || options.xlsx_hierarchical.is_some() =>
-        {
+        (SideFormat::Csv, Some(TabularBoundaryKind::Csv)) if options.has_xlsx_options() => {
             Err(MfdError::Unsupported(format!(
                 "the {side_name} CSV fallback identity conflicts with XLSX layout options"
             )))
         }
         (SideFormat::Xlsx, Some(TabularBoundaryKind::Xlsx))
-            if options.delimiter.is_some()
-                || options.csv_quote.is_some()
-                || options.csv_quote_disabled
-                || options.csv_utf8_bom
-                || options.csv_preserve_empty_strings =>
+            if options.has_csv_dialect_options() =>
         {
             Err(MfdError::Unsupported(format!(
                 "the {side_name} XLSX fallback identity conflicts with CSV dialect options"
@@ -842,33 +828,11 @@ fn validate_xml_identity(
         .as_ref()
         .is_some_and(|boundary| boundary.payload() == ExternalPayloadFormat::Xml);
     let transport_conflict = options.http_get.is_some() && options.external_source.is_some();
-    if options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.json_document
-        || options.json_lines
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
+    let allowed = FormatOptionFamilies::XML_DOCUMENT
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET)
+        .union(FormatOptionFamilies::HTTP_GET)
+        .union(FormatOptionFamilies::EXTERNAL_SOURCE);
+    if options.format_families().has_other_than(allowed)
         || (options.local_xml_file_set
             && (options.http_get.is_some() || options.external_source.is_some()))
         || (options.external_source.is_some() && (!source || !external_xml))
@@ -949,31 +913,18 @@ fn nested_scopes(scope: &Scope) -> impl Iterator<Item = &Scope> {
 }
 
 fn has_conflicting_http_source_options(project: &Project) -> bool {
+    const FORBIDDEN: FormatOptionFamilies = FormatOptionFamilies::LENIENT_SEGMENTS
+        .union(FormatOptionFamilies::CSV_DIALECT)
+        .union(FormatOptionFamilies::HEADER_ROW)
+        .union(FormatOptionFamilies::FIXED_WIDTH)
+        .union(FormatOptionFamilies::EXTERNAL_SOURCE)
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET)
+        .union(FormatOptionFamilies::JSON)
+        .union(FormatOptionFamilies::XLSX);
     std::iter::once(&project.source_options)
         .chain(project.extra_sources.iter().map(|source| &source.options))
         .any(|options| {
-            options.http_get.is_some()
-                && (options.lenient_segments
-                    || options.delimiter.is_some()
-                    || options.csv_quote.is_some()
-                    || options.csv_quote_disabled
-                    || options.csv_utf8_bom
-                    || options.csv_preserve_empty_strings
-                    || options.has_header_row.is_some()
-                    || options.fixed_width.is_some()
-                    || options.external_source.is_some()
-                    || options.local_xml_file_set
-                    || options.json_document
-                    || options.json_lines
-                    || options.xlsx_sheet.is_some()
-                    || options.xlsx_start_row.is_some()
-                    || !options.xlsx_columns.is_empty()
-                    || !options.xlsx_headers.is_empty()
-                    || !options.xlsx_rows.is_empty()
-                    || options.xlsx_composite.is_some()
-                    || options.xlsx_worksheet_set.is_some()
-                    || options.xlsx_grid.is_some()
-                    || options.xlsx_hierarchical.is_some())
+            options.http_get.is_some() && options.format_families().intersects(FORBIDDEN)
         })
 }
 

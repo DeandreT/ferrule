@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use ir::{SchemaKind, SchemaNode};
 use mapping::{
-    ExternalHttpMode, ExternalPayloadFormat, ExternalSourceOrigin, FormatOptions, Project,
+    ExternalHttpMode, ExternalPayloadFormat, ExternalSourceOrigin, FormatOptionFamilies,
+    FormatOptions, Project,
 };
 
 use crate::MfdError;
@@ -155,22 +156,10 @@ fn validate_inline_response_constraints(schema: &SchemaNode) -> Result<(), MfdEr
             schema.name
         )));
     }
+    let json = schema.json_metadata();
     if !crate::import::presence::json_container_non_null(schema)
-        || schema.json_any
-        || schema.json_allowed_values.is_some()
-        || schema.numeric_range.is_some()
-        || schema.json_multiple_of.is_some()
-        || schema.item_count_range.is_some()
-        || schema.json_contains.is_some()
-        || schema.json_dependent_schemas.is_some()
-        || schema.property_count_range.is_some()
-        || schema.json_property_dependencies.is_some()
-        || schema.json_pattern_property_names.is_some()
-        || schema.json_property_names.is_some()
-        || schema.json_unique_items
-        || schema.string_length_range.is_some()
-        || schema.json_patterns.is_some()
-        || !schema.json_formats.is_empty()
+        || json.any
+        || json.has_constraints()
         || schema.default.is_some()
         || schema.value_generation.is_some()
     {
@@ -197,34 +186,10 @@ fn validate_inline_response_constraints(schema: &SchemaNode) -> Result<(), MfdEr
 }
 
 fn has_conflicting_options(options: &FormatOptions) -> bool {
-    options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.local_xml_file_set
-        || options.json_lines
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
+    let allowed = FormatOptionFamilies::EXTERNAL_SOURCE
+        .union(FormatOptionFamilies::XML_DOCUMENT)
+        .union(FormatOptionFamilies::JSON);
+    options.format_families().has_other_than(allowed) || options.json_lines || options.json5
 }
 
 pub(super) fn request_ports(options: &FormatOptions, keys: &mut KeyAlloc) -> Option<PortTree> {

@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     EffectivePresence, GroupAlternativeMode, SchemaKind, SchemaNode, XML_TEXT_FIELD,
-    XmlAlternativeKind, XmlNamespace, XmlOccurrence, XmlWildcardProcessContents,
-    primary_root_ncname_is_valid,
+    XmlAlternativeKind, XmlNamespace, XmlOccurrence, primary_root_ncname_is_valid,
 };
 
 #[cfg(test)]
@@ -125,40 +124,24 @@ fn xml_character(character: char) -> bool {
 }
 
 fn metadata_supported(schema: &SchemaNode) -> bool {
-    !schema.xml_closed_source_selection
-        && schema.xml_name_alternatives.is_empty()
-        && schema.xml_wildcard_namespace.is_none()
-        && schema.xml_wildcard_process_contents == XmlWildcardProcessContents::Skip
-        && schema.xml_wildcard_excluded_names.is_none()
+    let xml = schema.xml_metadata();
+    let json = schema.json_metadata();
+    !xml.closed_source_selection
+        && xml.name_alternatives.is_empty()
+        && !xml.has_wildcard()
+        && xml.alternative_kind == XmlAlternativeKind::XsiType
+        && !xml.type_alternatives
+        && xml.default_type.is_none()
+        && !xml.has_compositor_metadata()
+        && !json.has_nullability()
+        && json.tuple.is_none()
+        && !json.any
+        && !json.has_constraints()
         && schema.recursive_ref.is_none()
-        && !schema.nullable
-        && !schema.container_nullable
-        && schema.json_object_item_nullable.is_none()
-        && schema.json_tuple.is_none()
-        && !schema.json_any
         && schema.fixed.is_none()
         && schema.default.is_none()
-        && schema.json_allowed_values.is_none()
-        && schema.numeric_range.is_none()
-        && schema.json_multiple_of.is_none()
-        && schema.item_count_range.is_none()
-        && schema.json_contains.is_none()
-        && schema.json_dependent_schemas.is_none()
-        && schema.property_count_range.is_none()
-        && schema.json_property_dependencies.is_none()
-        && schema.json_pattern_property_names.is_none()
-        && schema.json_property_names.is_none()
-        && !schema.json_unique_items
-        && schema.string_length_range.is_none()
-        && schema.json_patterns.is_none()
-        && schema.json_formats.is_empty()
         && schema.value_generation.is_none()
         && schema.alternative_mode == GroupAlternativeMode::Exclusive
-        && schema.xml_alternative_kind == XmlAlternativeKind::XsiType
-        && !schema.xml_type_alternatives
-        && schema.xml_default_type.is_none()
-        && schema.xml_repeating_sequences.is_empty()
-        && schema.xml_repeating_choices.is_empty()
         && schema.database_relation.is_none()
 }
 

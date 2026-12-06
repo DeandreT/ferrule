@@ -3,7 +3,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use ir::{SchemaKind, SchemaNode};
-use mapping::{EdiAutocomplete, EdiBoundaryKind, EdiConfigDependency, FormatOptions};
+use mapping::{
+    EdiAutocomplete, EdiBoundaryKind, EdiConfigDependency, FormatOptionFamilies, FormatOptions,
+};
 
 use crate::MfdError;
 use crate::datatype::mfd_type_name;
@@ -89,33 +91,11 @@ pub(super) fn validate_side(
     let Some(kind) = options.edi_kind else {
         return Ok(());
     };
-    if options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json_lines
-        || options.pdf.is_some()
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
-    {
+    let allowed = FormatOptionFamilies::EDI_KIND
+        .union(FormatOptionFamilies::LENIENT_SEGMENTS)
+        .union(FormatOptionFamilies::IDOC)
+        .union(FormatOptionFamilies::SWIFT_MT);
+    if options.format_families().has_other_than(allowed) {
         return Err(MfdError::Unsupported(format!(
             "the {side_name} EDI boundary conflicts with another format's options"
         )));

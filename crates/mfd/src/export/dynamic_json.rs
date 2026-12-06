@@ -6,7 +6,8 @@ use std::path::Path;
 
 use ir::{ScalarType, SchemaKind, SchemaNode, Value};
 use mapping::{
-    FormatOptions, Graph, Node, NodeId, NodeInputSlot, Scope, ScopeConstruction, ScopeIteration,
+    FormatOptionFamilies, FormatOptions, Graph, Node, NodeId, NodeInputSlot, Scope,
+    ScopeConstruction, ScopeIteration,
 };
 
 use crate::MfdError;
@@ -130,37 +131,11 @@ pub(super) struct RenderSourceArgs<'a> {
 }
 
 pub(super) fn target_format_is_implicit(options: &FormatOptions) -> bool {
-    !options.lenient_segments
-        && options.edi_kind.is_none()
-        && options.idoc.is_none()
-        && options.swift_mt.is_none()
-        && options.delimiter.is_none()
-        && options.csv_quote.is_none()
-        && !options.csv_quote_disabled
-        && !options.csv_utf8_bom
-        && !options.csv_preserve_empty_strings
+    !options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::JSON)
         && options.csv_text_repair_dependency.is_none()
-        && options.has_header_row.is_none()
-        && options.fixed_width.is_none()
-        && options.flextext.is_none()
-        && options.pdf.is_none()
-        && options.http_get.is_none()
-        && options.external_source.is_none()
-        && !options.xml_document
-        && !options.local_xml_file_set
         && options.tabular_kind.is_none()
-        && options.protobuf.is_none()
-        && options.xbrl.is_none()
-        && options.xlsx_sheet.is_none()
-        && options.xlsx_start_row.is_none()
-        && options.xlsx_columns.is_empty()
-        && options.xlsx_headers.is_empty()
-        && !options.xlsx_update_existing
-        && options.xlsx_rows.is_empty()
-        && options.xlsx_composite.is_none()
-        && options.xlsx_worksheet_set.is_none()
-        && options.xlsx_grid.is_none()
-        && options.xlsx_hierarchical.is_none()
 }
 
 impl SourcePlan {

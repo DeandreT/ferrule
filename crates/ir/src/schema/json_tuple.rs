@@ -262,8 +262,8 @@ impl SchemaNode {
             children,
             alternatives,
             required,
-            xml_restricted_alternatives,
             dynamic,
+            ..
         } = &self.kind
         else {
             return Err(JsonTupleFrameError::NotGroup);
@@ -274,52 +274,28 @@ impl SchemaNode {
         if self.recursive_ref.is_some() {
             return Err(JsonTupleFrameError::RecursiveReference);
         }
+        let json = self.json_metadata();
         if !alternatives.is_empty()
             || !required.is_empty()
             || dynamic.is_some()
             || self.alternative_mode != GroupAlternativeMode::Exclusive
-            || self.json_dependent_schemas.is_some()
-            || self.property_count_range.is_some()
-            || self.json_property_dependencies.is_some()
-            || self.json_pattern_property_names.is_some()
-            || self.json_property_names.is_some()
+            || json.has_object_constraints()
         {
             return Err(JsonTupleFrameError::ObjectMetadata);
         }
-        if self.json_contains.is_some() || self.json_unique_items {
+        if json.contains.is_some() || json.unique_items {
             return Err(JsonTupleFrameError::ArrayMetadata);
         }
-        if self.nullable
-            || self.json_any
+        if json.nullable
+            || json.any
+            || json.has_scalar_constraints()
             || self.fixed.is_some()
-            || self.json_allowed_values.is_some()
-            || self.numeric_range.is_some()
-            || self.json_multiple_of.is_some()
-            || self.string_length_range.is_some()
-            || self.json_patterns.is_some()
-            || !self.json_formats.is_empty()
             || self.default.is_some()
             || self.value_generation.is_some()
         {
             return Err(JsonTupleFrameError::ScalarMetadata);
         }
-        if !xml_restricted_alternatives.is_empty()
-            || self.xml_namespace.is_some()
-            || !self.xml_name_alternatives.is_empty()
-            || self.xml_wildcard_namespace.is_some()
-            || self.xml_wildcard_process_contents != XmlWildcardProcessContents::Skip
-            || self.xml_wildcard_excluded_names.is_some()
-            || self.attribute
-            || self.text
-            || self.nillable
-            || self.xml_optional
-            || self.xml_attribute_required
-            || self.xml_alternative_kind != XmlAlternativeKind::XsiType
-            || self.xml_type_alternatives
-            || self.xml_default_type.is_some()
-            || !self.xml_repeating_sequences.is_empty()
-            || !self.xml_repeating_choices.is_empty()
-        {
+        if self.has_xml_metadata() {
             return Err(JsonTupleFrameError::XmlMetadata);
         }
         if self.database_relation.is_some() {
@@ -360,11 +336,7 @@ impl SchemaNode {
             if rest.json_array_wrapper || rest.json_tuple.is_some() {
                 return Err(JsonTupleFrameError::RestArray);
             }
-            if rest.item_count_range.is_some()
-                || rest.json_contains.is_some()
-                || rest.json_unique_items
-                || rest.container_nullable
-            {
+            if rest.json_metadata().has_array_constraints() || rest.container_nullable {
                 return Err(JsonTupleFrameError::RestArrayMetadata);
             }
         }
