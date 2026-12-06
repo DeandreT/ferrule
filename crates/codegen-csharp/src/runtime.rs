@@ -5,7 +5,7 @@ pub(crate) const DYNAMIC_INPUT_DOCUMENT_OUTPUTS_SOURCE: (&str, &str) = (
     ),
 );
 
-pub(crate) const SOURCES: [(&str, &str); 92] = [
+pub(crate) const SOURCES: [(&str, &str); 106] = [
     (
         "Runtime/FerruleSourceContract.cs",
         include_str!("../../../runtime/csharp/Ferrule.Runtime/FerruleSourceContract.cs"),
@@ -135,6 +135,28 @@ pub(crate) const SOURCES: [(&str, &str); 92] = [
     (
         "Runtime/Json/FerruleJson.cs",
         include_str!("../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.cs"),
+    ),
+    (
+        "Runtime/Json/FerruleJson.SchemaParser.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.SchemaParser.cs"),
+    ),
+    (
+        "Runtime/Json/FerruleJson.SchemaConstraints.cs",
+        include_str!(
+            "../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.SchemaConstraints.cs"
+        ),
+    ),
+    (
+        "Runtime/Json/FerruleJson.Reader.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.Reader.cs"),
+    ),
+    (
+        "Runtime/Json/FerruleJson.Writer.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.Writer.cs"),
+    ),
+    (
+        "Runtime/Json/FerruleJson.Validation.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/Json/FerruleJson.Validation.cs"),
     ),
     (
         "Runtime/Json/FerruleJson.SchemaNode.cs",
@@ -331,6 +353,42 @@ pub(crate) const SOURCES: [(&str, &str); 92] = [
     (
         "Runtime/ScopeContext.cs",
         include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.Iteration.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.Iteration.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.Resolution.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.Resolution.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.OwnedSources.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.OwnedSources.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.OwnedScope.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.OwnedScope.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.BasicRoots.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.BasicRoots.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.BasicScope.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.BasicScope.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.BasicCohort.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.BasicCohort.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.BasicPhases.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.BasicPhases.cs"),
+    ),
+    (
+        "Runtime/ScopeContext.BasicJsonInputs.cs",
+        include_str!("../../../runtime/csharp/Ferrule.Runtime/ScopeContext.BasicJsonInputs.cs"),
     ),
     (
         "Runtime/ScopeContext.CollectionFind.cs",
