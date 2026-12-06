@@ -1,7 +1,7 @@
 use super::{copied_ancestor_at_path, scope_at, target_scope_for_path};
 use egui::Ui;
 use ir::{SchemaKind, SchemaNode, XML_ATTRIBUTES_FIELD, XML_ELEMENTS_FIELD};
-use mapping::{FormatOptions, IterationOutput, Scope};
+use mapping::{FormatOptionFamilies, FormatOptions, IterationOutput, Scope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScopeOutputProfile {
@@ -88,45 +88,29 @@ fn regular_xml_group(schema: &SchemaNode) -> bool {
 /// over filenames; an explicit XML identity can use any filename. Reject
 /// conflicting settings rather than offering a mode that cannot be written.
 fn uses_xml_output(options: &FormatOptions, path: Option<&str>) -> bool {
-    if options.xbrl.is_some()
-        || options.idoc.is_some()
+    const NON_XML: FormatOptionFamilies = FormatOptionFamilies::XBRL
+        .union(FormatOptionFamilies::IDOC)
+        .union(FormatOptionFamilies::SWIFT_MT)
+        .union(FormatOptionFamilies::PDF)
+        .union(FormatOptionFamilies::FLEXTEXT)
+        .union(FormatOptionFamilies::PROTOBUF)
+        .union(FormatOptionFamilies::EDI_KIND)
+        .union(FormatOptionFamilies::EXTERNAL_SOURCE)
+        .union(FormatOptionFamilies::LOCAL_XML_FILE_SET)
+        .union(FormatOptionFamilies::HTTP_GET)
+        .union(FormatOptionFamilies::JSON)
+        .union(FormatOptionFamilies::FIXED_WIDTH);
+    let families = options.format_families();
+    if families.intersects(NON_XML)
         || options.idoc_native_config.is_some()
         || options.idoc_native_text_settings.is_some()
-        || options.swift_mt.is_some()
-        || options.pdf.is_some()
-        || options.flextext.is_some()
-        || options.protobuf.is_some()
-        || options.edi_kind.is_some()
         || options.edi_config_reference.is_some()
-        || options.external_source.is_some()
-        || options.local_xml_file_set
-        || options.http_get.is_some()
         || options.csv_text_repair_dependency.is_some()
-        || options.json_document
-        || options.json5
-        || options.json_lines
-        || options.fixed_width.is_some()
     {
         return false;
     }
     if options.xml_document {
-        return !options.lenient_segments
-            && options.delimiter.is_none()
-            && options.csv_quote.is_none()
-            && !options.csv_quote_disabled
-            && !options.csv_utf8_bom
-            && !options.csv_preserve_empty_strings
-            && options.has_header_row.is_none()
-            && options.xlsx_sheet.is_none()
-            && options.xlsx_start_row.is_none()
-            && options.xlsx_columns.is_empty()
-            && options.xlsx_headers.is_empty()
-            && !options.xlsx_update_existing
-            && options.xlsx_rows.is_empty()
-            && options.xlsx_composite.is_none()
-            && options.xlsx_worksheet_set.is_none()
-            && options.xlsx_grid.is_none()
-            && options.xlsx_hierarchical.is_none();
+        return !families.has_other_than(FormatOptionFamilies::XML_DOCUMENT);
     }
     // Automatic .xml dispatch is established by a recognized instance suffix;
     // a tabular fallback cannot override that suffix.

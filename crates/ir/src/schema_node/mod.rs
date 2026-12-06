@@ -19,7 +19,10 @@ mod json_objects;
 mod json_patterns;
 mod json_validity;
 mod metadata;
+mod views;
 mod xml_validity;
+
+pub use views::{SchemaJsonMetadata, SchemaXmlMetadata};
 
 /// The declared shape of one level of a source/target document: either a
 /// scalar leaf or a named group of children.

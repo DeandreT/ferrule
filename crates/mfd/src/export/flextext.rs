@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 
 use ir::SchemaNode;
 use mapping::{
-    FlexCommand, FlexLineEnding, FlexTextLayout, FormatOptions, ManySplitter, OnceSplitter,
-    SwitchMode, TrimSide,
+    FlexCommand, FlexLineEnding, FlexTextLayout, FormatOptionFamilies, FormatOptions, ManySplitter,
+    OnceSplitter, SwitchMode, TrimSide,
 };
 
 use crate::MfdError;
@@ -99,36 +99,9 @@ fn validate_command(command: &FlexCommand, side: &str) -> Result<(), MfdError> {
 }
 
 fn has_conflicting_options(options: &FormatOptions) -> bool {
-    options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json_lines
-        || options.protobuf.is_some()
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
+    options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::FLEXTEXT)
 }
 
 fn render_command(

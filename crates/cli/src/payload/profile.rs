@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::bail;
-use mapping::{EdiAutocomplete, EdiBoundaryKind, FormatOptions, TabularBoundaryKind};
+use mapping::{
+    EdiAutocomplete, EdiBoundaryKind, FormatOptions, TabularBoundaryKind, XlsxLayoutRef,
+};
 
 #[derive(Clone, Copy, Default)]
 pub(super) enum PayloadProfile {
@@ -135,13 +137,13 @@ fn document_identity(options: &FormatOptions) -> anyhow::Result<&'static Path> {
     {
         bail!("bounded document profile requires a supported pure document boundary");
     }
-    if options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_hierarchical.is_some()
-    {
+    if !matches!(
+        options.xlsx_layout(),
+        Ok(XlsxLayoutRef::Flat {
+            update_existing: false,
+            ..
+        })
+    ) {
         bail!("bounded document profile supports only new flat XLSX workbooks");
     }
     let mut accepted = FormatOptions {

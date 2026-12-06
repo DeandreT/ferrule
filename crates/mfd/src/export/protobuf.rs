@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use ir::SchemaNode;
-use mapping::{FormatOptions, ProtobufOptions};
+use mapping::{FormatOptionFamilies, FormatOptions, ProtobufOptions};
 
 use crate::MfdError;
 
@@ -252,36 +252,9 @@ fn expanded_name(full_name: &str) -> String {
 }
 
 fn has_conflicting_options(options: &FormatOptions) -> bool {
-    options.lenient_segments
-        || options.edi_kind.is_some()
-        || options.idoc.is_some()
-        || options.swift_mt.is_some()
-        || options.delimiter.is_some()
-        || options.csv_quote.is_some()
-        || options.csv_quote_disabled
-        || options.csv_utf8_bom
-        || options.csv_preserve_empty_strings
-        || options.has_header_row.is_some()
-        || options.fixed_width.is_some()
-        || options.flextext.is_some()
-        || options.pdf.is_some()
-        || options.http_get.is_some()
-        || options.external_source.is_some()
-        || options.xml_document
-        || options.local_xml_file_set
-        || options.json_document
-        || options.json_lines
-        || options.xbrl.is_some()
-        || options.xlsx_sheet.is_some()
-        || options.xlsx_start_row.is_some()
-        || !options.xlsx_columns.is_empty()
-        || !options.xlsx_headers.is_empty()
-        || options.xlsx_update_existing
-        || !options.xlsx_rows.is_empty()
-        || options.xlsx_composite.is_some()
-        || options.xlsx_worksheet_set.is_some()
-        || options.xlsx_grid.is_some()
-        || options.xlsx_hierarchical.is_some()
+    options
+        .format_families()
+        .has_other_than(FormatOptionFamilies::PROTOBUF)
 }
 
 fn unsupported(message: impl Into<String>) -> MfdError {
