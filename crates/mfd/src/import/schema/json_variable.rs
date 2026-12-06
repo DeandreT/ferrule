@@ -45,6 +45,84 @@ pub(in crate::import) fn item_refusal(array: &SchemaNode) -> Option<&'static str
     None
 }
 
+fn compute_when_protocol_namespace(
+    root: roxmltree::Node<'_, '_>,
+    entry: roxmltree::Node<'_, '_>,
+) -> bool {
+    let Some(slot) = entry.attribute("ns") else {
+        return true;
+    };
+    let Ok(slot) = slot.parse::<usize>() else {
+        return false;
+    };
+    root.children()
+        .find(|node| node.has_tag_name("header"))
+        .and_then(|header| {
+            header
+                .children()
+                .find(|node| node.has_tag_name("namespaces"))
+        })
+        .and_then(|namespaces| {
+            namespaces
+                .children()
+                .filter(|node| node.has_tag_name("namespace"))
+                .nth(slot)
+        })
+        .is_some_and(|namespace| {
+            namespace
+                .attribute("uid")
+                .is_none_or(|uri| uri.is_empty() || uri == "http://www.altova.com/mapforce")
+        })
+}
+
+/// Static whole-mapping `<entry name="compute-when"><setting value="once"/></entry>`
+/// carries no dynamic scope trigger (matching XML variables with `compute_when_key: None`).
+pub(super) fn is_static_compute_when_once(
+    root: roxmltree::Node<'_, '_>,
+    entry: roxmltree::Node<'_, '_>,
+) -> bool {
+    if !entry.has_tag_name("entry")
+        || entry.tag_name().namespace().is_some()
+        || entry.attribute("name") != Some("compute-when")
+        || !entry
+            .attributes()
+            .all(|attr| attr.namespace().is_none() && matches!(attr.name(), "name" | "ns"))
+        || !compute_when_protocol_namespace(root, entry)
+        || entry
+            .children()
+            .any(|node| node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()))
+    {
+        return false;
+    }
+    let children = entry
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect::<Vec<_>>();
+    let [setting] = children.as_slice() else {
+        return false;
+    };
+    if !setting.has_tag_name("setting")
+        || setting.tag_name().namespace().is_some()
+        || setting.attributes().len() != 1
+        || setting.attribute("value") != Some("once")
+        || setting.attributes().any(|attr| attr.namespace().is_some())
+        || setting.children().any(|node| {
+            node.is_element()
+                || (node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()))
+        })
+    {
+        return false;
+    }
+    let compute_when_count = root
+        .children()
+        .filter(|node| node.has_tag_name("entry") && node.attribute("name") == Some("compute-when"))
+        .count();
+    let has_document_sibling = root
+        .children()
+        .any(|node| node.has_tag_name("entry") && node.attribute("name") == Some("document"));
+    compute_when_count == 1 && has_document_sibling
+}
+
 /// Variable selections describe a value below the schema document; structural
 /// views in the saved path do not become property names.
 pub(super) fn select(
@@ -62,20 +140,26 @@ pub(super) fn select(
         [parameter] => *parameter,
         _ => return Err("variable must have one declared parameter"),
     };
-    if data
-        .children()
-        .filter(|node| node.has_tag_name("root"))
-        .any(|root| {
-            root.children().any(|entry| {
-                entry.has_tag_name("entry")
-                    && matches!(
-                        entry.attribute("name"),
-                        Some("compute-when" | "parent-context")
-                    )
-            })
-        })
-    {
-        return Err("compute-when and parent-context controls require a separate scope contract");
+    let mut has_compute_when_once = false;
+    for root in data.children().filter(|node| node.has_tag_name("root")) {
+        for entry in root.children().filter(|node| node.has_tag_name("entry")) {
+            match entry.attribute("name") {
+                Some("parent-context") => {
+                    return Err(
+                        "compute-when and parent-context controls require a separate scope contract",
+                    );
+                }
+                Some("compute-when") => {
+                    if !is_static_compute_when_once(root, entry) {
+                        return Err(
+                            "compute-when and parent-context controls require a separate scope contract",
+                        );
+                    }
+                    has_compute_when_once = true;
+                }
+                _ => {}
+            }
+        }
     }
     let roots = parameter
         .children()
@@ -156,6 +240,11 @@ pub(super) fn select(
                         (Some("json-item"), Some("item")),
                         (None, Some("array")),
                     ]);
+            if terminal_item && has_compute_when_once {
+                return Err(
+                    "compute-when and parent-context controls require a separate scope contract",
+                );
+            }
             if terminal_item && !plain_selector(*root) {
                 return Err("terminal item selection contains unsupported metadata");
             }
@@ -324,5 +413,60 @@ mod tests {
         .repeating();
         let alternative = SchemaNode::group("Dictionary", vec![row]);
         assert!(resolve(&format!("{PREFIX}{ITEM}{CHILD}"), &alternative).is_err());
+    }
+
+    #[test]
+    fn static_compute_when_once_is_admitted_on_array_and_object_variables_only() {
+        let schema = schema();
+        let headers = "<header><namespaces><namespace/><namespace uid=\"http://www.altova.com/mapforce\"/></namespaces></header>";
+        let array_param = format!(
+            "<parameter usageKind=\"variable\"><root>{PREFIX}<entry name=\"array\"/></root></parameter>"
+        );
+        let item_param =
+            format!("<parameter usageKind=\"variable\"><root>{PREFIX}{ITEM}</root></parameter>");
+        let object_param = format!(
+            "<parameter usageKind=\"variable\"><root>{PREFIX}{ITEM}{CHILD}</root></parameter>"
+        );
+
+        for root_body in [
+            "<entry name=\"compute-when\"><setting value=\"once\"/></entry><entry name=\"document\"/>",
+            &format!(
+                "{headers}<entry name=\"compute-when\" ns=\"1\"><setting value=\"once\"/></entry><entry name=\"document\" ns=\"1\"/>"
+            ),
+        ] {
+            for param in [&array_param, &object_param] {
+                let text = format!("<data><root>{root_body}</root>{param}</data>");
+                let doc = roxmltree::Document::parse(&text).unwrap();
+                let sel = select(doc.root_element(), &schema).unwrap().unwrap();
+                assert!(!sel.terminal_item);
+            }
+            // Terminal item variables still require their separate scope contract.
+            let text = format!("<data><root>{root_body}</root>{item_param}</data>");
+            let doc = roxmltree::Document::parse(&text).unwrap();
+            assert_eq!(
+                select(doc.root_element(), &schema).err(),
+                Some("compute-when and parent-context controls require a separate scope contract")
+            );
+        }
+
+        for invalid_root in [
+            "<entry name=\"compute-when\" inpkey=\"60\"/><entry name=\"document\"/>",
+            "<entry name=\"compute-when\" inpkey=\"60\"><setting value=\"once\"/></entry><entry name=\"document\"/>",
+            "<entry name=\"compute-when\"><setting value=\"per-item\"/></entry><entry name=\"document\"/>",
+            "<entry name=\"compute-when\"/><entry name=\"document\"/>",
+            "<entry name=\"compute-when\"><setting value=\"once\"/></entry>",
+            "<entry name=\"compute-when\"><setting value=\"once\"/></entry><entry name=\"compute-when\"><setting value=\"once\"/></entry><entry name=\"document\"/>",
+            "<header><namespaces><namespace/><namespace uid=\"http://example.invalid/ns\"/></namespaces></header><entry name=\"compute-when\" ns=\"1\"><setting value=\"once\"/></entry><entry name=\"document\"/>",
+            "<entry name=\"compute-when\" ns=\"9\"><setting value=\"once\"/></entry><entry name=\"document\"/>",
+            "<entry name=\"parent-context\" inpkey=\"90\"/><entry name=\"document\"/>",
+        ] {
+            let text = format!("<data><root>{invalid_root}</root>{array_param}</data>");
+            let doc = roxmltree::Document::parse(&text).unwrap();
+            assert_eq!(
+                select(doc.root_element(), &schema).err(),
+                Some("compute-when and parent-context controls require a separate scope contract"),
+                "{invalid_root}"
+            );
+        }
     }
 }
