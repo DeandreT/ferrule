@@ -619,7 +619,11 @@ fn plan(
         }
         let anchors = declared.enclosing_anchors(path, &lineage, &scopes.anchors)?;
         let enclosing = enclosing_anchor(path, &anchors);
-        if !actual_json_frame(path, &enclosing, target, builder, scopes)
+        let valid_frame = actual_json_frame(path, &enclosing, target, builder, scopes)
+            || (target.format == ComponentFormat::Edi
+                && enclosing.is_empty()
+                && actual_json_root_frame(path, builder, scopes));
+        if !valid_frame
             || target.format == ComponentFormat::Json
                 && (!guaranteed_scalar(&enclosing, &[], &builder.sources.first()?.schema)
                     || !json_implicit::actual_array_frame(
@@ -925,6 +929,27 @@ fn guaranteed_scalar(path: &[String], anchor: &[String], source: &SchemaNode) ->
     })
 }
 
+fn actual_json_root_frame(
+    path: &[String],
+    builder: &GraphBuilder<'_>,
+    scopes: &ScopeBuilder,
+) -> bool {
+    let Some(primary) = builder.sources.first() else {
+        return false;
+    };
+    primary.format == ComponentFormat::Json
+        && !primary.schema.repeating
+        && json_frame_anchor(&primary.schema)
+        && (0..path.len()).all(|length| {
+            scopes.scope(&path[..length]).is_none_or(|scope| {
+                matches!(
+                    scope.iteration,
+                    ScopeIteration::None | ScopeIteration::OptionalPresence { .. }
+                )
+            })
+        })
+}
+
 pub(super) fn actual_json_frame(
     path: &[String],
     anchor: &[String],
@@ -1062,7 +1087,9 @@ pub(super) fn plain_parents(path: &[String], scopes: &ScopeBuilder) -> bool {
         scopes.scope(&path[..length]).is_none_or(|scope| {
             matches!(
                 scope.iteration,
-                ScopeIteration::None | ScopeIteration::Source(_)
+                ScopeIteration::None
+                    | ScopeIteration::Source(_)
+                    | ScopeIteration::OptionalPresence { .. }
             ) && scope.construction == ScopeConstruction::Constructed
                 && scope.iteration_output == IterationOutput::Repeated
                 && scope.output_path().is_none()

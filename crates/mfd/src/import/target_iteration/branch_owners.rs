@@ -153,7 +153,9 @@ impl DeclaredBranches {
                 continue;
             };
             let Some(groups) = plain_wrapper(child)
-                .then(|| partition(parents, children, segments))
+                .then(|| {
+                    partition_for_parents(parents, parent_segments, &child_path, children, segments)
+                })
                 .flatten()
             else {
                 plan.diagnostics.push(format!(
@@ -209,7 +211,7 @@ impl DeclaredBranches {
             }
             let mut retained = RetainedOrigins::new();
             if let Some(placeholder) = placeholders.first() {
-                if !replaceable_placeholder(placeholder) {
+                if group.is_empty() || !replaceable_placeholder(placeholder) {
                     return None;
                 }
                 for index in group {
@@ -567,7 +569,49 @@ pub(super) fn replaceable_placeholder(scope: &Scope) -> bool {
         && scope.children.iter().all(replaceable_placeholder)
 }
 
+fn partition_for_parents(
+    parents: &[DeclaredBranch],
+    parent_segments: &ScopeSequence,
+    child_path: &[String],
+    children: &[DeclaredBranch],
+    segments: &ScopeSequence,
+) -> Option<Vec<Vec<usize>>> {
+    let target_field = child_path.last()?;
+    let groups = partition_groups(parents, children, segments)?;
+    if groups.iter().all(Vec::is_empty) {
+        return None;
+    }
+    for ((parent, segment), group) in parents.iter().zip(parent_segments.iter()).zip(&groups) {
+        if group.is_empty()
+            && (segment
+                .children
+                .iter()
+                .any(|child| child.target_field == *target_field)
+                || parent
+                    .bindings
+                    .keys()
+                    .any(|(field, _)| field.starts_with(child_path)))
+        {
+            return None;
+        }
+    }
+    Some(groups)
+}
+
+#[cfg(test)]
 fn partition(
+    parents: &[DeclaredBranch],
+    children: &[DeclaredBranch],
+    segments: &ScopeSequence,
+) -> Option<Vec<Vec<usize>>> {
+    let groups = partition_groups(parents, children, segments)?;
+    groups
+        .iter()
+        .all(|group| !group.is_empty())
+        .then_some(groups)
+}
+
+fn partition_groups(
     parents: &[DeclaredBranch],
     children: &[DeclaredBranch],
     segments: &ScopeSequence,
@@ -587,10 +631,7 @@ fn partition(
         }
         groups[owner].push(index);
     }
-    groups
-        .iter()
-        .all(|group| !group.is_empty())
-        .then_some(groups)
+    Some(groups)
 }
 
 pub(super) fn lineage(target: &SchemaComponent, marker: u32) -> Option<Vec<u32>> {

@@ -16,6 +16,7 @@ use super::source::SourcePath;
 mod branch_owners;
 #[path = "conditional_group_driver.rs"]
 mod conditional_group_driver;
+mod edi_presence;
 mod implicit_branches;
 mod sparse_child;
 use branch_owners::{BindingOrigins, DeclaredBranch, DeclaredBranches};
@@ -45,7 +46,7 @@ pub(super) fn build(
         .iter()
         .map(|(target, _, _)| target.path())
         .collect();
-    let mut skipped = builder.rejected_join_paths.iter().cloned().collect();
+    let mut skipped: Vec<_> = builder.rejected_join_paths.iter().cloned().collect();
     let mut claimed_bindings = BTreeSet::new();
     let mut declared_branches = DeclaredBranches::default();
     let explicit_iterations = iterations.clone();
@@ -67,7 +68,7 @@ pub(super) fn build(
             }
         }
         if iteration.additional_feeds.is_empty() {
-            if !sparse_child::build(
+            if sparse_child::build(
                 &iteration,
                 target,
                 bindings,
@@ -75,6 +76,24 @@ pub(super) fn build(
                 scopes,
                 &mut declared_branches,
             ) {
+                if target.format == ComponentFormat::Edi
+                    && iteration.target_port.is_some_and(|input| {
+                        edi_presence::sole_connected_declared_clone(
+                            target,
+                            &iteration.target_path,
+                            input,
+                            builder,
+                        )
+                        .is_some()
+                    })
+                {
+                    presence_paths.insert(iteration.target_path.clone());
+                }
+            } else {
+                let warnings_before = builder.warnings.len();
+                let skipped_before = skipped.len();
+                let target_path = iteration.target_path.clone();
+                let target_port = iteration.target_port;
                 // Refused candidates leave every builder and ownership value
                 // unchanged; retain the ordinary import/fallback behavior.
                 build_one_with_singular_feeds(
@@ -86,6 +105,22 @@ pub(super) fn build(
                     &mut skipped,
                     &mut singular_json_feeds,
                 );
+                if target.format == ComponentFormat::Edi
+                    && builder.warnings.len() == warnings_before
+                    && skipped.len() == skipped_before
+                    && target_port.is_some_and(|input| {
+                        edi_presence::sole_connected_declared_clone(
+                            target,
+                            &target_path,
+                            input,
+                            builder,
+                        )
+                        .is_some()
+                    })
+                    && scopes.scope(&target_path).is_some()
+                {
+                    presence_paths.insert(target_path);
+                }
             }
         } else {
             build_concatenated(
@@ -731,6 +766,21 @@ fn build_one_with_singular_feeds(
                 scopes.ensure_scope(&target_path);
                 return;
             }
+        }
+        if iteration.output == IterationOutput::Repeated
+            && !iteration.projects_whole_group
+            && edi_presence::try_lower(
+                target,
+                &target_path,
+                iteration.target_port,
+                iteration.feed,
+                &feed,
+                has_inherited_filter,
+                builder,
+                scopes,
+            )
+        {
+            return;
         }
         builder.warnings.push(format!(
             "iteration into `{}` comes from an unsupported feed; skipped",
