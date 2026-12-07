@@ -381,16 +381,28 @@ fn check_edi_messages(
     Ok(())
 }
 
-// The EDI readers decode UTF-8 (MapForce code 1000) in big-endian code-unit
-// order without a byte order mark. Declarations naming exactly that are
-// honored; any other text transport is refused by value, never ignored.
+// The EDI readers decode BOM-free UTF-8 (MapForce code 1000) in big-endian
+// code-unit order; X12 also admits ASCII (code 1), whose 7-bit wire bytes
+// decode identically without a BOM. Any other text transport is refused by
+// value, never ignored.
+fn admitted_edi_encoding(text: roxmltree::Node<'_, '_>, value: &str) -> bool {
+    value == "1000" || (text.attribute("kind") == Some("EDIX12") && value == "1")
+}
+
 fn edi_transport(text: roxmltree::Node<'_, '_>) -> Result<(), MfdError> {
+    if let Some(value) = text.attribute("encoding")
+        && !admitted_edi_encoding(text, value)
+    {
+        let meaning = if text.attribute("kind") == Some("EDIX12") {
+            "filename X12 EDI documents are read as UTF-8 (code 1000) or ASCII (code 1)"
+        } else {
+            "filename EDI documents are read as UTF-8 (code 1000)"
+        };
+        return Err(unsupported(&format!(
+            "EDI text encoding code `{value}` is not supported; {meaning}"
+        )));
+    }
     for (name, admitted, meaning) in [
-        (
-            "encoding",
-            "1000",
-            "filename EDI documents are read as UTF-8 (code 1000)",
-        ),
         (
             "byteorder",
             "1",
@@ -453,12 +465,16 @@ fn unqualified_transport_element(node: roxmltree::Node<'_, '_>) -> bool {
     }
 }
 
-fn allowed_transport_attribute(attribute: roxmltree::Attribute<'_, '_>, is_edi: bool) -> bool {
+fn allowed_transport_attribute(
+    format: roxmltree::Node<'_, '_>,
+    attribute: roxmltree::Attribute<'_, '_>,
+    is_edi: bool,
+) -> bool {
     attribute.namespace().is_none()
         && match attribute.name() {
             "inputinstance" | "outputinstance" => true,
             "type" | "kind" | "config" => is_edi,
-            "encoding" => is_edi && attribute.value() == "1000",
+            "encoding" => is_edi && admitted_edi_encoding(format, attribute.value()),
             "byteorder" => is_edi && attribute.value() == "1",
             "byteordermark" => is_edi && attribute.value() == "0",
             "schema" => !is_edi,

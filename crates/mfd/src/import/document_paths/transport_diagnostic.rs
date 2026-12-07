@@ -65,7 +65,7 @@ impl FilenameTransportDiagnostic {
         }
         for attribute in format
             .attributes()
-            .filter(|attribute| !allowed_transport_attribute(*attribute, is_edi))
+            .filter(|attribute| !allowed_transport_attribute(format, *attribute, is_edi))
         {
             unsupported_declarations.insert(
                 match (is_edi, attribute.namespace(), attribute.name()) {
