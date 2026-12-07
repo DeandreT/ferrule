@@ -2,10 +2,46 @@
 
 use std::collections::BTreeSet;
 
-use ir::SchemaKind;
+use ir::{SchemaKind, Value};
 
+use super::function::parse_constant;
 use super::graph::GraphBuilder;
+use super::iteration::{IterationFeed, SequenceWindowFeed};
 use super::schema::{ComponentFormat, SchemaComponent, schema_node_at};
+
+/// Returns true when `feed` ends with a `first-items` window selecting one
+/// item, either via MapForce's default unconnected count pin (`count: None`)
+/// or an explicit literal `1` (`integer`/`decimal` constant).
+pub(super) fn has_terminal_single_first(builder: &GraphBuilder<'_>, feed: &IterationFeed) -> bool {
+    match feed.windows.last() {
+        Some(SequenceWindowFeed::First { count: None }) => true,
+        Some(SequenceWindowFeed::First { count: Some(key) }) => {
+            let Some(&index) = builder.fn_by_output.get(key) else {
+                return false;
+            };
+            let Some(component) = builder.fn_components.get(index) else {
+                return false;
+            };
+            if component.library != "core"
+                || component.kind != 2
+                || component.name != "constant"
+                || !component.raw_single_output_valid
+                || component.inputs.iter().any(Option::is_some)
+            {
+                return false;
+            }
+            let Some((text, datatype)) = component.constant.as_ref() else {
+                return false;
+            };
+            match parse_constant(text, datatype) {
+                Value::Int(1) => true,
+                Value::Float(value) => value == 1.0,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
 
 pub(super) enum Recognition {
     First(u32),
@@ -158,9 +194,7 @@ pub(super) fn reconstruct(
             };
             if intermediate.suffix.is_empty()
                 && (intermediate.control == Some(parent_feed)
-                    || builder
-                        .resolve_iteration_feed(*output)
-                        .has_terminal_default_first())
+                    || has_terminal_single_first(builder, &builder.resolve_iteration_feed(*output)))
                 && !candidates.iter().any(|candidate: &Candidate<'_>| {
                     std::ptr::eq(candidate.component, *component) && candidate.path == *path
                 })
@@ -338,7 +372,7 @@ pub(super) fn reconstruct(
         ));
     }
     let resolved = builder.resolve_iteration_feed(candidate.output);
-    if !resolved.has_terminal_default_first() {
+    if !has_terminal_single_first(builder, &resolved) {
         return Some(reject(
             builder,
             target_path,

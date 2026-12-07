@@ -72,9 +72,10 @@ pub(super) fn classify_target_connection(
     }
     match builder.classify_join_iteration(feed, target_path) {
         super::join::IterationFeed::Join(join) => {
-            let first_output = builder
-                .resolve_iteration_feed(feed)
-                .has_terminal_default_first();
+            let first_output = super::first_presence::has_terminal_single_first(
+                builder,
+                &builder.resolve_iteration_feed(feed),
+            );
             if target.format.is_xml_like() && target_path.is_empty() && !target_node.repeating {
                 builder.rejected_join_paths.insert(target_path.to_vec());
                 if builder.warned_join_controls.insert(join) {
@@ -142,7 +143,12 @@ pub(super) fn classify_target_connection(
         return;
     }
     let resolved = builder.resolve_iteration_feed(feed);
-    if target.format == ComponentFormat::Json && !target_node.repeating && resolved.has_filter {
+    let terminal_single_first =
+        super::first_presence::has_terminal_single_first(builder, &resolved);
+    if target.format == ComponentFormat::Json
+        && !target_node.repeating
+        && (resolved.has_filter || terminal_single_first)
+    {
         if singular_filtered_json_object(
             target,
             target_path,
@@ -175,8 +181,13 @@ pub(super) fn classify_target_connection(
             } else {
                 target_path.join("/")
             };
+            let kind = if resolved.has_filter {
+                "filtered source"
+            } else {
+                "first-items source"
+            };
             builder.warnings.push(format!(
-                "filtered source into non-repeating JSON object `{path}` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
+                "{kind} into non-repeating JSON object `{path}` is unsupported: singular selection semantics are not established; group and descendant bindings skipped; use a repeating target to retain the filter"
             ));
         }
         return;
@@ -232,7 +243,7 @@ pub(super) fn classify_target_connection(
                     .to_string(),
             );
         } else if target.format.is_xml_like()
-            && (max_one_database_source || resolved.has_terminal_default_first())
+            && (max_one_database_source || terminal_single_first)
             && matches!(target_node.kind, SchemaKind::Group { .. })
             && has_connected_descendant(target, target_path, builder)
         {
@@ -374,7 +385,7 @@ pub(super) fn classify_target_connection(
             feed,
             target_port: Some(input_key),
             additional_feeds: Vec::new(),
-            output: if resolved.has_terminal_default_first() {
+            output: if terminal_single_first {
                 IterationOutput::First
             } else {
                 IterationOutput::MappedSequence
@@ -657,7 +668,7 @@ pub(super) fn mapped_group_sequence(
         &source_path,
         feed.projects_whole_group,
     ) && !builder.xml_type_conditions.contains_key(&feed.source_key)
-        && !feed.has_terminal_default_first()
+        && !super::first_presence::has_terminal_single_first(builder, feed)
     {
         return false;
     }

@@ -172,14 +172,32 @@ impl GraphBuilder<'_> {
         // Source-path resolution retains provenance, not grouping cardinality.
         // Neither the groups output nor the key output may become a physical
         // record count, including when a projection/forward hides the group-by.
-        // The scalar reducer model has no distinct-group count operation.
+        // Proved group-by distinct-group counts (and cross-document filtered
+        // counts whose outer context passes through a grouped variable) lower
+        // explicitly; unproved grouped sequences still refuse.
+        let arg_feed = self.input_feed(idx, if two_pin_item_at { 1 } else { 2 });
         if op == AggregateOp::Count && self.count_sequence_depends_on_group_by(sequence_feed) {
+            if let Some(node) =
+                self.group_by_count(idx, active_anchor, sequence_feed, input_count, arg_feed)
+            {
+                return Ok(AggregateRoute::Existing(Some(node)));
+            }
+            if self.input_feed(idx, 0).is_some()
+                && let Some(node) = self.filtered_json_group_count(
+                    idx,
+                    active_anchor,
+                    sequence_feed,
+                    input_count,
+                    arg_feed,
+                )
+            {
+                return Ok(AggregateRoute::Existing(Some(node)));
+            }
             return Err(
                 "group-by output requires a distinct-group count, but scalar grouped reduction is unsupported; supply the distinct group total explicitly instead of counting raw records"
                     .into(),
             );
         }
-        let arg_feed = self.input_feed(idx, if two_pin_item_at { 1 } else { 2 });
         if arg_feed.is_some_and(|feed| self.join_dependency_any(feed)) {
             return Err("aggregate argument depends on a joined tuple".to_string());
         }
