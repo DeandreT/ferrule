@@ -284,6 +284,13 @@ pub(crate) fn project_roots(project: &crate::Project) -> Vec<NodeId> {
     for rule in &project.failure_rules {
         rule.visit_roots(&mut |root| roots.push(root.node));
     }
+    roots.extend(
+        std::iter::once(&project.source_options)
+            .chain(std::iter::once(&project.target_options))
+            .chain(project.extra_sources.iter().map(|source| &source.options))
+            .chain(project.extra_targets.iter().map(|target| &target.options))
+            .filter_map(|options| options.endpoint_filename),
+    );
     roots
 }
 

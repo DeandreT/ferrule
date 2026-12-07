@@ -64,6 +64,7 @@ pub(super) fn validate(
         xlsx_grid,
         xlsx_hierarchical,
         sqlite_read,
+        endpoint_filename,
     } = options;
     macro_rules! none { ($($field:ident),+ $(,)?) => { $(if $field.is_some() { return Err(Json5BoundaryPolicyError::FormatOption { side, field: stringify!($field) }); })+ }; }
     macro_rules! empty { ($($field:ident),+ $(,)?) => { $(if !$field.is_empty() { return Err(Json5BoundaryPolicyError::FormatOption { side, field: stringify!($field) }); })+ }; }
@@ -102,7 +103,8 @@ pub(super) fn validate(
         xlsx_worksheet_set,
         xlsx_grid,
         xlsx_hierarchical,
-        sqlite_read
+        sqlite_read,
+        endpoint_filename
     );
     if !x12_segment_line_ending.is_lf() {
         return Err(Json5BoundaryPolicyError::FormatOption {

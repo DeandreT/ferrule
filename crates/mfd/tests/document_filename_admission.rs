@@ -93,20 +93,65 @@ fn design(format: &str, edges: &str) -> String {
 }
 
 #[test]
-fn json_and_edi_wrapper_connections_are_explicitly_partial() -> Result<(), Box<dyn Error>> {
+fn json_and_edi_wrapper_connections_admit_inputs_and_refuse_unadmitted_outputs()
+-> Result<(), Box<dyn Error>> {
     let directory = TempDir::new()?;
     for format in ["JSON", "EDI"] {
+        for (name, port, edge) in [
+            ("source", 13, r#"<edge from="1" to="13"/>"#),
+            ("target", 23, r#"<edge from="1" to="23"/>"#),
+        ] {
+            let path = directory.0.join(format!("{format}-{port}.mfd"));
+            let text = design(format, edge);
+            std::fs::write(&path, &text)?;
+            let result = mfd::import_with_profile(
+                &path,
+                &mfd::ImportOptions::default(),
+                mfd::ImportProfile::Executable,
+            )?;
+            assert!(
+                result.imported.warnings.is_empty(),
+                "{format}/{name}: {:?}",
+                result.imported.warnings
+            );
+            assert!(engine::validate(&result.imported.project).is_empty());
+            if name == "source" {
+                assert!(
+                    result
+                        .imported
+                        .project
+                        .source_options
+                        .endpoint_filename
+                        .is_some()
+                );
+                assert!(result.imported.project.source_path.is_none());
+                assert_eq!(
+                    result.imported.project.target_path.as_deref(),
+                    Some("preview.dat")
+                );
+            } else {
+                assert!(
+                    result
+                        .imported
+                        .project
+                        .target_options
+                        .endpoint_filename
+                        .is_some()
+                );
+                assert!(result.imported.project.target_path.is_none());
+                assert_eq!(
+                    result.imported.project.source_path.as_deref(),
+                    Some("preview.dat")
+                );
+            }
+            assert_eq!(std::fs::read_to_string(path)?, text);
+        }
         for (name, direction, port, edge) in [
-            ("source", "input", 13, r#"<edge from="1" to="13"/>"#),
-            ("target", "input", 23, r#"<edge from="1" to="23"/>"#),
             ("source", "output", 14, r#"<edge from="14" to="21"/>"#),
             ("target", "output", 24, r#"<edge from="24" to="21"/>"#),
         ] {
             let path = directory.0.join(format!("{format}-{port}.mfd"));
-            let mut text = design(format, edge);
-            if direction == "output" {
-                text = text.replace(r#"<edge from="11" to="21"/>"#, "");
-            }
+            let text = design(format, edge).replace(r#"<edge from="11" to="21"/>"#, "");
             std::fs::write(&path, &text)?;
             let expected = format!(
                 "{format} component `{name}` has connected FileInstance {direction} port `{port}`; filename-driven documents are unsupported"
@@ -117,9 +162,6 @@ fn json_and_edi_wrapper_connections_are_explicitly_partial() -> Result<(), Box<d
                 "{:?}",
                 imported.warnings
             );
-            if direction == "input" {
-                assert!(engine::validate(&imported.project).is_empty());
-            }
             let error = mfd::import_with_profile(
                 &path,
                 &mfd::ImportOptions::default(),

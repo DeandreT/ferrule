@@ -115,14 +115,29 @@ fn filenames_persist_without_changing_mapping_or_ordinary_import() -> Result {
     let fixture = Fixture::new()?;
     let path = fixture.0.join("design.mfd");
     let before = std::fs::read(&path)?;
+    let ordinary = mfd::import_with_profile(
+        &path,
+        &mfd::ImportOptions::default(),
+        mfd::ImportProfile::Executable,
+    )?;
     assert!(
-        mfd::import_with_profile(
-            &path,
-            &mfd::ImportOptions::default(),
-            mfd::ImportProfile::Executable
-        )
-        .is_err()
+        ordinary
+            .imported
+            .project
+            .source_options
+            .endpoint_filename
+            .is_some()
     );
+    assert!(
+        ordinary
+            .imported
+            .project
+            .target_options
+            .endpoint_filename
+            .is_some()
+    );
+    assert!(ordinary.imported.project.source_path.is_none());
+    assert!(ordinary.imported.project.target_path.is_none());
     assert!(mfd::import_csv_document(&path).is_err());
     let mut document = fixture.document()?;
     assert_eq!(

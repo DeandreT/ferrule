@@ -176,3 +176,79 @@ pub fn lower_document(document: &DocumentProject) -> Result<DocumentProgram, Doc
         primary_route,
     })
 }
+
+/// Lowered mapping program together with every connected endpoint's filename
+/// graph root (primary and named sources and targets).
+#[derive(Debug, Clone)]
+pub struct EndpointFilenamesProgram {
+    program: Program,
+    primary_source: Option<NodeId>,
+    extra_sources: Vec<(String, NodeId)>,
+    primary_target: Option<NodeId>,
+    extra_targets: Vec<(String, NodeId)>,
+}
+
+impl EndpointFilenamesProgram {
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    pub fn primary_source(&self) -> Option<NodeId> {
+        self.primary_source
+    }
+
+    pub fn extra_sources(&self) -> &[(String, NodeId)] {
+        &self.extra_sources
+    }
+
+    pub fn primary_target(&self) -> Option<NodeId> {
+        self.primary_target
+    }
+
+    pub fn extra_targets(&self) -> &[(String, NodeId)] {
+        &self.extra_targets
+    }
+}
+
+/// Lowers a validated `Project` while retaining every `endpoint_filename`
+/// expression root on primary and named sources and targets.
+pub fn lower_with_endpoint_filenames(
+    project: &mapping::Project,
+) -> Result<EndpointFilenamesProgram, LowerError> {
+    let primary_source = project.source_options.endpoint_filename;
+    let extra_sources = project
+        .extra_sources
+        .iter()
+        .filter_map(|source| {
+            source
+                .options
+                .endpoint_filename
+                .map(|node| (source.name.clone(), node))
+        })
+        .collect::<Vec<_>>();
+    let primary_target = project.target_options.endpoint_filename;
+    let extra_targets = project
+        .extra_targets
+        .iter()
+        .filter_map(|target| {
+            target
+                .options
+                .endpoint_filename
+                .map(|node| (target.name.clone(), node))
+        })
+        .collect::<Vec<_>>();
+    let extra_roots = primary_source
+        .into_iter()
+        .chain(extra_sources.iter().map(|(_, node)| *node))
+        .chain(primary_target)
+        .chain(extra_targets.iter().map(|(_, node)| *node))
+        .collect::<Vec<_>>();
+    let program = crate::lower::lower_with_extra_roots(project, &extra_roots)?;
+    Ok(EndpointFilenamesProgram {
+        program,
+        primary_source,
+        extra_sources,
+        primary_target,
+        extra_targets,
+    })
+}

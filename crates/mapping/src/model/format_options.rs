@@ -521,6 +521,10 @@ pub struct FormatOptions {
     /// carrying it require the `sqlite_read_v1` file capability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sqlite_read: Option<SqliteReadProfile>,
+    /// Optional graph expression computing this endpoint's runtime filename
+    /// from a connected `FileInstance` input port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_filename: Option<NodeId>,
 }
 
 fn deserialize_node_id_map<'de, D>(deserializer: D) -> Result<BTreeMap<NodeId, String>, D::Error>
