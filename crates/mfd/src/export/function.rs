@@ -125,6 +125,8 @@ mod tests {
         assert_eq!(unmap_function_name("normalize_space"), "normalize-space");
         assert_eq!(unmap_function_name("ends_with"), "ends-with");
         assert_eq!(unmap_function_name("matches"), "matches");
+        assert_eq!(unmap_function_name("match_pattern"), "match-pattern");
+        assert_eq!(function_library("match_pattern"), "lang");
         assert_eq!(unmap_function_name("replace"), "replace");
         assert_eq!(function_library("normalize_space"), "core");
         assert_eq!(unmap_function_name("is_numeric"), "numeric");
@@ -194,6 +196,7 @@ mod tests {
             ("ends_with", 2, None),
             ("matches", 2, None),
             ("matches", 3, None),
+            ("match_pattern", 2, Some(("match-pattern", "lang"))),
             ("replace", 3, None),
             ("replace", 4, None),
             ("replace_literal", 3, Some(("replace", "lang"))),

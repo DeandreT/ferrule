@@ -2,9 +2,9 @@ use std::error::Error;
 use std::path::Path;
 use std::process::Command;
 
-use ir::{Instance, ScalarType, SchemaNode, Value};
+use ir::{ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope};
-use serde_json::{Value as JsonValue, json};
+use serde_json::json;
 use test_support::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;

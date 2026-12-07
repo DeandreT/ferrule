@@ -18,6 +18,7 @@ fn lowers_exact_numeric_and_delay_scalar_calls() {
         ("upper", ScalarFunction::Upper, vec![20]),
         ("lower", ScalarFunction::Lower, vec![20]),
         ("matches", ScalarFunction::Matches, vec![20, 20]),
+        ("match_pattern", ScalarFunction::MatchPattern, vec![20, 20]),
         ("replace", ScalarFunction::Replace, vec![20, 20, 20]),
         (
             "replace_literal",
@@ -116,6 +117,7 @@ fn newly_supported_names_are_closed_and_canonical() {
         ("upper", ScalarFunction::Upper),
         ("lower", ScalarFunction::Lower),
         ("matches", ScalarFunction::Matches),
+        ("match_pattern", ScalarFunction::MatchPattern),
         ("replace", ScalarFunction::Replace),
         ("replace_literal", ScalarFunction::ReplaceLiteral),
         ("translate", ScalarFunction::Translate),

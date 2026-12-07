@@ -47,6 +47,7 @@ pub(super) fn call_builtin(
         BuiltinId::EndsWith => binary_scalar_string(args, "ends_with", |a, b| a.ends_with(b)),
         BuiltinId::Contains => binary_scalar_string(args, "contains", |a, b| a.contains(b)),
         BuiltinId::Matches => regex_match::matches(args),
+        BuiltinId::MatchPattern => regex_match::match_pattern(args),
         BuiltinId::Replace => regex_match::replace(args),
         BuiltinId::ReplaceLiteral => literal_replace::replace_literal(args),
         BuiltinId::SqlLike => binary_string(args, "sql_like", sql_like),

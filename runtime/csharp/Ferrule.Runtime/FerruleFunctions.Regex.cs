@@ -32,6 +32,22 @@ public static partial class FerruleFunctions
         }
     }
 
+    private static FerruleValue MatchPattern(IReadOnlyList<FerruleValue> arguments)
+    {
+        RequireArity("match_pattern", arguments, 2);
+        var input = ScalarText(arguments[0]);
+        var pattern = ScalarText(arguments[1]);
+        var regex = CompileAnchoredRegex("match_pattern", pattern);
+        try
+        {
+            return FerruleValue.FromBoolean(regex.IsMatch(input));
+        }
+        catch (FerruleScalarRegex.WorkLimitException error)
+        {
+            throw InvalidArgument("match_pattern", error.Message);
+        }
+    }
+
     private static FerruleValue Replace(IReadOnlyList<FerruleValue> arguments)
     {
         if (arguments.Count is not (3 or 4))
@@ -125,6 +141,39 @@ public static partial class FerruleFunctions
                 function,
                 "pattern is invalid or exceeds the compiled-size limit"
             );
+        }
+    }
+
+    private static FerruleScalarRegex.ScalarRegexProgram CompileAnchoredRegex(
+        string function,
+        string pattern
+    )
+    {
+        // Validate the caller's pattern alone first so unbalanced groups like
+        // `a)(b` cannot become valid once wrapped in `\A(?:...)\z`.
+        CompileRegex(function, pattern, string.Empty);
+        var options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+        try
+        {
+            return FerruleScalarRegex.CompileProgram(@"\A(?:" + pattern + @")\z", options);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException)
+        {
+            // An inline `(?x)` trailing `#` comment swallows `)\z` unless ended by LF.
+            try
+            {
+                return FerruleScalarRegex.CompileProgram(
+                    @"\A(?:" + pattern + "\n" + @")\z",
+                    options
+                );
+            }
+            catch (Exception retry) when (retry is ArgumentException or NotSupportedException)
+            {
+                throw InvalidArgument(
+                    function,
+                    "pattern is invalid or exceeds the compiled-size limit"
+                );
+            }
         }
     }
 

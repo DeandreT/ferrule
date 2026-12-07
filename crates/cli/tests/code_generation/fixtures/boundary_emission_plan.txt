@@ -116,7 +116,7 @@ lower        err:5db4f66d7e51e24a ScopeControl
 lower        err:a0d5829ac87df68b ScopeControl
 
 ## basic-owned-occurrence/primary (project)
-lower        ok:1e45a2f23a29d2bf
+lower        ok:5f1f1983ae0d01af
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -134,7 +134,7 @@ rust_json5   err:96698bd366daa822 JSON5_target_scope_iteration_is_outside
 csharp_json5 err:96698bd366daa822 JSON5_boundary:_JSON5_target_scope_iteration
 
 ## basic-owned-occurrence/named (project)
-lower        ok:de528a17900b7fc5
+lower        ok:029b12c2ce543455
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -161,17 +161,17 @@ lower        err:94316444bfd86480 mapping_cannot_be_lowered_for_code
 lower        err:94316444bfd86480 mapping_cannot_be_lowered_for_code
 
 ## json-undeclared-members/open (project)
-lower        ok:b2f433b61f28a1e2
+lower        ok:9038fce959a76192
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:18a71becedc80d66
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:b240cfab14115713
+csharp       ok:807ae0a2cb5712b0
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:0647e9365cdb04ba
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d313351c95ff9445
+csharp_typed ok:7a74fb4281b60e7e
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:92a0a36876024dcb
 csharp_csv   err:92a0a36876024dcb
@@ -179,17 +179,17 @@ rust_json5   err:936448bb992a986e JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:936448bb992a986e JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## json-undeclared-members/typed (project)
-lower        ok:177777cc079f79ca
+lower        ok:9495965ccad02f22
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:d2695f639855f60c
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:ee0514f64e300a73
+csharp       ok:5cd1ff3c9a083350
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f75c1153123fd9c8
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a185a03077554dc1
+csharp_typed ok:51fee0dc61135152
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:92a0a36876024dcb
 csharp_csv   err:92a0a36876024dcb
@@ -197,17 +197,17 @@ rust_json5   err:936448bb992a986e JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:936448bb992a986e JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## json-undeclared-members/nested (project)
-lower        ok:4c0127fb11971646
+lower        ok:6097f4ca99028dd2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:641eac3e7da36776
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:1ff9dfdbdac85a7d
+csharp       ok:48c7f346cb7d1526
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:ba993bcb376242ec
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b1b4e0a0ca09c6bd
+csharp_typed ok:da415ba7845272e6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:92a0a36876024dcb
 csharp_csv   err:92a0a36876024dcb
@@ -215,17 +215,17 @@ rust_json5   err:936448bb992a986e JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:936448bb992a986e JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## json-undeclared-members/matching (project)
-lower        ok:13c8370ac8e0947d
+lower        ok:1177d1d5e2a208c1
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:4cb93e1d08a38523
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:bc1378f18f68297c
+csharp       ok:de33aed6f4a4b969
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f75c1153123fd9c8
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a185a03077554dc1
+csharp_typed ok:51fee0dc61135152
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:92a0a36876024dcb
 csharp_csv   err:92a0a36876024dcb
@@ -233,17 +233,17 @@ rust_json5   err:936448bb992a986e JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:936448bb992a986e JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## json-undeclared-members/closed (project)
-lower        ok:b5b2cae4c9ba422f
+lower        ok:ac982f3db959e0cb
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:bb561abe40d9a0f8
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:6abbf5f8b93cc437
+csharp       ok:2c182bbf14563c5c
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:2d229e57bcb6e00a
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cb9c7720fef2db9f
+csharp_typed ok:c3626b1d8a40f8f4
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -257,7 +257,7 @@ lower        err:b555bd979dfc5b8b FailureRule
 lower        err:5531b854b27a49cb FailureRule
 
 ## harness/basic-owned-row-failures/model-2 (project)
-lower        ok:f0d2daad6c823732
+lower        ok:916ae181287aaeae
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -275,7 +275,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## harness/basic-owned-json-adapters/model-0 (project)
-lower        ok:213e207da5dca710
+lower        ok:29738c35e4b5a580
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -293,7 +293,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## harness/basic-owned-json-adapters/model-1 (project)
-lower        ok:29037a71e3e701b7
+lower        ok:c802c5d3bb3776bb
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -311,7 +311,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## harness/basic-owned-json-adapters/model-2 (project)
-lower        ok:742680907a707d7e
+lower        ok:31714d083b57c41e
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -329,7 +329,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S01-primary-root (project)
-lower        ok:dbaa5a4eda725187
+lower        ok:c2b1b94f2148ae2f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -347,7 +347,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S02-named-collision (project)
-lower        ok:61ec0f9442aa4dfe
+lower        ok:b4b8cdccdcafb1fa
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -365,7 +365,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S03-literal-names (project)
-lower        ok:c32903f4fc90297c
+lower        ok:4f71bc2372f540dc
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -383,7 +383,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S04-absent-owner (project)
-lower        ok:91dd52cca4ec3c73
+lower        ok:b00693a152c6efa3
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -401,7 +401,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S05-lazy-branch (project)
-lower        ok:29c9b01f4ccbf4f4
+lower        ok:bdd0073fe72f8264
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -419,7 +419,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S06-argument-order (project)
-lower        ok:88e5ad4b75231768
+lower        ok:27333be1e0278810
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -437,7 +437,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S07-numeric-adaptation (project)
-lower        ok:9984999f7c61dfe3
+lower        ok:1c59c858f212359f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -455,7 +455,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S08-nested-repetitions (project)
-lower        ok:64296d91197b4f16
+lower        ok:826963988c116b82
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -473,7 +473,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-scalar-construction/S09-scalar-primary (project)
-lower        ok:e43aa48ca5b8a9b3
+lower        ok:47d5587a4520049f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -497,7 +497,7 @@ lower        err:d56ddab692e290e9 GeneratedItem
 lower        err:d2d6a99aab843679 AggregateLookup
 
 ## basic-owned-scalar-construction/closed/K03-isolated-function (project)
-lower        ok:7434b75cc6e76d77
+lower        ok:da7e354458f97bbf
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -1003,7 +1003,7 @@ lower        err:3c285ce296f2ce4a Grouping
 lower        err:3c285ce296f2ce4a Grouping
 
 ## basic-owned-group-adjacent-by/N10 (project)
-lower        ok:f518f7ead153e71c
+lower        ok:6a21f02d53b91004
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -2090,17 +2090,17 @@ lower        err:5a2448e80593315b Grouping
 lower        err:e832b47ed336bc4c Grouping
 
 ## basic-owned-group-starting-with/S23-ordinary (project)
-lower        ok:fac1f860eb51ce6f
+lower        ok:9aab6f10fa3bbbff
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:3a39c34978b5c171
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:c93887693ec5107a
+csharp       ok:cd52e36b086af2e3
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:29ecab241c71f102
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6d98b3a84ad9d1f0
+csharp_typed ok:bea05fde46bc1eb5
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:b714713826e4f27b
 csharp_csv   err:b714713826e4f27b
@@ -2162,7 +2162,7 @@ lower        err:5d6934c00ff83972 Grouping
 lower        err:5d6934c00ff83972 Grouping
 
 ## basic-owned-group-starting-with/X10-ordinary (project)
-lower        ok:f027aa12967e7776
+lower        ok:d3684d6e4e5e7eee
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4223,17 +4223,17 @@ lower        err:ceb8314fc79d3d9a TreeOperator
 lower        err:b8ad54f1e1aeb696 TreeOperator
 
 ## basic-owned-path-hierarchy/legacy (project)
-lower        ok:262ce621c05ce499
+lower        ok:97a4586804656ee9
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:e8002f5e4d1e61a8
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:1cef4a637702713d
+csharp       ok:dff6927b2e454e66
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:79cc32c0f8b9db23
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a47576de5a1a8a88
+csharp_typed ok:d86ca0865d1e969d
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:b7d3e821e420eced
 csharp_csv   err:b7d3e821e420eced
@@ -4361,17 +4361,17 @@ lower        err:4fe5ee3a00d13c5c TreeOperator
 lower        err:d98f287485c78ebd TreeOperator
 
 ## basic-owned-adjacency-tree/legacy (project)
-lower        ok:90420f1cd8dd0c77
+lower        ok:1527f20edbe6ac1f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:1b9a944c0529266c
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:79a01d0505a16465
+csharp       ok:30c937ef47ccc05e
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:380d0ff6f38ccf7d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:8ea76a3869bc3a68
+csharp_typed ok:7b8d84aaea01993d
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:191e077152937cf4
 csharp_csv   err:191e077152937cf4
@@ -4744,7 +4744,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L01-lookup-by-parent-needle (project)
-lower        ok:51ed48d5c473e7ad
+lower        ok:350d0fda1e5ed2d1
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4762,7 +4762,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L02-find-with-owned-ordinal (project)
-lower        ok:60e8c3e9b7416ccc
+lower        ok:a6e861d83887f01c
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4780,7 +4780,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L03-find-with-legacy-item-reads (project)
-lower        ok:8ccc0435fab757dc
+lower        ok:94549de4a339a344
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4798,7 +4798,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L04-nested-parent-lines (project)
-lower        ok:67406f3d44245366
+lower        ok:52eb2af76345c676
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4816,7 +4816,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L05-find-reads-parent-and-root-pins (project)
-lower        ok:bf6b7dfe3c00e78e
+lower        ok:372cc5f2fd663636
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4834,7 +4834,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L06-predicate-policy (project)
-lower        ok:df5a13c22d9a3b16
+lower        ok:08c910a767236286
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4852,7 +4852,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-lookup-find/L07-repeated-named-root (project)
-lower        ok:45fdeffa5392a215
+lower        ok:fe40acc5fbcb3c29
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -4876,7 +4876,7 @@ lower        err:796c0eaeb9a349bc Grouping
 lower        err:bcc61947afc081a7 FailureRule
 
 ## basic-owned-lookup-find/L10-root-identity-lookup (project)
-lower        ok:e141ce5e1b6bbf6b
+lower        ok:2be0ca43ecb70bd7
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5200,7 +5200,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-collection-aggregates/C01-every-operator-root (project)
-lower        ok:2af00c256fd34fbd
+lower        ok:88f74e3d8f0be4c5
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5218,7 +5218,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-collection-aggregates/C02-nested-and-scalar-collections (project)
-lower        ok:86b9ee9e4d235e76
+lower        ok:ecb9e8146950e52e
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5236,7 +5236,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-collection-aggregates/C03-computed-values-and-parent-arguments (project)
-lower        ok:fae832cd20eb16c6
+lower        ok:4405db78db2621a6
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5257,7 +5257,7 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:796c0eaeb9a349bc Grouping
 
 ## basic-owned-collection-aggregates/C05-row-anchored-walks (project)
-lower        ok:473ef0dd1cb89a40
+lower        ok:db2958cc3e5ddb1c
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5278,7 +5278,7 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:796c0eaeb9a349bc Grouping
 
 ## basic-owned-collection-aggregates/C07-repeated-named-root (project)
-lower        ok:8b3127d01823428a
+lower        ok:bed08f4a12f7bb92
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5296,7 +5296,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-collection-aggregates/C08-evaluation-order-and-failures (project)
-lower        ok:ee702359849893c1
+lower        ok:b2a2ba31e0c1990d
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5314,7 +5314,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-collection-aggregates/C09-empty-and-value-policies (project)
-lower        ok:5fcd7df3592fc7d6
+lower        ok:994e93f7f001cc8e
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5338,7 +5338,7 @@ lower        err:4995dec201c0217c FailureRule
 lower        err:0c422dda39298bea AggregateLookup
 
 ## basic-owned-collection-aggregates/closed/R03-legacy-aggregate (project)
-lower        ok:827092a97237968d
+lower        ok:e4682ca5dff25c55
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -5693,17 +5693,17 @@ lower        err:2bd84e6fc455f096 Grouping
 lower        err:e28b855c7f87d8e5 XmlOperator
 
 ## basic-owned-xml-serialize/legacy (project)
-lower        ok:e5145be0e4f3268e
+lower        ok:90029a609354d846
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:170bdbacda1a636b
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:c21ee37d9962ba90
+csharp       ok:32b4a8bb082c3c15
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:4109c3cf6194b041
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:53c78368aefe00f4
+csharp_typed ok:a8fbcdb8a4a5ff31
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -5888,17 +5888,17 @@ lower        err:c29cff6a6f5e277e XmlOperator
 lower        err:1f6ad1cf5fcf1c9a XmlOperator
 
 ## basic-owned-xml-mixed-content/legacy (project)
-lower        ok:5f1acfc8685ee567
+lower        ok:62fb6ca61f8ea257
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:993aeb5437f89152
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:049d8bcae5b4b4e3
+csharp       ok:26b924ec614e29a0
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:36eb02d986681d05
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d5e0faaed235c3d4
+csharp_typed ok:7aece29109b85b51
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -6080,17 +6080,17 @@ lower        err:6c44724bdb8226ca XmlOperator
 lower        err:3b377b721fe6716f XmlOperator
 
 ## basic-owned-xml-mixed-construction/legacy (project)
-lower        ok:7a8bc53beae5e93b
+lower        ok:c65040ac4e108137
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:91201ca39210c293
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:97b54fa03dbca027
+csharp       ok:e84d2d595d0debac
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:d89bc392f2aebf5a
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c923ab995b054334
+csharp_typed ok:063523906742dcf1
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:f96aa88cec2d16d1
 csharp_csv   err:f96aa88cec2d16d1
@@ -6107,7 +6107,7 @@ lower        err:dc09e5d5eb4fa75c XmlOperator
 lower        err:3b377b721fe6716f XmlOperator
 
 ## basic-owned-document-path/nested (project)
-lower        ok:1a907cc92c233a5c
+lower        ok:2c59e7a5666d0fb4
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -6125,7 +6125,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-document-path/cross (project)
-lower        ok:3ce7d4e7ec618a2e
+lower        ok:1dac514e12fe8742
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -6143,7 +6143,7 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## basic-owned-document-path/root (project)
-lower        ok:efece38cd4a4edf8
+lower        ok:920d5922f2ae4e38
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -6185,7 +6185,7 @@ lower        err:a34073f9d4b8e2b3 DynamicOwner
 lower        err:ce3200fd14fd5a72 DynamicOwner
 
 ## basic-owned-xml-document-set/nested (project)
-lower        ok:d2775bcd8d93e959
+lower        ok:9654417a1b770a5d
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
@@ -6203,7 +6203,7 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## basic-owned-xml-document-set/cross (project)
-lower        ok:08e3139cf217daab
+lower        ok:0c173051efb8426f
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
@@ -6224,35 +6224,35 @@ csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_bounda
 lower        err:e49079596b5bf968 ScopeControl
 
 ## xml-requests/base/json (project)
-lower        ok:08f94d92d5b078ff
+lower        ok:12adcff4e6b18f0f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cefd8e02dca3cab2
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:847d91bf9e3cbb91
+csharp       ok:4790d3afc9d90c6f
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:91d642036b1a5463
 csharp_csv   err:91d642036b1a5463
 rust_json5   ok:c56fc6abcdb1ed5e
-csharp_json5 ok:d36fc8a418867e06
+csharp_json5 ok:c4820e2aaa473b2a
 
 ## xml-requests/base/ordinary (project)
-lower        ok:dd43262149120cbb
+lower        ok:aa28a805bf7d125b
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
 rust         ok:6f5518447fc1f789
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:f3de2d494fe15498
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:952b9b8d48f13ed0
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6260,17 +6260,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/base/ordinary-hints (project)
-lower        ok:f4c0542e8f3d8385
+lower        ok:3835cdefc2b3bf25
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
 rust         ok:41df41457f5f968f
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:64032d815dd18234
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:fb110305fd19afb0
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6278,22 +6278,22 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/base/ordinary-source-only (project)
-lower        ok:08f94d92d5b078ff
+lower        ok:12adcff4e6b18f0f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cefd8e02dca3cab2
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:847d91bf9e3cbb91
+csharp       ok:4790d3afc9d90c6f
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:91d642036b1a5463
 csharp_csv   err:91d642036b1a5463
 rust_json5   ok:c56fc6abcdb1ed5e
-csharp_json5 ok:d36fc8a418867e06
+csharp_json5 ok:c4820e2aaa473b2a
 
 ## xml-requests/base/json-hints (project)
 lower        err:c9fbabc0e2955109 mapping_cannot_be_lowered_for_code
@@ -6314,17 +6314,17 @@ lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/nested/json (project)
-lower        ok:f88316b486ae3ecf
+lower        ok:6c8eec42850d0c67
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:3bd4d8c68494ea15
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:205f93694cdcf1f5
+csharp       ok:0a5f62da6b07d191
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:1894777ef714d4c7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:5dcf07f4e4ead479
+csharp_typed ok:cefc146cbab8f4d5
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:3bfec37f64f83f6a
 csharp_csv   err:3bfec37f64f83f6a
@@ -6332,17 +6332,17 @@ rust_json5   err:f3543d2f60b363d6 JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:f3543d2f60b363d6 JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## xml-requests/nested/ordinary (project)
-lower        ok:8abf2178319da953
+lower        ok:237a68af54ea6c2b
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
 rust         ok:7a01c48b5d2f779d
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:f328fcfb5743996f
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:12c67ccd3c6b9ae9
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:1894777ef714d4c7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:5dcf07f4e4ead479
+csharp_typed ok:cefc146cbab8f4d5
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6350,17 +6350,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/base/ordinary-depth-40 (project)
-lower        ok:8050faf63f8c7c97
+lower        ok:fda088601b2e564f
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[]
 rust         ok:179848da960e4319
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:fbe1ab2b747f6932
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:09b306e2681849a1
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:4c64b3815f177bc1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d9b6dcb5a1f44a84
+csharp_typed ok:b535bfb2216fc7a1
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6368,7 +6368,7 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/base/ordinary-depth-65 (project)
-lower        ok:fb5c38f4d6c9fd7a
+lower        ok:e10c914e7239643e
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -6378,7 +6378,7 @@ csharp       err:b1939476afb1b1ce generated_runtime_cannot_read_embedded_schema
 csharp_api   err:b1939476afb1b1ce generated_runtime_cannot_read_embedded_schema
 rust_typed   ok:4c64b3815f177bc1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d9b6dcb5a1f44a84
+csharp_typed ok:b535bfb2216fc7a1
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -6392,17 +6392,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/dynamic_named_xml_input/named-json (project)
-lower        ok:d0b9db8152768200
+lower        ok:df23e761cb86dc68
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cb3ada42c302f817
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:f4095f04f0b3e896
+csharp       ok:e1235bf40c0f3707
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6410,17 +6410,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/dynamic_named_xml_input/named-target-hints (project)
-lower        ok:9d086911b790fbd1
+lower        ok:4976fec5bf650fc5
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:ac03c07441a3e6e0
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:e2309540f47b485f
+csharp       ok:bb793aad8ff19dc8
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6428,17 +6428,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/dynamic_named_xml_input/named-target-json (project)
-lower        ok:d0b9db8152768200
+lower        ok:df23e761cb86dc68
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cb3ada42c302f817
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:f4095f04f0b3e896
+csharp       ok:e1235bf40c0f3707
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6446,17 +6446,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/dynamic_named_xml_input/target-json (project)
-lower        ok:d0b9db8152768200
+lower        ok:df23e761cb86dc68
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cb3ada42c302f817
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:f4095f04f0b3e896
+csharp       ok:e1235bf40c0f3707
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6473,17 +6473,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/dynamic_named_xml_input_mixed/named-json (project)
-lower        ok:e191322a22f1c831
+lower        ok:aaf138a7db5aa771
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0d7b8a6968a40717
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:fb12305f7f23b49c
+csharp       ok:943558a8bd877919
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6491,17 +6491,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/dynamic_named_xml_input_mixed/named-target-hints (project)
-lower        ok:df15d33d1eab5ab9
+lower        ok:4686a23ce69d5099
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:11a4f62ebfaf70b5
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:2bbbf72f4d9a6c2c
+csharp       ok:9e5087b178f37e49
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6509,17 +6509,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/dynamic_named_xml_input_mixed/named-target-json (project)
-lower        ok:e191322a22f1c831
+lower        ok:aaf138a7db5aa771
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0d7b8a6968a40717
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:fb12305f7f23b49c
+csharp       ok:943558a8bd877919
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6527,17 +6527,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/dynamic_named_xml_input_mixed/target-json (project)
-lower        ok:e191322a22f1c831
+lower        ok:aaf138a7db5aa771
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0d7b8a6968a40717
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:fb12305f7f23b49c
+csharp       ok:943558a8bd877919
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6548,17 +6548,17 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/dynamic_primary_xml_documents/target-json (project)
-lower        ok:d719e7c67cf8568e
+lower        ok:7899cc338cfc40be
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:5b11d7d443e79cd2
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:4890c4bcb24d372f
+csharp       ok:32f40715204db3e4
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:c19d9888ff567dd6
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:26cb9ac9756f103b
+csharp_typed ok:e171debd5dc10a48
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
 csharp_csv   err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
@@ -6575,17 +6575,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/multiple_dynamic_named_inputs_dynamic_primary_xml_documents/named-json (project)
-lower        ok:0f0bec820f662103
+lower        ok:b73805f7a85df037
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:f4063b13c1318cde
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bfb6e37ddace03ff
+csharp       ok:a62c8a01f8b028f8
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:4c7cc5475e5b7361
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f98f0a78eda47847
+csharp_typed ok:44543902642ff4e0
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -6593,17 +6593,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/multiple_dynamic_named_inputs_dynamic_primary_xml_documents/target-json (project)
-lower        ok:0f0bec820f662103
+lower        ok:b73805f7a85df037
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:f4063b13c1318cde
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bfb6e37ddace03ff
+csharp       ok:a62c8a01f8b028f8
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:4c7cc5475e5b7361
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f98f0a78eda47847
+csharp_typed ok:44543902642ff4e0
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -6620,17 +6620,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/multiple_dynamic_named_inputs_static_primary_dynamic_named_xml_documents/named-json (project)
-lower        ok:24578f8d17ec67ed
+lower        ok:0bf7270083765d41
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:8ee74e2c53085725
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:273b9c3a1426006e
+csharp       ok:9ade208fb4c7835f
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6638,17 +6638,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/multiple_dynamic_named_inputs_static_primary_dynamic_named_xml_documents/named-target-hints (project)
-lower        ok:59ed2c55435438af
+lower        ok:54b3d393b8b6af1b
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputStaticPrimaryDynamicNamedDocuments)
 plan         ok:DynamicNamedInputStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:668147e39216ac68
 rust_api     ok:b6956147feffbaf6 n=72
-csharp       ok:7c0a9d31dcac7f39
+csharp       ok:400939bcd4898aba
 csharp_api   ok:5eff987120b2499e n=64
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6656,17 +6656,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/multiple_dynamic_named_inputs_static_primary_dynamic_named_xml_documents/named-target-json (project)
-lower        ok:24578f8d17ec67ed
+lower        ok:0bf7270083765d41
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:8ee74e2c53085725
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:273b9c3a1426006e
+csharp       ok:9ade208fb4c7835f
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6674,17 +6674,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/multiple_dynamic_named_inputs_static_primary_dynamic_named_xml_documents/target-json (project)
-lower        ok:24578f8d17ec67ed
+lower        ok:0bf7270083765d41
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:8ee74e2c53085725
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:273b9c3a1426006e
+csharp       ok:9ade208fb4c7835f
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6701,17 +6701,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/multiple_dynamic_named_xml_input_mixed/named-json (project)
-lower        ok:d80e0e392b8308a1
+lower        ok:71b48dc9e9ae56b5
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cd82c86cff1e71ff
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:2deaeb9aa9d33c14
+csharp       ok:099594f9c9400601
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6719,17 +6719,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/multiple_dynamic_named_xml_input_mixed/named-target-hints (project)
-lower        ok:3412122a4aceeb6e
+lower        ok:305dd5e19ad834ae
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:f0b6b2821734589c
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:927213ae8152779b
+csharp       ok:106a201a540c34f0
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6737,17 +6737,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/multiple_dynamic_named_xml_input_mixed/named-target-json (project)
-lower        ok:d80e0e392b8308a1
+lower        ok:71b48dc9e9ae56b5
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cd82c86cff1e71ff
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:2deaeb9aa9d33c14
+csharp       ok:099594f9c9400601
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6755,17 +6755,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/multiple_dynamic_named_xml_input_mixed/target-json (project)
-lower        ok:d80e0e392b8308a1
+lower        ok:71b48dc9e9ae56b5
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cd82c86cff1e71ff
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:2deaeb9aa9d33c14
+csharp       ok:099594f9c9400601
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6776,17 +6776,17 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/nested_document_collection/target-json (project)
-lower        ok:f95b0bf2638f08fd
+lower        ok:18ce4d26fe490a11
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:6d98a48034d732d0
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:eb91e0be9698df0b
+csharp       ok:6ecf36ca5bb78228
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:a11fea98595c07c2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b781fead0af4e12f
+csharp_typed ok:577440dbcd2fd414
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:7901c9c85d6be946
 csharp_csv   err:7901c9c85d6be946
@@ -6803,17 +6803,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/one_dynamic_named_input_dynamic_primary_xml_documents/named-json (project)
-lower        ok:56c858e084c6abc2
+lower        ok:e61d3824f7a1c536
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:d80c3e9c55fde267
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bb60438bcebaeeac
+csharp       ok:2d94db3ea5efd3c1
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:db989ea47a0f131b
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a0a570c414e0e4fb
+csharp_typed ok:acb2515c5b5cbd64
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -6821,17 +6821,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/one_dynamic_named_input_dynamic_primary_xml_documents/target-json (project)
-lower        ok:56c858e084c6abc2
+lower        ok:e61d3824f7a1c536
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:d80c3e9c55fde267
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bb60438bcebaeeac
+csharp       ok:2d94db3ea5efd3c1
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:db989ea47a0f131b
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a0a570c414e0e4fb
+csharp_typed ok:acb2515c5b5cbd64
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -6848,17 +6848,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/one_dynamic_named_input_static_primary_dynamic_named_xml_documents/named-json (project)
-lower        ok:ea29277ee2395dee
+lower        ok:2873dd9a5c7ff342
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:2accf243ca8d7e59
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:864a614f6dc60784
+csharp       ok:98652410c03b0a31
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6866,17 +6866,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/one_dynamic_named_input_static_primary_dynamic_named_xml_documents/named-target-hints (project)
-lower        ok:b4221f9dfdb49926
+lower        ok:f6e200004e833f7a
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputStaticPrimaryDynamicNamedDocuments)
 plan         ok:DynamicNamedInputStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:fb90b32296505472
 rust_api     ok:b6956147feffbaf6 n=72
-csharp       ok:74400aac00418303
+csharp       ok:dea4ae8d870d9948
 csharp_api   ok:5eff987120b2499e n=64
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6884,17 +6884,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/one_dynamic_named_input_static_primary_dynamic_named_xml_documents/named-target-json (project)
-lower        ok:ea29277ee2395dee
+lower        ok:2873dd9a5c7ff342
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:2accf243ca8d7e59
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:864a614f6dc60784
+csharp       ok:98652410c03b0a31
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6902,17 +6902,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/one_dynamic_named_input_static_primary_dynamic_named_xml_documents/target-json (project)
-lower        ok:ea29277ee2395dee
+lower        ok:2873dd9a5c7ff342
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:2accf243ca8d7e59
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:864a614f6dc60784
+csharp       ok:98652410c03b0a31
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -6923,17 +6923,17 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_primary_static_named_xml_output/named-target-hints (project)
-lower        ok:f7978173edefbc6e
+lower        ok:76d21f04206e589e
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single]
 rust         ok:33b6285197a29257
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:f91fb9dd4d0c07f0
+csharp       ok:eccd1b863f8c50b5
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:2a277f9ce9e07006
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c15b5c94cc4d9074
+csharp_typed ok:4aaf61ec3d00c1b1
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6959,17 +6959,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:60e68680d8d21eba mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_static_named_xml_inputs/target-json (project)
-lower        ok:824c07bb6d02824a
+lower        ok:c83986224ab3104a
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[]
 rust         ok:3216067c4ba16681
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:de96ecf0c4a6a2b9
+csharp       ok:547c049545d6f50a
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:581a6ef2f3a5e084
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:62f8fe2fa5af15c2
+csharp_typed ok:9694fbfcd580bebf
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -6977,17 +6977,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/root_view_static_named_xml_inputs/flipped-input-profile (project)
-lower        ok:8467552aa72ff8b4
+lower        ok:cd3a7e5ecf6aa2dc
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:62bff2dc4bb1f9c9
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:a94b76b77292d191
+csharp       ok:6e652bc4ec6ea402
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:581a6ef2f3a5e084
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:62f8fe2fa5af15c2
+csharp_typed ok:9694fbfcd580bebf
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -6995,17 +6995,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/root_view_three_static_named_xml_outputs/named-target-hints (project)
-lower        ok:561751322a860e2b
+lower        ok:a27f14f4ca551a6b
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single, Single]
 rust         ok:37a27b244501b49f
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:a5bf9f891713b1d8
+csharp       ok:726eb04e3b43910d
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:48e9dedf06a483e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:2a8ac918306e4fc3
+csharp_typed ok:e2ca0f61d476ca40
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7022,17 +7022,17 @@ lower        err:62d41142bcc1276e mapping_cannot_be_lowered_for_code
 lower        err:62d41142bcc1276e mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_two_static_named_xml_outputs/named-target-hints (project)
-lower        ok:cb51f55b0a2148f9
+lower        ok:43497cc4c8bc41b5
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single]
 rust         ok:f9f8d8ca8c60171f
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:aa3c3e2b43363d7a
+csharp       ok:1aff60f81d1e71e3
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:361a8caa4a04749d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ddd91b1a74f11c16
+csharp_typed ok:b3e246bc1b14a497
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7049,17 +7049,17 @@ lower        err:7e81f889ed27ca5b mapping_cannot_be_lowered_for_code
 lower        err:7e81f889ed27ca5b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_two_static_named_xml_outputs_reversed/named-target-hints (project)
-lower        ok:61a17289a50c2743
+lower        ok:2a36e47bcfe907a3
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single]
 rust         ok:6c1af4a4c69a9f2f
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:d768825ec8c5eeda
+csharp       ok:cc7d116b52be6183
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:81b1377d0e6b907d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:94fa53b8c72b5fc6
+csharp_typed ok:b80a663497b79327
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7085,17 +7085,17 @@ lower        err:e865b1a54eaa582e mapping_cannot_be_lowered_for_code
 lower        err:545b027a91152f97 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_two_static_structured_inputs_1_static_named_outputs/named-target-hints (project)
-lower        ok:aea63cef5141ed6f
+lower        ok:63a8a3aa85926cc3
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[Single]
 rust         ok:1cc860f4f89bdec6
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:c5cab37bf5193625
+csharp       ok:885f476a7d179cca
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:80db6715a00d75c6
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:690fd75519cbc8fe
+csharp_typed ok:6dba280aaa757a5f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7121,17 +7121,17 @@ lower        err:764cd74c1c7f39fc mapping_cannot_be_lowered_for_code
 lower        err:963fda0564742a55 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/root_view_two_static_structured_inputs_2_static_named_outputs/named-target-hints (project)
-lower        ok:f1df3e986b05fde9
+lower        ok:4173b5d64c41241d
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[Single, Single]
 rust         ok:7721a245fe4605d5
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:89040c96e7358fd6
+csharp       ok:9ad63ef1e3cdc6af
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:e872418fbda2c14d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:810fdef4038e2641
+csharp_typed ok:f798d7a4a275c396
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7154,17 +7154,17 @@ lower        err:23acd7b8663a4686 mapping_cannot_be_lowered_for_code
 lower        err:23acd7b8663a4686 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_named_inputs_dynamic_primary_xml_documents/named-json (project)
-lower        ok:32ab379e3fb7ed9d
+lower        ok:52d4901deec0a14d
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:b5a83f46d6055e20
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:9fa1ac3cb2e2cda5
+csharp       ok:8ac1415306d7f22e
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:db5c0c0d8ab555e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:afc1a841ac6ea3c1
+csharp_typed ok:13b4542254399bba
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
 csharp_csv   err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
@@ -7172,17 +7172,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/static_named_inputs_dynamic_primary_xml_documents/target-json (project)
-lower        ok:32ab379e3fb7ed9d
+lower        ok:52d4901deec0a14d
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:b5a83f46d6055e20
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:9fa1ac3cb2e2cda5
+csharp       ok:8ac1415306d7f22e
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:db5c0c0d8ab555e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:afc1a841ac6ea3c1
+csharp_typed ok:13b4542254399bba
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
 csharp_csv   err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
@@ -7199,17 +7199,17 @@ lower        err:55ed3da9a686e782 mapping_cannot_be_lowered_for_code
 lower        err:55ed3da9a686e782 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_named_inputs_static_primary_dynamic_named_xml_documents/named-json (project)
-lower        ok:2113831d6d5a5712
+lower        ok:6da80f6aa0c17efa
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0910ac6078120c88
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:47e16939c96b83fd
+csharp       ok:b11a6c223aa095a6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7217,17 +7217,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/static_named_inputs_static_primary_dynamic_named_xml_documents/named-target-hints (project)
-lower        ok:ff4637ae30ea5831
+lower        ok:131199940b982f7d
 validate     ok
 xml_mode     ok:Some(StaticNamedInputsStaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticNamedInputsStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:a1607e834abe704e
 rust_api     ok:03212f1c27ee709f n=66
-csharp       ok:b7c389cc9ca48165
+csharp       ok:16b0038ba8b88f5e
 csharp_api   ok:cdcd763ce6147a7c n=58
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7235,17 +7235,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_named_inputs_static_primary_dynamic_named_xml_documents/named-target-json (project)
-lower        ok:2113831d6d5a5712
+lower        ok:6da80f6aa0c17efa
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0910ac6078120c88
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:47e16939c96b83fd
+csharp       ok:b11a6c223aa095a6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7253,17 +7253,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/static_named_inputs_static_primary_dynamic_named_xml_documents/target-json (project)
-lower        ok:2113831d6d5a5712
+lower        ok:6da80f6aa0c17efa
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0910ac6078120c88
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:47e16939c96b83fd
+csharp       ok:b11a6c223aa095a6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7280,17 +7280,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_named_xml_inputs/named-json (project)
-lower        ok:e0dfec0b63f66068
+lower        ok:bf794c48842bf27c
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:33907a958ee19886
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8d73e7c23611acd1
+csharp       ok:01f7a6b910fd24ee
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7298,17 +7298,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/static_named_xml_inputs/named-target-hints (project)
-lower        ok:c5c8a8654faef7cb
+lower        ok:2d52446f019d9423
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:f8487eeedd80bbf5
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:b7ad19ba3133afc9
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:fc035dfd58ad2152
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7316,17 +7316,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_named_xml_inputs/named-target-json (project)
-lower        ok:e0dfec0b63f66068
+lower        ok:bf794c48842bf27c
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:33907a958ee19886
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8d73e7c23611acd1
+csharp       ok:01f7a6b910fd24ee
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7334,17 +7334,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/static_named_xml_inputs/target-json (project)
-lower        ok:e0dfec0b63f66068
+lower        ok:bf794c48842bf27c
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:33907a958ee19886
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8d73e7c23611acd1
+csharp       ok:01f7a6b910fd24ee
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7355,17 +7355,17 @@ csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sour
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_named_xml_rootview/target-json (project)
-lower        ok:c1792a433fbe63b8
+lower        ok:42b8c00c3b2bf844
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[]
 rust         ok:2c6def76998b9525
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:343454d1328d559f
+csharp       ok:6db081f2846b56f4
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:95f759feb8147ea2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:958bc773b8a8c091
+csharp_typed ok:b7a9829f89d48d02
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7373,17 +7373,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_named_xml_rootview/flipped-input-profile (project)
-lower        ok:7ebbf2795814db7c
+lower        ok:022fb5838af14858
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:0571c324536e6bdc
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:190943134229b45b
+csharp       ok:efc894fb7bfb1828
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:95f759feb8147ea2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:958bc773b8a8c091
+csharp_typed ok:b7a9829f89d48d02
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -7391,17 +7391,17 @@ rust_json5   err:d4577c04ae099a32 JSON5_Source_schema:_JSON5_schema_metadata
 csharp_json5 err:d4577c04ae099a32 JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## xml-requests/static_primary_dynamic_named_xml_documents/named-target-hints (project)
-lower        ok:3924ca654683508d
+lower        ok:ab6139c87f207c6d
 validate     ok
 xml_mode     ok:Some(StaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticPrimaryDynamicNamedDocuments/Structured/[List]
 rust         ok:822302fb71448a0a
 rust_api     ok:8c5a4ef99489545e n=64
-csharp       ok:0ff9c21105f31b9f
+csharp       ok:a720c841b1f7b8f4
 csharp_api   ok:0ed38a7212f89231 n=56
 rust_typed   ok:a953156ac1598b62
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f0a45d3a14916aaa
+csharp_typed ok:7a2eb70c58b775b3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7409,17 +7409,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_primary_dynamic_named_xml_documents/named-target-json (project)
-lower        ok:9d7cdb73e8c5013c
+lower        ok:021902acd6d68438
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:edd1d6307f6f79ae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:fcf8c14a861fc25e
+csharp       ok:83362b918dd349ef
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:a953156ac1598b62
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f0a45d3a14916aaa
+csharp_typed ok:7a2eb70c58b775b3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7427,17 +7427,17 @@ rust_json5   err:23a6a4690295f07b JSON5_program_field_extra_targets_is_outside
 csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targets
 
 ## xml-requests/static_primary_dynamic_named_xml_documents/target-json (project)
-lower        ok:9d7cdb73e8c5013c
+lower        ok:021902acd6d68438
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:edd1d6307f6f79ae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:fcf8c14a861fc25e
+csharp       ok:83362b918dd349ef
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:a953156ac1598b62
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f0a45d3a14916aaa
+csharp_typed ok:7a2eb70c58b775b3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7448,17 +7448,17 @@ csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targ
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_primary_mixed_multiple_named_xml_documents/named-target-hints (project)
-lower        ok:53925438f58a069c
+lower        ok:07f40e9f260ff4cc
 validate     ok
 xml_mode     ok:Some(StaticPrimaryMixedNamedXmlOutputs)
 plan         ok:StaticPrimaryMixedNamedXmlOutputs/Structured/[Single, List, List]
 rust         ok:c3ac8ac04bc0b93a
 rust_api     ok:ce66d1c09bd93e48 n=66
-csharp       ok:de5e3bbbb7447887
+csharp       ok:81f9efbc39626da4
 csharp_api   ok:6b855d266e167773 n=61
 rust_typed   ok:b5410b58b8748317
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:56283272f8b3273c
+csharp_typed ok:4c982d3228597f39
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7466,17 +7466,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_primary_mixed_multiple_named_xml_documents/named-target-json (project)
-lower        ok:40e268b439f53ec6
+lower        ok:ee2ab7eb7e66bf56
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:bd2de64d21e52edc
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8ab26e444a2242ad
+csharp       ok:675d54f42dc89cb6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:b5410b58b8748317
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:56283272f8b3273c
+csharp_typed ok:4c982d3228597f39
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7484,17 +7484,17 @@ rust_json5   err:23a6a4690295f07b JSON5_program_field_extra_targets_is_outside
 csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targets
 
 ## xml-requests/static_primary_mixed_multiple_named_xml_documents/target-json (project)
-lower        ok:40e268b439f53ec6
+lower        ok:ee2ab7eb7e66bf56
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:bd2de64d21e52edc
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8ab26e444a2242ad
+csharp       ok:675d54f42dc89cb6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:b5410b58b8748317
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:56283272f8b3273c
+csharp_typed ok:4c982d3228597f39
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7505,17 +7505,17 @@ csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targ
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_primary_mixed_named_xml_documents/named-target-hints (project)
-lower        ok:6e660a370785943f
+lower        ok:fc16c70c69447fab
 validate     ok
 xml_mode     ok:Some(StaticPrimaryMixedNamedXmlOutputs)
 plan         ok:StaticPrimaryMixedNamedXmlOutputs/Structured/[Single, List]
 rust         ok:308c77d3a1a4ebc4
 rust_api     ok:ce66d1c09bd93e48 n=66
-csharp       ok:e30af5282f843e08
+csharp       ok:989bd2d63f127899
 csharp_api   ok:6b855d266e167773 n=61
 rust_typed   ok:e3dc6eea0f209cc7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cf3ea346f643bb52
+csharp_typed ok:9703bd87d4dbfe4f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7523,17 +7523,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_primary_mixed_named_xml_documents/named-target-json (project)
-lower        ok:7e929ea538061834
+lower        ok:290655ffef436a34
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:a3b2ab1a81a5efae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:3e22c49be6333f1c
+csharp       ok:1df4222a22bfb28d
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:e3dc6eea0f209cc7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cf3ea346f643bb52
+csharp_typed ok:9703bd87d4dbfe4f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7541,17 +7541,17 @@ rust_json5   err:23a6a4690295f07b JSON5_program_field_extra_targets_is_outside
 csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targets
 
 ## xml-requests/static_primary_mixed_named_xml_documents/target-json (project)
-lower        ok:7e929ea538061834
+lower        ok:290655ffef436a34
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:a3b2ab1a81a5efae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:3e22c49be6333f1c
+csharp       ok:1df4222a22bfb28d
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:e3dc6eea0f209cc7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cf3ea346f643bb52
+csharp_typed ok:9703bd87d4dbfe4f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7562,17 +7562,17 @@ csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targ
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/static_primary_multiple_dynamic_named_xml_documents/named-target-hints (project)
-lower        ok:8616cde5073b2416
+lower        ok:bb43e0626a4de7ea
 validate     ok
 xml_mode     ok:Some(StaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:5b70e05f6301e72b
 rust_api     ok:8c5a4ef99489545e n=64
-csharp       ok:bd78300ca1a55334
+csharp       ok:2b12825e1cd08cf1
 csharp_api   ok:0ed38a7212f89231 n=56
 rust_typed   ok:c1ed38a5581fcb71
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:66cc09a15ca7cc8a
+csharp_typed ok:ec0c7b273a785ed3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7580,17 +7580,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/static_primary_multiple_dynamic_named_xml_documents/named-target-json (project)
-lower        ok:10b979ef09afb656
+lower        ok:70abd401a72b3b2a
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:007d4909f81e6cd1
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:e0420a52aac38f29
+csharp       ok:b001e1f75464c02a
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:c1ed38a5581fcb71
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:66cc09a15ca7cc8a
+csharp_typed ok:ec0c7b273a785ed3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7598,17 +7598,17 @@ rust_json5   err:23a6a4690295f07b JSON5_program_field_extra_targets_is_outside
 csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targets
 
 ## xml-requests/static_primary_multiple_dynamic_named_xml_documents/target-json (project)
-lower        ok:10b979ef09afb656
+lower        ok:70abd401a72b3b2a
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:007d4909f81e6cd1
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:e0420a52aac38f29
+csharp       ok:b001e1f75464c02a
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:c1ed38a5581fcb71
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:66cc09a15ca7cc8a
+csharp_typed ok:ec0c7b273a785ed3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7619,17 +7619,17 @@ csharp_json5 err:23a6a4690295f07b JSON5_boundary:_JSON5_program_field_extra_targ
 lower        err:1515168d3f70b978 mapping_cannot_be_lowered_for_code
 
 ## xml-requests/unstable_float_project/target-json (project)
-lower        ok:89abab5ed15bc2f6
+lower        ok:a6fe0e7c00154dd2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:d5199c76037165f6
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:6b46a7fc7b1d1e79
+csharp       ok:a605f557b359371a
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:fcc03ef501eedd89
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b13505f326a43b0a
+csharp_typed ok:270648d7b6cbe653
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -7646,17 +7646,17 @@ lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 lower        err:a51db5363c27fa9b mapping_cannot_be_lowered_for_code
 
 ## xml-requests/unused_dynamic_named_xml_input/named-json (project)
-lower        ok:3d14e0834f0bbe8a
+lower        ok:9d90715cefb916d2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:29d051f879dc21c2
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:a5d867800865abda
+csharp       ok:f4192616f3e71083
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7664,17 +7664,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/unused_dynamic_named_xml_input/named-target-hints (project)
-lower        ok:799b7860fd08ebb7
+lower        ok:86feeabea6b95633
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:59853b99404cddb5
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:11e1cfec032a84c3
+csharp       ok:32a6b9ad36aa2140
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -7682,17 +7682,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-requests/unused_dynamic_named_xml_input/named-target-json (project)
-lower        ok:3d14e0834f0bbe8a
+lower        ok:9d90715cefb916d2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:29d051f879dc21c2
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:a5d867800865abda
+csharp       ok:f4192616f3e71083
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7700,17 +7700,17 @@ rust_json5   err:110a678bf9dd389b JSON5_program_field_extra_sources_is_outside
 csharp_json5 err:110a678bf9dd389b JSON5_boundary:_JSON5_program_field_extra_sources
 
 ## xml-requests/unused_dynamic_named_xml_input/target-json (project)
-lower        ok:3d14e0834f0bbe8a
+lower        ok:9d90715cefb916d2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:29d051f879dc21c2
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:a5d867800865abda
+csharp       ok:f4192616f3e71083
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7726,11 +7726,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:cb3ada42c302f817
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:f4095f04f0b3e896
+csharp       ok:e1235bf40c0f3707
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7845,11 +7845,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:0d7b8a6968a40717
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:fb12305f7f23b49c
+csharp       ok:943558a8bd877919
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -7964,11 +7964,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:5b11d7d443e79cd2
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:4890c4bcb24d372f
+csharp       ok:32f40715204db3e4
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:c19d9888ff567dd6
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:26cb9ac9756f103b
+csharp_typed ok:e171debd5dc10a48
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
 csharp_csv   err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
@@ -8032,11 +8032,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:f4063b13c1318cde
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bfb6e37ddace03ff
+csharp       ok:a62c8a01f8b028f8
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:4c7cc5475e5b7361
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f98f0a78eda47847
+csharp_typed ok:44543902642ff4e0
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -8117,11 +8117,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:8ee74e2c53085725
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:273b9c3a1426006e
+csharp       ok:9ade208fb4c7835f
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -8236,11 +8236,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:cd82c86cff1e71ff
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:2deaeb9aa9d33c14
+csharp       ok:099594f9c9400601
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -8355,11 +8355,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:6d98a48034d732d0
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:eb91e0be9698df0b
+csharp       ok:6ecf36ca5bb78228
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:a11fea98595c07c2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b781fead0af4e12f
+csharp_typed ok:577440dbcd2fd414
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:7901c9c85d6be946
 csharp_csv   err:7901c9c85d6be946
@@ -8423,11 +8423,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:d80c3e9c55fde267
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:bb60438bcebaeeac
+csharp       ok:2d94db3ea5efd3c1
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:db989ea47a0f131b
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a0a570c414e0e4fb
+csharp_typed ok:acb2515c5b5cbd64
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:82b6789ffc0019e9
 csharp_csv   err:82b6789ffc0019e9
@@ -8508,11 +8508,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:2accf243ca8d7e59
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:864a614f6dc60784
+csharp       ok:98652410c03b0a31
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -8729,11 +8729,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:62bff2dc4bb1f9c9
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:a94b76b77292d191
+csharp       ok:6e652bc4ec6ea402
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:581a6ef2f3a5e084
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:62f8fe2fa5af15c2
+csharp_typed ok:9694fbfcd580bebf
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -9358,11 +9358,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:b5a83f46d6055e20
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:9fa1ac3cb2e2cda5
+csharp       ok:8ac1415306d7f22e
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:db5c0c0d8ab555e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:afc1a841ac6ea3c1
+csharp_typed ok:13b4542254399bba
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
 csharp_csv   err:dc6ddf3b9c92bfaa generated_CSV_output_does_not_yet
@@ -9443,11 +9443,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:0910ac6078120c88
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:47e16939c96b83fd
+csharp       ok:b11a6c223aa095a6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -9562,11 +9562,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:33907a958ee19886
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8d73e7c23611acd1
+csharp       ok:01f7a6b910fd24ee
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -9681,11 +9681,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:0571c324536e6bdc
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:190943134229b45b
+csharp       ok:efc894fb7bfb1828
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:95f759feb8147ea2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:958bc773b8a8c091
+csharp_typed ok:b7a9829f89d48d02
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -9749,11 +9749,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:edd1d6307f6f79ae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:fcf8c14a861fc25e
+csharp       ok:83362b918dd349ef
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:a953156ac1598b62
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f0a45d3a14916aaa
+csharp_typed ok:7a2eb70c58b775b3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -9851,11 +9851,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:bd2de64d21e52edc
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:8ab26e444a2242ad
+csharp       ok:675d54f42dc89cb6
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:b5410b58b8748317
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:56283272f8b3273c
+csharp_typed ok:4c982d3228597f39
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -9953,11 +9953,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:a3b2ab1a81a5efae
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:3e22c49be6333f1c
+csharp       ok:1df4222a22bfb28d
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:e3dc6eea0f209cc7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cf3ea346f643bb52
+csharp_typed ok:9703bd87d4dbfe4f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -10055,11 +10055,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:007d4909f81e6cd1
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:e0420a52aac38f29
+csharp       ok:b001e1f75464c02a
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:c1ed38a5581fcb71
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:66cc09a15ca7cc8a
+csharp_typed ok:ec0c7b273a785ed3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -10157,11 +10157,11 @@ xml_mode     ok:None
 plan         ok:None
 rust         ok:29d051f879dc21c2
 rust_api     ok:b60ffccc463ca052 n=60
-csharp       ok:a5d867800865abda
+csharp       ok:f4192616f3e71083
 csharp_api   ok:169f9d62d6cc906a n=52
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
 csharp_csv   err:ed42c4c38c3037c2 generated_CSV_output_does_not_yet
@@ -10271,25 +10271,25 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## typed-only-controls/ordinary-descriptor (project)
-lower        ok:08f94d92d5b078ff
+lower        ok:12adcff4e6b18f0f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:cefd8e02dca3cab2
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:847d91bf9e3cbb91
+csharp       ok:4790d3afc9d90c6f
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:91d642036b1a5463
 csharp_csv   err:91d642036b1a5463
 rust_json5   ok:c56fc6abcdb1ed5e
-csharp_json5 ok:d36fc8a418867e06
+csharp_json5 ok:c4820e2aaa473b2a
 
 ## typed-only-controls/oversized-json-descriptor (project)
-lower        ok:ca2e99340dd553bf
+lower        ok:b4ad587c5e9cfa6f
 validate     ok
 xml_mode     ok:None
 plan         ok:None
@@ -10299,7 +10299,7 @@ csharp       err:de83ff58769052ac embedded_schema_"Source"_is_2952365_bytes;
 csharp_api   err:de83ff58769052ac embedded_schema_"Source"_is_2952365_bytes;
 rust_typed   ok:fe6255d4aee65655
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c0e6a34afcb09494
+csharp_typed ok:0654abd8768e0ea6
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:91d642036b1a5463
 csharp_csv   err:91d642036b1a5463
@@ -10307,17 +10307,17 @@ rust_json5   err:f3eabe9cbf534630 JSON5_Source_schema:_JSON5_schema_SchemaNodes
 csharp_json5 err:f3eabe9cbf534630 JSON5_boundary:_JSON5_Source_schema:_JSON5
 
 ## xml-fixtures/dynamic_named_xml_input (project)
-lower        ok:7abc4785399441bf
+lower        ok:e04e7221de3435e3
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:7f28c64c06b67376
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:af484adb06042e25
+csharp       ok:06979f2820d8f9d2
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:927972df8b50e45c
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:78d02d88612af53a
+csharp_typed ok:906ad7f24d4c7a9b
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10325,17 +10325,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/dynamic_named_xml_input_mixed (project)
-lower        ok:cda9f60f6df61339
+lower        ok:775868765dcf5919
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:bc18b7f1838dc3db
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:a9c9bb703862215a
+csharp       ok:bb5cc174db0e77bb
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:c2145dab1d2cd1f1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:0c6e6af8162fba6b
+csharp_typed ok:49b69e5f35f7e524
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10343,17 +10343,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/dynamic_primary_xml_documents (project)
-lower        ok:ecd765fe72a098c2
+lower        ok:353b895a75e8a432
 validate     ok
 xml_mode     ok:Some(DynamicPrimaryDocuments)
 plan         ok:DynamicPrimaryDocuments/Structured/[]
 rust         ok:f4262e0cdeabc896
 rust_api     ok:ba80083215ff1212 n=60
-csharp       ok:3200354ea4e6f7cd
+csharp       ok:4ad7de8fd4248cd6
 csharp_api   ok:9812803d50615171 n=52
 rust_typed   ok:c19d9888ff567dd6
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:26cb9ac9756f103b
+csharp_typed ok:e171debd5dc10a48
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10361,17 +10361,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/multiple_dynamic_named_inputs_dynamic_primary_xml_documents (project)
-lower        ok:38bd3126b77f8d81
+lower        ok:4e1b69f704284e75
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputDynamicPrimaryDocuments)
 plan         ok:DynamicNamedInputDynamicPrimaryDocuments/Structured/[]
 rust         ok:38fa65ab0eba0c4e
 rust_api     ok:42269fecb77aea6e n=68
-csharp       ok:9a8ed53c6384b5b4
+csharp       ok:e2c268912eb49849
 csharp_api   ok:2cbce27c0a0c121e n=60
 rust_typed   ok:4c7cc5475e5b7361
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f98f0a78eda47847
+csharp_typed ok:44543902642ff4e0
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10379,17 +10379,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/multiple_dynamic_named_inputs_static_primary_dynamic_named_xml_documents (project)
-lower        ok:e7a9db0fb7db2fc9
+lower        ok:fef09b091bbb790d
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputStaticPrimaryDynamicNamedDocuments)
 plan         ok:DynamicNamedInputStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:af6617a511a6aa0a
 rust_api     ok:b6956147feffbaf6 n=72
-csharp       ok:0608a7ef3f4db461
+csharp       ok:a7fea0496ccf8262
 csharp_api   ok:5eff987120b2499e n=64
 rust_typed   ok:a6db98b029104543
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:d2e891337d9b3294
+csharp_typed ok:e71547dd62f71e81
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10397,17 +10397,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/multiple_dynamic_named_xml_input_mixed (project)
-lower        ok:ff6265e13744786c
+lower        ok:8dcb987495785608
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:340df5a4d146e0e2
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:0852805d92f88395
+csharp       ok:e619703a7acce7d6
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:8f01ffb3ccb9b3be
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:4a3651efb4d17cc0
+csharp_typed ok:7bd3a04ac6bbc715
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10415,17 +10415,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/nested_document_collection (project)
-lower        ok:d82b1de2498f3ec1
+lower        ok:5dba77db1a16cef5
 validate     ok
 xml_mode     ok:Some(DynamicPrimaryDocuments)
 plan         ok:DynamicPrimaryDocuments/Structured/[]
 rust         ok:1246783f9d1afb98
 rust_api     ok:ba80083215ff1212 n=60
-csharp       ok:2bfce382edd3aabd
+csharp       ok:0d0d7deac3226726
 csharp_api   ok:9812803d50615171 n=52
 rust_typed   ok:a11fea98595c07c2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b781fead0af4e12f
+csharp_typed ok:577440dbcd2fd414
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10433,17 +10433,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/one_dynamic_named_input_dynamic_primary_xml_documents (project)
-lower        ok:f809f690afde5fac
+lower        ok:847b219873bd9f4c
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputDynamicPrimaryDocuments)
 plan         ok:DynamicNamedInputDynamicPrimaryDocuments/Structured/[]
 rust         ok:d3cb50d8f8030c13
 rust_api     ok:42269fecb77aea6e n=68
-csharp       ok:28e17c29bc10900f
+csharp       ok:99311e295c43bce8
 csharp_api   ok:2cbce27c0a0c121e n=60
 rust_typed   ok:db989ea47a0f131b
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:a0a570c414e0e4fb
+csharp_typed ok:acb2515c5b5cbd64
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10451,17 +10451,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/one_dynamic_named_input_static_primary_dynamic_named_xml_documents (project)
-lower        ok:197d7ea261333ba4
+lower        ok:406713f556a22120
 validate     ok
 xml_mode     ok:Some(DynamicNamedInputStaticPrimaryDynamicNamedDocuments)
 plan         ok:DynamicNamedInputStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:65177391a62dbd80
 rust_api     ok:b6956147feffbaf6 n=72
-csharp       ok:e75b09c1b4c7d733
+csharp       ok:c413578972d45658
 csharp_api   ok:5eff987120b2499e n=64
 rust_typed   ok:5f3f03963296dc4e
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ea7bb86c58dc26bf
+csharp_typed ok:9ee61b0c85bc9e68
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10469,17 +10469,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_primary_static_named_xml_output (project)
-lower        ok:270685dc4a877d2c
+lower        ok:3b7bc2a6c66cb8d0
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single]
 rust         ok:7f6f97be265951d5
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:e052d2e73525d79a
+csharp       ok:d62a7a7dee9f5dc3
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:2a277f9ce9e07006
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:c15b5c94cc4d9074
+csharp_typed ok:4aaf61ec3d00c1b1
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10487,17 +10487,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_static_named_xml_inputs (project)
-lower        ok:824c07bb6d02824a
+lower        ok:c83986224ab3104a
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[]
 rust         ok:3216067c4ba16681
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:de96ecf0c4a6a2b9
+csharp       ok:547c049545d6f50a
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:581a6ef2f3a5e084
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:62f8fe2fa5af15c2
+csharp_typed ok:9694fbfcd580bebf
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10505,17 +10505,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_three_static_named_xml_outputs (project)
-lower        ok:abb61049c332250b
+lower        ok:054298db77ab498b
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single, Single]
 rust         ok:0d77f8abf3e5e78d
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:7c78c297ceb89f16
+csharp       ok:1121592445bfb597
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:48e9dedf06a483e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:2a8ac918306e4fc3
+csharp_typed ok:e2ca0f61d476ca40
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10523,17 +10523,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_two_static_named_xml_outputs (project)
-lower        ok:ec0c849571b41799
+lower        ok:a50c667aa4c1a015
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single]
 rust         ok:ed2bb5c44877884b
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:72669b8cf893ed34
+csharp       ok:185c04cb2d324af1
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:361a8caa4a04749d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:ddd91b1a74f11c16
+csharp_typed ok:b3e246bc1b14a497
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10541,17 +10541,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_two_static_named_xml_outputs_reversed (project)
-lower        ok:6ab20f198c389cf5
+lower        ok:c8539de1dd5aa4f1
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[Single, Single]
 rust         ok:d6bda133d7ae784b
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:27565f83643cc768
+csharp       ok:b5fbc5e4b39c383d
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:81b1377d0e6b907d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:94fa53b8c72b5fc6
+csharp_typed ok:b80a663497b79327
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10559,17 +10559,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_two_static_structured_inputs_1_static_named_outputs (project)
-lower        ok:7090bc0066dc46eb
+lower        ok:4834e08d361afc9f
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[Single]
 rust         ok:1e47da794210b59a
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:efcac8a2abe809e5
+csharp       ok:ba2cd9b8bf7f760a
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:80db6715a00d75c6
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:690fd75519cbc8fe
+csharp_typed ok:6dba280aaa757a5f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10577,17 +10577,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/root_view_two_static_structured_inputs_2_static_named_outputs (project)
-lower        ok:67b948f8420efe1b
+lower        ok:a9861903bba0d2df
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewWithNamedInputs/[Single, Single]
 rust         ok:fe77c3bb80a1a697
 rust_api     ok:60cabd49cc81e930 n=76
-csharp       ok:1dbc476927f62b02
+csharp       ok:b7ebf24a805b2ebb
 csharp_api   ok:92f050d859c881ad n=68
 rust_typed   ok:e872418fbda2c14d
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:810fdef4038e2641
+csharp_typed ok:f798d7a4a275c396
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10595,17 +10595,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_named_inputs_dynamic_primary_xml_documents (project)
-lower        ok:74712b2d933b2c91
+lower        ok:64a8edec3b17e361
 validate     ok
 xml_mode     ok:Some(StaticNamedInputsDynamicPrimaryDocuments)
 plan         ok:StaticNamedInputsDynamicPrimaryDocuments/Structured/[]
 rust         ok:ac989c05f314ccbe
 rust_api     ok:e63970709975cf1f n=62
-csharp       ok:61bd43ba9c4a98f4
+csharp       ok:cdad41c6489d071d
 csharp_api   ok:128bbe9b6dc6856a n=54
 rust_typed   ok:db5c0c0d8ab555e0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:afc1a841ac6ea3c1
+csharp_typed ok:13b4542254399bba
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10613,17 +10613,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_named_inputs_static_primary_dynamic_named_xml_documents (project)
-lower        ok:c5ebd5eff84dc99d
+lower        ok:90fa3ef59ee98c79
 validate     ok
 xml_mode     ok:Some(StaticNamedInputsStaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticNamedInputsStaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:980c7f842343a23e
 rust_api     ok:03212f1c27ee709f n=66
-csharp       ok:1467071f700f7dbb
+csharp       ok:5e5110dbbdb5b6c8
 csharp_api   ok:cdcd763ce6147a7c n=58
 rust_typed   ok:f9e8fed131fb9fa0
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:6be09f378c53917c
+csharp_typed ok:35c3a0eba516b169
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10631,17 +10631,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_named_xml_inputs (project)
-lower        ok:106a984e7c0beaa9
+lower        ok:be6d35988b28e00d
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:cff6160640cf8c5f
 rust_api     ok:c72f2116a409c1c9 n=79
-csharp       ok:686bd7ef78e746e9
-csharp_api   ok:0b20fdce8610ef67 n=70
+csharp       ok:3072989e49c79432
+csharp_api   ok:3f28aa5777d5ce79 n=72
 rust_typed   ok:8b135b7d5da525fe
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:fbdb8739458953cf
+csharp_typed ok:096f1af37cccadd8
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10649,17 +10649,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_named_xml_rootview (project)
-lower        ok:c1792a433fbe63b8
+lower        ok:42b8c00c3b2bf844
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/RootViewPrimary/[]
 rust         ok:2c6def76998b9525
 rust_api     ok:ccc4a3e4f5245981 n=66
-csharp       ok:343454d1328d559f
+csharp       ok:6db081f2846b56f4
 csharp_api   ok:b731784593d685c4 n=58
 rust_typed   ok:95f759feb8147ea2
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:958bc773b8a8c091
+csharp_typed ok:b7a9829f89d48d02
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10667,17 +10667,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_primary_dynamic_named_xml_documents (project)
-lower        ok:ec745d9a0d8adcd7
+lower        ok:57a4b2a9576753e7
 validate     ok
 xml_mode     ok:Some(StaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticPrimaryDynamicNamedDocuments/Structured/[List]
 rust         ok:7f6aa69407aba1aa
 rust_api     ok:8c5a4ef99489545e n=64
-csharp       ok:0d393715c1ee2317
+csharp       ok:03580e7f56f6387c
 csharp_api   ok:0ed38a7212f89231 n=56
 rust_typed   ok:a953156ac1598b62
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:f0a45d3a14916aaa
+csharp_typed ok:7a2eb70c58b775b3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10685,17 +10685,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_primary_mixed_multiple_named_xml_documents (project)
-lower        ok:ec8c011b70d66a0a
+lower        ok:c06e015772c3eb8a
 validate     ok
 xml_mode     ok:Some(StaticPrimaryMixedNamedXmlOutputs)
 plan         ok:StaticPrimaryMixedNamedXmlOutputs/Structured/[Single, List, List]
 rust         ok:ae4862ef4cc9c8d4
 rust_api     ok:ce66d1c09bd93e48 n=66
-csharp       ok:bc6021c7fbd4b161
+csharp       ok:72b671cb4360b862
 csharp_api   ok:6b855d266e167773 n=61
 rust_typed   ok:b5410b58b8748317
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:56283272f8b3273c
+csharp_typed ok:4c982d3228597f39
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10703,17 +10703,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_primary_mixed_named_xml_documents (project)
-lower        ok:e4666a07822a1011
+lower        ok:7c533c37f9441e99
 validate     ok
 xml_mode     ok:Some(StaticPrimaryMixedNamedXmlOutputs)
 plan         ok:StaticPrimaryMixedNamedXmlOutputs/Structured/[Single, List]
 rust         ok:a2f46940bab16826
 rust_api     ok:ce66d1c09bd93e48 n=66
-csharp       ok:6b03ac22ff56c8de
+csharp       ok:966ed65ad0e1d13b
 csharp_api   ok:6b855d266e167773 n=61
 rust_typed   ok:e3dc6eea0f209cc7
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:cf3ea346f643bb52
+csharp_typed ok:9703bd87d4dbfe4f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10721,17 +10721,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/static_primary_multiple_dynamic_named_xml_documents (project)
-lower        ok:4c045ddbd9f0ef36
+lower        ok:2b611d7d6b36df8a
 validate     ok
 xml_mode     ok:Some(StaticPrimaryDynamicNamedDocuments)
 plan         ok:StaticPrimaryDynamicNamedDocuments/Structured/[List, List]
 rust         ok:c55cdb1cdd17eaa9
 rust_api     ok:8c5a4ef99489545e n=64
-csharp       ok:bfc8eac21fc364de
+csharp       ok:93bafe9036b84d6f
 csharp_api   ok:0ed38a7212f89231 n=56
 rust_typed   ok:c1ed38a5581fcb71
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:66cc09a15ca7cc8a
+csharp_typed ok:ec0c7b273a785ed3
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
@@ -10739,17 +10739,17 @@ rust_json5   err:35700377814f4434 JSON5_program_field_xml_boundary_is_outside
 csharp_json5 err:35700377814f4434 JSON5_boundary:_JSON5_program_field_xml_boundary
 
 ## xml-fixtures/unstable_float_project (project)
-lower        ok:89abab5ed15bc2f6
+lower        ok:a6fe0e7c00154dd2
 validate     ok
 xml_mode     ok:None
 plan         ok:None
 rust         ok:d5199c76037165f6
 rust_api     ok:0be616e87bc356ab n=54
-csharp       ok:6b46a7fc7b1d1e79
+csharp       ok:a605f557b359371a
 csharp_api   ok:b5c6e28b22c59bc6 n=46
 rust_typed   ok:fcc03ef501eedd89
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:b13505f326a43b0a
+csharp_typed ok:270648d7b6cbe653
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
 csharp_csv   err:41ef6b7bb9a59294 generated_CSV_output_requires_a_repeated
@@ -10757,17 +10757,17 @@ rust_json5   err:7ea79af708bdf772 JSON5_Target_schema:_JSON5_schema_metadata
 csharp_json5 err:7ea79af708bdf772 JSON5_boundary:_JSON5_Target_schema:_JSON5
 
 ## xml-fixtures/unused_dynamic_named_xml_input (project)
-lower        ok:abfb690e58501221
+lower        ok:f2145a03ab4c0fad
 validate     ok
 xml_mode     ok:Some(SingleDocument)
 plan         ok:SingleDocument/Structured/[Single]
 rust         ok:e63fe577cdf084e3
 rust_api     ok:0e5d3afd08c7af87 n=90
-csharp       ok:924d0e4e4ca97a89
+csharp       ok:0f4720cae8db8eca
 csharp_api   ok:214188f171afd653 n=82
 rust_typed   ok:fc13fded1fa99cf1
 rust_t_api   ok:b8799a3099ea6da7 n=22
-csharp_typed ok:9e9b5a418740d3de
+csharp_typed ok:262dfa786abc426f
 csharp_t_api ok:3261d4b6cde0b5db n=20
 rust_csv     err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined
 csharp_csv   err:0f026c8bf2861fb4 generated_CSV_output_cannot_be_combined

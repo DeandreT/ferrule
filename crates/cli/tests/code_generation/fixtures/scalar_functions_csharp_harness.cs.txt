@@ -74,6 +74,11 @@ static IEnumerable<(string Group, string Name, FerruleValue Value)> ExpectedValu
     yield return ("ReplaceLiteral", "Dollar", Text("a$0$1\\c"));
     yield return ("ReplaceLiteral", "Overlap", Text("ba"));
     yield return ("ReplaceLiteral", "Null", Text(""));
+    yield return ("MatchPattern", "Whole", FerruleValue.FromBoolean(true));
+    yield return ("MatchPattern", "Partial", FerruleValue.FromBoolean(false));
+    yield return ("MatchPattern", "Newline", FerruleValue.FromBoolean(false));
+    yield return ("MatchPattern", "Alternation", FerruleValue.FromBoolean(false));
+    yield return ("MatchPattern", "Null", FerruleValue.FromBoolean(true));
     yield return ("String", "Null", Text(""));
     yield return ("String", "Nil", Text(""));
     yield return ("String", "Bool", Text("false"));

@@ -595,6 +595,7 @@ fn scalar_call_whitelist_is_closed_and_name_addressable() {
         "ends_with",
         "contains",
         "matches",
+        "match_pattern",
         "replace",
         "replace_literal",
         "concat",

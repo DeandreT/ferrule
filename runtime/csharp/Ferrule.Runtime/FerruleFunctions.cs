@@ -19,6 +19,7 @@ public static partial class FerruleFunctions
             "ends_with" => CallEndsWith(arguments),
             "contains" => CallContains(arguments),
             "matches" => CallMatches(arguments),
+            "match_pattern" => CallMatchPattern(arguments),
             "replace" => CallReplace(arguments),
             "replace_literal" => CallReplaceLiteral(arguments),
             "concat" => CallConcat(arguments),
@@ -337,6 +338,9 @@ public static partial class FerruleFunctions
 
     public static FerruleValue CallMatches(IReadOnlyList<FerruleValue> arguments) =>
         Matches(RequireArguments(arguments));
+
+    public static FerruleValue CallMatchPattern(IReadOnlyList<FerruleValue> arguments) =>
+        MatchPattern(RequireArguments(arguments));
 
     public static FerruleValue CallReplace(IReadOnlyList<FerruleValue> arguments) =>
         Replace(RequireArguments(arguments));

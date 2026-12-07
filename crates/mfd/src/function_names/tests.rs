@@ -13,13 +13,13 @@ fn every_import_alias_maps_to_its_ferrule_name_without_ambiguity() {
             assert_eq!(map_name(alias), Some(native), "{alias}");
         }
     }
-    // The pre-table importer accepted these exact 86 spellings for 75 names.
-    assert_eq!(aliases.len(), 86);
+    // Every catalog import alias maps cleanly without ambiguity.
+    assert_eq!(aliases.len(), 87);
     assert_eq!(
         names()
             .filter(|(_, mfd)| !mfd.import_aliases.is_empty())
             .count(),
-        75
+        76
     );
 }
 
@@ -56,6 +56,7 @@ fn libraries_match_the_existing_export_contract() {
         "pad_string_left",
         "pad_string_right",
         "format_guid_string",
+        "match_pattern",
         "replace_literal",
         "is_numeric",
         "is_empty",

@@ -292,6 +292,7 @@ fn write_combined_design(root: &Path) -> PathBuf {
     design
 }
 
+#[cfg(feature = "codegen-tests")]
 fn encode_instance(instance: &Instance) -> Value {
     match instance {
         Instance::Group(fields) => json!({

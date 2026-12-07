@@ -1390,7 +1390,8 @@ meaning; otherwise export fails before writing anything and names the function:
   `trim` removes. The built-in `lang/replace` substitutes literal text, so the
   regular-expression `replace` has no counterpart. `lang/match-pattern` succeeds
   only when the pattern matches the whole text, whereas `matches` succeeds on a
-  match anywhere.
+  match anywhere; import reads `lang/match-pattern` as `match_pattern` and export
+  writes `match_pattern` back as `lang/match-pattern`.
 
 Native `lang/positive` returns true only for numbers greater than zero; `0` and
 `-0` give false, unlike its vendor description ("equal to or greater than

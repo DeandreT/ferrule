@@ -46,6 +46,7 @@ length	1	1	1	["a🙂"]	2
 less_or_equal	2	2	1	[3,3]	true
 less_than	2	2	1	[3,2]	false
 lower	1	1	1	["MiXeD"]	"mixed"
+match_pattern	2	2	1	["abc","a.c"]	true
 matches	2	3	1	["Ab","^a","i"]	true
 minutes_from_datetime	1	1	1	["2024-02-29T13:05:47"]	5
 month_from_datetime	1	1	1	["2024-02-29T13:05:47"]	2
