@@ -4,43 +4,163 @@ use std::collections::BTreeSet;
 
 use ir::{SchemaKind, Value};
 
-use super::function::parse_constant;
+use super::function::{is_filter, parse_constant};
 use super::graph::GraphBuilder;
-use super::iteration::{IterationFeed, SequenceWindowFeed};
+use super::iteration::{FILTER_AFTER_FIRST_ITEMS_ISSUE, IterationFeed, SequenceWindowFeed};
 use super::schema::{ComponentFormat, SchemaComponent, schema_node_at};
+
+/// Returns true when a `first-items` count pin selects one item, either via
+/// MapForce's default unconnected count pin (`None`) or an explicit literal `1`
+/// (`integer`/`decimal` constant).
+pub(super) fn is_single_first_count(builder: &GraphBuilder<'_>, count: Option<u32>) -> bool {
+    let Some(key) = count else {
+        return true;
+    };
+    let Some(&index) = builder.fn_by_output.get(&key) else {
+        return false;
+    };
+    let Some(component) = builder.fn_components.get(index) else {
+        return false;
+    };
+    if component.library != "core"
+        || component.kind != 2
+        || component.name != "constant"
+        || !component.raw_single_output_valid
+        || component.inputs.iter().any(Option::is_some)
+    {
+        return false;
+    }
+    let Some((text, datatype)) = component.constant.as_ref() else {
+        return false;
+    };
+    match parse_constant(text, datatype) {
+        Value::Int(1) => true,
+        Value::Float(value) => value == 1.0,
+        _ => false,
+    }
+}
+
+/// Returns true when `component` at `index` is a `core:first-items` window
+/// selecting at most one item (default count or literal `1`).
+pub(super) fn is_single_first_window_component(builder: &GraphBuilder<'_>, index: usize) -> bool {
+    let Some(component) = builder.fn_components.get(index) else {
+        return false;
+    };
+    component.library == "core"
+        && component.kind == 5
+        && component.name == "first-items"
+        && is_single_first_count(builder, builder.input_feed(index, 1))
+}
 
 /// Returns true when `feed` ends with a `first-items` window selecting one
 /// item, either via MapForce's default unconnected count pin (`count: None`)
 /// or an explicit literal `1` (`integer`/`decimal` constant).
 pub(super) fn has_terminal_single_first(builder: &GraphBuilder<'_>, feed: &IterationFeed) -> bool {
     match feed.windows.last() {
-        Some(SequenceWindowFeed::First { count: None }) => true,
-        Some(SequenceWindowFeed::First { count: Some(key) }) => {
-            let Some(&index) = builder.fn_by_output.get(key) else {
-                return false;
-            };
-            let Some(component) = builder.fn_components.get(index) else {
-                return false;
-            };
-            if component.library != "core"
-                || component.kind != 2
-                || component.name != "constant"
-                || !component.raw_single_output_valid
-                || component.inputs.iter().any(Option::is_some)
-            {
-                return false;
-            }
-            let Some((text, datatype)) = component.constant.as_ref() else {
-                return false;
-            };
-            match parse_constant(text, datatype) {
-                Value::Int(1) => true,
-                Value::Float(value) => value == 1.0,
-                _ => false,
-            }
-        }
+        Some(SequenceWindowFeed::First { count }) => is_single_first_count(builder, *count),
         _ => false,
     }
+}
+
+/// Returns true when `raw_feed` is one direct `filter` applied immediately
+/// after a single-item `first-items(..., 1)` window over a plain (uncontrolled)
+/// sequence. Such feeds are lowered exactly as `if position() == 1 then P else false`.
+pub(super) fn is_filter_after_single_first(
+    builder: &GraphBuilder<'_>,
+    raw_feed: u32,
+    feed: &IterationFeed,
+) -> bool {
+    if feed.order_issue != Some(FILTER_AFTER_FIRST_ITEMS_ISSUE)
+        || feed.windows.len() != 1
+        || !has_terminal_single_first(builder, feed)
+        || !feed.has_filter
+        || !feed.udf_filters.is_empty()
+        || feed.has_sort
+        || !feed.sort_keys.is_empty()
+        || feed.has_key_grouping
+        || feed.has_start_grouping
+        || feed.has_adjacent_grouping
+        || feed.has_end_grouping
+        || feed.has_block_grouping
+        || feed.distinct_key.is_some()
+        || feed.db_where_component.is_some()
+    {
+        return false;
+    }
+    let Some(filter_out) = unwrap_plain_feed(builder, raw_feed) else {
+        return false;
+    };
+    let Some(&filter_idx) = builder.fn_by_output.get(&filter_out) else {
+        return false;
+    };
+    let Some(filter_comp) = builder.fn_components.get(filter_idx) else {
+        return false;
+    };
+    if !is_filter(filter_comp)
+        || !filter_comp
+            .output_pins
+            .iter()
+            .take(2)
+            .any(|pin| *pin == Some(filter_out))
+        || builder.input_feed(filter_idx, 1).is_none()
+    {
+        return false;
+    }
+    let Some(nodes_feed) = builder.input_feed(filter_idx, 0) else {
+        return false;
+    };
+    let Some(window_out) = unwrap_plain_feed(builder, nodes_feed) else {
+        return false;
+    };
+    let Some(&window_idx) = builder.fn_by_output.get(&window_out) else {
+        return false;
+    };
+    if !is_single_first_window_component(builder, window_idx) {
+        return false;
+    }
+    let Some(upstream_feed) = builder.input_feed(window_idx, 0) else {
+        return false;
+    };
+    let upstream = builder.resolve_iteration_feed(upstream_feed);
+    !upstream.has_filter
+        && upstream.udf_filters.is_empty()
+        && !upstream.has_sort
+        && upstream.sort_keys.is_empty()
+        && !upstream.has_windows()
+        && !upstream.has_key_grouping
+        && !upstream.has_start_grouping
+        && !upstream.has_adjacent_grouping
+        && !upstream.has_end_grouping
+        && !upstream.has_block_grouping
+        && upstream.distinct_key.is_none()
+        && upstream.db_where_component.is_none()
+        && upstream.order_issue.is_none()
+}
+
+fn unwrap_plain_feed(builder: &GraphBuilder<'_>, mut feed: u32) -> Option<u32> {
+    let mut seen = BTreeSet::new();
+    for _ in 0..12 {
+        if !seen.insert(feed) {
+            return None;
+        }
+        if let Some(input) = builder.json_parser_input(feed) {
+            feed = *builder.edge_from.get(&input)?;
+            continue;
+        }
+        if let Some(input) = builder.flextext_parser_input(feed) {
+            feed = *builder.edge_from.get(&input)?;
+            continue;
+        }
+        if let Some(intermediate) = builder.intermediate_feed(feed) {
+            if intermediate.control.is_some() {
+                return None;
+            }
+            feed = intermediate.feed;
+            continue;
+        }
+        return Some(feed);
+    }
+    None
 }
 
 pub(super) enum Recognition {

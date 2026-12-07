@@ -1,10 +1,17 @@
 pub(super) mod item_ordered;
+mod terminal_item;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ir::Value;
 use mapping::{FailureIteration, FailureRule, FailureSelection, Node};
 
+use self::terminal_item::{
+    ExceptionExprLowerer, GateInfo, LoweredGates, PER_ITEM_DYNAMIC_SECONDARY, TerminalItemKind,
+    UNSUPPORTED_SEQUENCE_CONTROL, find_terminal_item_scalar, is_literal_true_constant,
+    is_per_item_dynamic_secondary_source, is_singleton_scalar_filter, resolve_terminal_item_plan,
+    uses_extended_exception_lowering,
+};
 use super::function::{
     aggregate_op, is_db_where, is_distinct_values, is_filter, is_group_adjacent,
     is_group_ending_with, is_group_into_blocks, is_group_starting_with, is_sequence_producer,
@@ -12,14 +19,23 @@ use super::function::{
 };
 use super::graph::GraphBuilder;
 use super::iteration::{IterationFeed, split_at_innermost_repeating};
+use super::json_variable::is_terminal_item;
 use super::schema::ComponentFormat;
 use super::source::SourcePath;
 
 #[derive(Clone, Copy)]
 struct FilterSelection {
+    filter_index: usize,
     predicate: u32,
     inverted: bool,
     nodes: u32,
+}
+
+struct MaterializedIteration {
+    iteration: FailureIteration,
+    anchor: Vec<String>,
+    presence_guard_feed: Option<u32>,
+    filtered_item_guards: Vec<(usize, bool, u32)>,
 }
 
 pub(super) struct Recipe {
@@ -44,13 +60,18 @@ pub(super) fn read(component: &roxmltree::Node<'_, '_>) -> Recipe {
 }
 
 pub(super) fn lower(recipes: Vec<Recipe>, builder: &mut GraphBuilder<'_>) -> Vec<FailureRule> {
+    let mut lowered_gates = LoweredGates::new();
     recipes
         .into_iter()
-        .filter_map(|recipe| lower_one(recipe, builder))
+        .filter_map(|recipe| lower_one(recipe, builder, &mut lowered_gates))
         .collect()
 }
 
-fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRule> {
+fn lower_one(
+    recipe: Recipe,
+    builder: &mut GraphBuilder<'_>,
+    lowered_gates: &mut LoweredGates,
+) -> Option<FailureRule> {
     let throw_input = recipe.throw_input.or_else(|| {
         warn(builder, &recipe.name, "is missing its `throw` input pin");
         None
@@ -73,13 +94,37 @@ fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRu
     let message_feed = recipe
         .message_input
         .and_then(|input| builder.edge_from.get(&input).copied());
-    let (iteration, anchor, presence_guard_feed) = materialize_iteration(
+    let MaterializedIteration {
+        iteration,
+        anchor,
+        presence_guard_feed,
+        filtered_item_guards,
+    } = materialize_iteration(
         &iteration_feed,
         selection_feed,
         message_feed,
+        lowered_gates,
         builder,
         &recipe.name,
     )?;
+
+    let mut roots = Vec::new();
+    if let Some(sel) = selection_feed {
+        roots.push(sel.predicate);
+        if let Some(nodes_feed) = presence_guard_feed {
+            roots.push(nodes_feed);
+        }
+    }
+    if let Some(feed) = message_feed {
+        roots.push(feed);
+    }
+    for &(_, _, pred_feed) in &filtered_item_guards {
+        roots.push(pred_feed);
+    }
+    let extended = !filtered_item_guards.is_empty()
+        || uses_extended_exception_lowering(builder, &roots, lowered_gates);
+
+    let mut inline_filter_guards = Vec::new();
     let selection = match selection_feed {
         None => FailureSelection::All,
         Some(FilterSelection {
@@ -87,34 +132,100 @@ fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRu
             inverted,
             ..
         }) => {
-            let predicate = builder
-                .scalar_node_at_anchor(predicate_feed, &anchor)
-                .filter(|id| !matches!(builder.graph.nodes.get(id), Some(Node::Unconnected)))
+            let predicate = lower_exception_scalar(
+                predicate_feed,
+                &anchor,
+                extended,
+                true,
+                lowered_gates,
+                &mut inline_filter_guards,
+                builder,
+            )
+            .or_else(|| {
+                warn(
+                    builder,
+                    &recipe.name,
+                    "has a filter condition that cannot be evaluated in the exception item context",
+                );
+                None
+            })?;
+
+            let mut guards = Vec::new();
+            if let Some(nodes_feed) = presence_guard_feed {
+                let mut unused_inline = Vec::new();
+                let nodes_val = lower_exception_scalar(
+                    nodes_feed,
+                    &anchor,
+                    extended,
+                    false,
+                    lowered_gates,
+                    &mut unused_inline,
+                    builder,
+                )
                 .or_else(|| {
                     warn(
                         builder,
                         &recipe.name,
-                        "has a filter condition that cannot be evaluated in the exception item context",
+                        "has a guarded value that cannot be evaluated in the exception item context",
                     );
                     None
                 })?;
-            if let Some(nodes_feed) = presence_guard_feed {
-                let nodes_val = builder
-                    .scalar_node_at_anchor(nodes_feed, &anchor)
-                    .filter(|id| !matches!(builder.graph.nodes.get(id), Some(Node::Unconnected)))
-                    .or_else(|| {
-                        warn(
-                            builder,
-                            &recipe.name,
-                            "has a guarded value that cannot be evaluated in the exception item context",
-                        );
-                        None
-                    })?;
                 let present = builder.alloc(Node::Call {
                     function: "exists".into(),
                     args: vec![nodes_val],
                 });
-                let trigger = if inverted {
+                guards.push(present);
+            }
+            if !inline_filter_guards.is_empty() {
+                for &(cond, inv) in &inline_filter_guards {
+                    let guard = if inv {
+                        builder.alloc(Node::Call {
+                            function: "not".into(),
+                            args: vec![cond],
+                        })
+                    } else {
+                        cond
+                    };
+                    guards.push(guard);
+                }
+                let pred_present = builder.alloc(Node::Call {
+                    function: "exists".into(),
+                    args: vec![predicate],
+                });
+                guards.push(pred_present);
+            }
+            for &(_, f_inv, f_pred_feed) in &filtered_item_guards {
+                let mut unused_inline = Vec::new();
+                let f_pred = lower_exception_scalar(
+                    f_pred_feed,
+                    &anchor,
+                    extended,
+                    false,
+                    lowered_gates,
+                    &mut unused_inline,
+                    builder,
+                )
+                .or_else(|| {
+                    warn(
+                        builder,
+                        &recipe.name,
+                        "has an upstream filter condition that cannot be evaluated in the exception item context",
+                    );
+                    None
+                })?;
+                let guard = if f_inv {
+                    builder.alloc(Node::Call {
+                        function: "not".into(),
+                        args: vec![f_pred],
+                    })
+                } else {
+                    f_pred
+                };
+                guards.push(guard);
+            }
+
+            if !guards.is_empty() {
+                let mut trigger = if inverted {
                     builder.alloc(Node::Call {
                         function: "not".into(),
                         args: vec![predicate],
@@ -125,12 +236,14 @@ fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRu
                 let no = builder.alloc(Node::Const {
                     value: Value::Bool(false),
                 });
-                let guarded = builder.alloc(Node::If {
-                    condition: present,
-                    then: trigger,
-                    else_: no,
-                });
-                FailureSelection::WhenTrue { predicate: guarded }
+                for guard in guards.into_iter().rev() {
+                    trigger = builder.alloc(Node::If {
+                        condition: guard,
+                        then: trigger,
+                        else_: no,
+                    });
+                }
+                FailureSelection::WhenTrue { predicate: trigger }
             } else if inverted {
                 FailureSelection::WhenFalse { predicate }
             } else {
@@ -138,11 +251,20 @@ fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRu
             }
         }
     };
+
     let message = match message_feed {
-        Some(feed) => Some(
-            builder
-                .scalar_node_at_anchor(feed, &anchor)
-                .filter(|id| !matches!(builder.graph.nodes.get(id), Some(Node::Unconnected)))
+        Some(feed) => {
+            let mut unused_inline = Vec::new();
+            Some(
+                lower_exception_scalar(
+                    feed,
+                    &anchor,
+                    extended,
+                    false,
+                    lowered_gates,
+                    &mut unused_inline,
+                    builder,
+                )
                 .or_else(|| {
                     warn(
                         builder,
@@ -151,15 +273,61 @@ fn lower_one(recipe: Recipe, builder: &mut GraphBuilder<'_>) -> Option<FailureRu
                     );
                     None
                 })?,
-        ),
+            )
+        }
         None => None,
     };
+
+    if let Some(FilterSelection {
+        filter_index,
+        inverted,
+        nodes,
+        ..
+    }) = selection_feed
+        && presence_guard_feed.is_none()
+        && filtered_item_guards.is_empty()
+        && inline_filter_guards.is_empty()
+        && is_literal_true_constant(builder, nodes)
+        && let Some(pass_pin) = builder.fn_components[filter_index]
+            .output_pins
+            .get(usize::from(!inverted))
+            .copied()
+            .flatten()
+    {
+        lowered_gates.insert(pass_pin, GateInfo { anchor });
+    }
 
     Some(FailureRule {
         iteration,
         selection,
         message,
     })
+}
+
+fn lower_exception_scalar(
+    feed: u32,
+    anchor: &[String],
+    extended: bool,
+    strict_spine: bool,
+    lowered_gates: &LoweredGates,
+    inline_filter_guards: &mut Vec<(mapping::NodeId, bool)>,
+    builder: &mut GraphBuilder<'_>,
+) -> Option<mapping::NodeId> {
+    if !extended {
+        return builder
+            .scalar_node_at_anchor(feed, anchor)
+            .filter(|id| !matches!(builder.graph.nodes.get(id), Some(Node::Unconnected)));
+    }
+    let mut lowerer = ExceptionExprLowerer::new(builder, lowered_gates);
+    let node = lowerer.lower(feed, anchor, strict_spine)?;
+    if matches!(
+        lowerer.builder.graph.nodes.get(&node),
+        Some(Node::Unconnected)
+    ) {
+        return None;
+    }
+    inline_filter_guards.extend(lowerer.inline_filter_guards);
+    Some(node)
 }
 
 /// The reference application requires the throw wire to come directly from a filter branch.
@@ -228,6 +396,7 @@ fn direct_selection(
     Some((
         builder.resolve_iteration_feed(nodes),
         Some(FilterSelection {
+            filter_index: index,
             predicate,
             inverted,
             nodes,
@@ -270,9 +439,10 @@ fn materialize_iteration(
     feed: &IterationFeed,
     selection_feed: Option<FilterSelection>,
     message_feed: Option<u32>,
+    lowered_gates: &LoweredGates,
     builder: &mut GraphBuilder<'_>,
     name: &str,
-) -> Option<(FailureIteration, Vec<String>, Option<u32>)> {
+) -> Option<MaterializedIteration> {
     if let Some(index) = feed.sequence_component {
         if builder.sequence_scope_components.contains(&index)
             || builder.sequence_predicate_components.contains(&index)
@@ -312,16 +482,17 @@ fn materialize_iteration(
             );
             None
         })?;
-        return Some((FailureIteration::Sequence { sequence }, Vec::new(), None));
+        return Some(MaterializedIteration {
+            iteration: FailureIteration::Sequence { sequence },
+            anchor: Vec::new(),
+            presence_guard_feed: None,
+            filtered_item_guards: Vec::new(),
+        });
     }
 
     if let Some(source) = builder.iteration_source_path(feed) {
-        if source_has_dynamic_path(builder, source.source) {
-            warn(
-                builder,
-                name,
-                "is driven by a per-item dynamic secondary source, which failure rules cannot own",
-            );
+        if is_per_item_dynamic_secondary_source(builder, source.source) {
+            warn(builder, name, PER_ITEM_DYNAMIC_SECONDARY);
             return None;
         }
         let resolved_value = builder.source_value_path(source.source, source.path.clone());
@@ -349,13 +520,14 @@ fn materialize_iteration(
             };
             builder.note_framed_prefixes(&source);
             let anchor = builder.context_path(&source);
-            return Some((
-                FailureIteration::Source {
+            return Some(MaterializedIteration {
+                iteration: FailureIteration::Source {
                     collection: anchor.clone(),
                 },
                 anchor,
-                None,
-            ));
+                presence_guard_feed: None,
+                filtered_item_guards: Vec::new(),
+            });
         }
         if selection_feed.is_none() {
             warn(
@@ -379,27 +551,19 @@ fn materialize_iteration(
         nodes: nodes_feed,
         ..
     } = selection_feed?;
-    match materialize_scalar_filter_iteration(nodes_feed, predicate_feed, message_feed, builder) {
+    match materialize_scalar_filter_iteration(
+        nodes_feed,
+        predicate_feed,
+        message_feed,
+        lowered_gates,
+        builder,
+    ) {
         Ok(result) => Some(result),
         Err(reason) => {
             warn(builder, name, reason);
             None
         }
     }
-}
-
-fn source_has_dynamic_path(builder: &GraphBuilder<'_>, source_index: usize) -> bool {
-    let Some(source_component) = builder.sources.get(source_index) else {
-        return false;
-    };
-    source_index > 0
-        && source_component.format != ComponentFormat::Db
-        && source_component.db_queries.is_empty()
-        && source_component.options.external_source.is_none()
-        && source_component
-            .input_keys
-            .iter()
-            .any(|input| builder.edge_from.contains_key(input))
 }
 
 fn is_non_null_literal_constant(builder: &GraphBuilder<'_>, feed: u32) -> bool {
@@ -423,6 +587,18 @@ fn is_non_null_literal_constant(builder: &GraphBuilder<'_>, feed: u32) -> bool {
         .is_some_and(|(value, datatype)| !matches!(parse_constant(value, datatype), Value::Null))
 }
 
+type CollectionKey = (usize, Vec<String>);
+type FilterGuard = (usize, bool, u32);
+
+#[derive(Default)]
+struct ScalarDepState {
+    repeated_deps: Vec<CollectionKey>,
+    used_gates: BTreeSet<u32>,
+    /// Filtered-item terminal variable guards keyed by owning collection so
+    /// incompatible filter sets on one collection are refused cleanly.
+    filtered_collections: BTreeMap<CollectionKey, Vec<FilterGuard>>,
+}
+
 /// Derives the exact evaluation frame for a two-branch filter exception whose
 /// guarded `nodes` input is a literal constant (e.g. `constant(true)`) or a
 /// scalar expression rather than a repeated structural collection.
@@ -430,14 +606,109 @@ fn materialize_scalar_filter_iteration(
     nodes_feed: u32,
     predicate_feed: u32,
     message_feed: Option<u32>,
+    lowered_gates: &LoweredGates,
     builder: &mut GraphBuilder<'_>,
-) -> Result<(FailureIteration, Vec<String>, Option<u32>), &'static str> {
-    let mut pending = vec![nodes_feed, predicate_feed];
+) -> Result<MaterializedIteration, &'static str> {
+    let mut roots = vec![nodes_feed, predicate_feed];
     if let Some(feed) = message_feed {
-        pending.push(feed);
+        roots.push(feed);
     }
+    let mut state = ScalarDepState::default();
+    collect_scalar_deps(&roots, None, lowered_gates, builder, &mut state, 0)?;
+
+    let presence_guard_feed =
+        (!is_non_null_literal_constant(builder, nodes_feed)).then_some(nodes_feed);
+    let mut filtered_item_guards = Vec::new();
+    let mut seen_filters = BTreeSet::new();
+    for filters in state.filtered_collections.values() {
+        for &(f_idx, f_inv, f_pred) in filters {
+            if seen_filters.insert(f_idx) {
+                filtered_item_guards.push((f_idx, f_inv, f_pred));
+            }
+        }
+    }
+
+    if state.repeated_deps.is_empty() {
+        if builder.sources.is_empty()
+            || root_is_repeated(
+                builder,
+                &SourcePath {
+                    source: 0,
+                    path: Vec::new(),
+                },
+            )
+        {
+            return Err("cannot evaluate a singleton exception over a repeated primary root");
+        }
+        verify_used_gates(&state.used_gates, &[], lowered_gates)?;
+        return Ok(MaterializedIteration {
+            iteration: FailureIteration::Source {
+                collection: Vec::new(),
+            },
+            anchor: Vec::new(),
+            presence_guard_feed,
+            filtered_item_guards,
+        });
+    }
+
+    let source_index = state.repeated_deps[0].0;
+    let mut deepest = state.repeated_deps[0].1.clone();
+    for (src, path) in &state.repeated_deps[1..] {
+        if *src != source_index {
+            return Err("has filter inputs spanning multiple unrelated repeating sources");
+        }
+        if path.starts_with(&deepest) {
+            deepest = path.clone();
+        } else if !deepest.starts_with(path) {
+            return Err("has filter inputs spanning multiple unrelated repeating collections");
+        }
+    }
+    let source = SourcePath {
+        source: source_index,
+        path: deepest,
+    };
+    builder.note_framed_prefixes(&source);
+    let anchor = builder.context_path(&source);
+    verify_used_gates(&state.used_gates, &anchor, lowered_gates)?;
+    Ok(MaterializedIteration {
+        iteration: FailureIteration::Source {
+            collection: anchor.clone(),
+        },
+        anchor,
+        presence_guard_feed,
+        filtered_item_guards,
+    })
+}
+
+fn verify_used_gates(
+    used_gates: &BTreeSet<u32>,
+    anchor: &[String],
+    lowered_gates: &LoweredGates,
+) -> Result<(), &'static str> {
+    for gate_pin in used_gates {
+        let Some(gate) = lowered_gates.get(gate_pin) else {
+            return Err(UNSUPPORTED_SEQUENCE_CONTROL);
+        };
+        if !anchor.starts_with(&gate.anchor) {
+            return Err("depends on an assertion gate from an unrelated scope");
+        }
+    }
+    Ok(())
+}
+
+fn collect_scalar_deps(
+    roots: &[u32],
+    ignored_collection: Option<&SourcePath>,
+    lowered_gates: &LoweredGates,
+    builder: &GraphBuilder<'_>,
+    state: &mut ScalarDepState,
+    depth: usize,
+) -> Result<(), &'static str> {
+    if depth > 8 {
+        return Err("exceeds the bounded scalar dependency traversal");
+    }
+    let mut pending = roots.to_vec();
     let mut visited = BTreeSet::new();
-    let mut repeated_deps: Vec<(usize, Vec<String>)> = Vec::new();
     while let Some(feed) = pending.pop() {
         if visited.len() >= 4096 {
             return Err("exceeds the bounded scalar dependency traversal");
@@ -445,11 +716,62 @@ fn materialize_scalar_filter_iteration(
         if !visited.insert(feed) {
             continue;
         }
+        if lowered_gates.contains_key(&feed) {
+            state.used_gates.insert(feed);
+            continue;
+        }
+        if let Some((variable, _)) = find_terminal_item_scalar(builder, feed) {
+            let plan = resolve_terminal_item_plan(builder, variable, lowered_gates)?;
+            state.used_gates.extend(plan.gates);
+            pending.extend(plan.outer_guards);
+            match plan.kind {
+                TerminalItemKind::FirstItem => {}
+                TerminalItemKind::FirstMatching { predicate_feed, .. } => {
+                    collect_scalar_deps(
+                        &[predicate_feed],
+                        Some(&plan.source_collection),
+                        lowered_gates,
+                        builder,
+                        state,
+                        depth + 1,
+                    )?;
+                }
+                TerminalItemKind::FilteredItems { filters } => {
+                    if ignored_collection.is_some() {
+                        return Err(UNSUPPORTED_SEQUENCE_CONTROL);
+                    }
+                    let key = (
+                        plan.source_collection.source,
+                        plan.source_collection.path.clone(),
+                    );
+                    if !filters.is_empty() {
+                        let new_ids: BTreeSet<(usize, bool)> =
+                            filters.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
+                        if let Some(existing) = state.filtered_collections.get(&key) {
+                            let existing_ids: BTreeSet<(usize, bool)> =
+                                existing.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
+                            if existing_ids != new_ids {
+                                return Err(
+                                    "has filter inputs spanning multiple incompatible filtered collections",
+                                );
+                            }
+                        } else {
+                            state
+                                .filtered_collections
+                                .insert(key.clone(), filters.clone());
+                        }
+                    }
+                    state.repeated_deps.push(key);
+                    for &(_, _, pred_feed) in &filters {
+                        pending.push(pred_feed);
+                    }
+                }
+            }
+            continue;
+        }
         if let Some(source_path) = builder.source_abs_path(feed) {
-            if source_has_dynamic_path(builder, source_path.source) {
-                return Err(
-                    "is driven by a per-item dynamic secondary source, which failure rules cannot own",
-                );
+            if is_per_item_dynamic_secondary_source(builder, source_path.source) {
+                return Err(PER_ITEM_DYNAMIC_SECONDARY);
             }
             let Some(source) = builder.sources.get(source_path.source) else {
                 return Err("references an unknown source boundary");
@@ -463,9 +785,21 @@ fn materialize_scalar_filter_iteration(
                 },
             );
             if !repeating.is_empty() || root_rep {
-                repeated_deps.push((source_path.source, repeating));
+                let is_ignored = ignored_collection.is_some_and(|ignored| {
+                    ignored.source == source_path.source && ignored.path == repeating
+                });
+                if !is_ignored {
+                    state.repeated_deps.push((source_path.source, repeating));
+                }
             }
             continue;
+        }
+        if builder
+            .intermediates
+            .iter()
+            .any(|v| is_terminal_item(v) && v.output_keys.contains(&feed))
+        {
+            return Err(UNSUPPORTED_SEQUENCE_CONTROL);
         }
         if let Some(intermediate) = builder.intermediate_feed(feed) {
             pending.push(intermediate.feed);
@@ -503,6 +837,11 @@ fn materialize_scalar_filter_iteration(
             continue;
         };
         let component = &builder.fn_components[idx];
+        if let Some((f_nodes, f_pred, _)) = is_singleton_scalar_filter(builder, idx, feed) {
+            pending.push(f_nodes);
+            pending.push(f_pred);
+            continue;
+        }
         if is_filter(component)
             || is_sequence_window(component)
             || is_sort(component)
@@ -515,9 +854,7 @@ fn materialize_scalar_filter_iteration(
             || is_group_ending_with(component)
             || (component.library == "core" && component.kind == 5 && component.name == "group-by")
         {
-            return Err(
-                "has a predicate or guarded value that depends on an unsupported sequence control",
-            );
+            return Err(UNSUPPORTED_SEQUENCE_CONTROL);
         }
         if component.kind == 5 && aggregate_op(&component.name).is_some() {
             // An aggregate reduces its own `items` input internally; only its
@@ -539,54 +876,7 @@ fn materialize_scalar_filter_iteration(
             }
         }
     }
-
-    let presence_guard = (!is_non_null_literal_constant(builder, nodes_feed)).then_some(nodes_feed);
-    if repeated_deps.is_empty() {
-        if builder.sources.is_empty()
-            || root_is_repeated(
-                builder,
-                &SourcePath {
-                    source: 0,
-                    path: Vec::new(),
-                },
-            )
-        {
-            return Err("cannot evaluate a singleton exception over a repeated primary root");
-        }
-        return Ok((
-            FailureIteration::Source {
-                collection: Vec::new(),
-            },
-            Vec::new(),
-            presence_guard,
-        ));
-    }
-
-    let source_index = repeated_deps[0].0;
-    let mut deepest = repeated_deps[0].1.clone();
-    for (src, path) in &repeated_deps[1..] {
-        if *src != source_index {
-            return Err("has filter inputs spanning multiple unrelated repeating sources");
-        }
-        if path.starts_with(&deepest) {
-            deepest = path.clone();
-        } else if !deepest.starts_with(path) {
-            return Err("has filter inputs spanning multiple unrelated repeating collections");
-        }
-    }
-    let source = SourcePath {
-        source: source_index,
-        path: deepest,
-    };
-    builder.note_framed_prefixes(&source);
-    let anchor = builder.context_path(&source);
-    Ok((
-        FailureIteration::Source {
-            collection: anchor.clone(),
-        },
-        anchor,
-        presence_guard,
-    ))
+    Ok(())
 }
 
 fn has_repeated_sequence_dependency(builder: &GraphBuilder<'_>, index: usize) -> Option<bool> {

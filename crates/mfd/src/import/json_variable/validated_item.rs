@@ -1,7 +1,7 @@
 //! Validation for general terminal JSON item variables (filtered, windowed,
 //! grouped, contextual, chained, and explicitly identity-wired item views).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ir::{JsonNullability, SchemaKind, SchemaNode};
 use roxmltree::Node;
@@ -105,10 +105,15 @@ pub(super) fn prove<'doc, 'xml>(
     pins: &Pins<'doc, 'xml>,
     modes: &SavedModes,
 ) -> Result<Vec<SchemaNode>, &'static str> {
+    let mut outgoing: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (&dst, &src) in edges {
+        outgoing.entry(src).or_default().push(dst);
+    }
     let mut validator = Validator {
         pending,
         components,
         edges,
+        outgoing,
         pins,
         dependencies: BTreeSet::new(),
         proved: vec![None; pending.len()],
@@ -129,6 +134,7 @@ struct Validator<'a, 'doc, 'xml> {
     pending: &'a [(Node<'doc, 'xml>, SchemaComponent)],
     components: &'a [SchemaComponent],
     edges: &'a Edges,
+    outgoing: BTreeMap<u32, Vec<u32>>,
     pins: &'a Pins<'doc, 'xml>,
     dependencies: BTreeSet<u32>,
     proved: Vec<Option<SchemaNode>>,
@@ -196,9 +202,12 @@ impl<'a, 'doc, 'xml> Validator<'a, 'doc, 'xml> {
         }
 
         // Explicitly field-wired terminal items must copy every connected
-        // descendant field 1:1 from the exact same upstream item. Keep
-        // `repeating = true` on the registered schema so ordinary lowering
-        // never bypasses a root filter/window/group-by through a descendant wire.
+        // descendant field 1:1 from the exact same upstream item. Lower as a
+        // non-repeating item when the root either carries no sequence control
+        // or drives repeating target loops that enclose every target consumer
+        // of its descendant outputs; otherwise keep `repeating = true` so
+        // ordinary lowering never bypasses a root control through a descendant
+        // wire.
         let (owner_start, owner, base_path) = upstream.unique_source.ok_or(DESCENDANT_OVERRIDE)?;
         for (desc_key, rel_path) in descendant_inputs {
             if rel_path.is_empty() || !variable.unambiguous_declared_input(desc_key) {
@@ -237,7 +246,228 @@ impl<'a, 'doc, 'xml> Validator<'a, 'doc, 'xml> {
                 return Err(DESCENDANT_OVERRIDE);
             }
         }
+        if self.identity_item_lowers_transparently(*raw, variable, root_feed) {
+            return item_schema(&variable.schema).ok_or(INVALID_STRUCTURE);
+        }
         Ok(variable.schema.clone())
+    }
+
+    fn identity_item_lowers_transparently(
+        &self,
+        raw: Node<'doc, 'xml>,
+        variable: &SchemaComponent,
+        root_feed: u32,
+    ) -> bool {
+        // Direct entry-to-entry identity views introduce no local sequence
+        // control; any upstream variable control keeps its own guard.
+        if self
+            .pins
+            .get(&root_feed)
+            .copied()
+            .flatten()
+            .is_some_and(|pin| pin.has_tag_name("entry"))
+        {
+            return true;
+        }
+        if !self.root_feed_uses_only_iteration_controls(root_feed) {
+            return false;
+        }
+        let Some(root_output) =
+            root_object_entry(raw).and_then(|object| parse_u32(object.attribute("outkey")))
+        else {
+            return false;
+        };
+        let mut driven_target_pins = Vec::new();
+        for &dst in self.outgoing.get(&root_output).into_iter().flatten() {
+            let Some(dst_pin) = self.pins.get(&dst).copied().flatten() else {
+                return false;
+            };
+            let Some(dst_comp) = dst_pin
+                .ancestors()
+                .find(|node| node.has_tag_name("component"))
+            else {
+                return false;
+            };
+            if dst_pin.has_tag_name("entry") {
+                let mut matches = self
+                    .components
+                    .iter()
+                    .filter(|candidate| candidate.unambiguous_declared_input(dst));
+                let (Some(target), None) = (matches.next(), matches.next()) else {
+                    return false;
+                };
+                if !target.is_target() || target.is_variable {
+                    return false;
+                }
+                let Some(path) = target.ports.get(&dst) else {
+                    return false;
+                };
+                if !schema_node_at(&target.schema, path).is_some_and(|node| {
+                    node.repeating && matches!(node.kind, SchemaKind::Group { .. })
+                }) {
+                    return false;
+                }
+                driven_target_pins.push(dst_pin);
+            } else if dst_pin.has_tag_name("datapoint")
+                && dst_comp.attribute("library") == Some("core")
+                && dst_comp.attribute("kind") == Some("5")
+                && matches!(
+                    dst_comp.attribute("name"),
+                    Some("count" | "sum" | "min" | "max" | "avg" | "string-join")
+                )
+            {
+                // Aggregates on `root_output` read the controlled root feed directly.
+            } else {
+                return false;
+            }
+        }
+        if driven_target_pins.is_empty() {
+            return false;
+        }
+
+        let mut queue: Vec<u32> = Vec::new();
+        for &out in &variable.output_keys {
+            if out == root_output {
+                continue;
+            }
+            if let Some(targets) = self.outgoing.get(&out) {
+                queue.extend(targets.iter().copied());
+            }
+        }
+        let mut visited = BTreeSet::new();
+        while let Some(dst) = queue.pop() {
+            if visited.len() >= 4096 {
+                return false;
+            }
+            if !visited.insert(dst) {
+                continue;
+            }
+            let Some(dst_pin) = self.pins.get(&dst).copied().flatten() else {
+                return false;
+            };
+            let Some(dst_comp) = dst_pin
+                .ancestors()
+                .find(|node| node.has_tag_name("component"))
+            else {
+                return false;
+            };
+            if dst_pin.has_tag_name("entry") {
+                if let Some(target) = self
+                    .components
+                    .iter()
+                    .find(|candidate| candidate.input_keys.contains(&dst))
+                {
+                    if !target.is_target() || target.is_variable {
+                        return false;
+                    }
+                    let enclosed = driven_target_pins.iter().any(|&owner| {
+                        dst_pin != owner && dst_pin.ancestors().any(|ancestor| ancestor == owner)
+                    });
+                    if !enclosed {
+                        return false;
+                    }
+                    continue;
+                }
+                if let Some((_, next_var)) = self
+                    .pending
+                    .iter()
+                    .find(|(_, candidate)| candidate.input_keys.contains(&dst))
+                {
+                    for &out in &next_var.output_keys {
+                        if let Some(targets) = self.outgoing.get(&out) {
+                            queue.extend(targets.iter().copied());
+                        }
+                    }
+                    continue;
+                }
+                return false;
+            }
+            if dst_pin.has_tag_name("datapoint") {
+                if dst_comp.attribute("library") == Some("core")
+                    && dst_comp.attribute("kind") == Some("18")
+                {
+                    // Exception lowering inspects enclosing terminal-item root feeds directly.
+                    continue;
+                }
+                if matches!(
+                    dst_comp.attribute("kind"),
+                    Some("2" | "3" | "4" | "5" | "23")
+                ) {
+                    if let Some(targets_el) = dst_comp
+                        .children()
+                        .find(|child| child.has_tag_name("targets"))
+                    {
+                        for dp in targets_el
+                            .children()
+                            .filter(|child| child.has_tag_name("datapoint"))
+                        {
+                            if let Some(out_key) = parse_u32(dp.attribute("key"))
+                                && let Some(nexts) = self.outgoing.get(&out_key)
+                            {
+                                queue.extend(nexts.iter().copied());
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            return false;
+        }
+        true
+    }
+
+    fn root_feed_uses_only_iteration_controls(&self, mut feed: u32) -> bool {
+        let mut seen = BTreeSet::new();
+        for _ in 0..MAX_FEED_DEPTH {
+            if !seen.insert(feed) {
+                return false;
+            }
+            let Some(pin) = self.pins.get(&feed).copied().flatten() else {
+                return false;
+            };
+            if pin.has_tag_name("entry") {
+                return true;
+            }
+            if !pin.has_tag_name("datapoint") {
+                return false;
+            }
+            let Some(comp) = pin.ancestors().find(|node| node.has_tag_name("component")) else {
+                return false;
+            };
+            if comp.attribute("library") != Some("core") {
+                return false;
+            }
+            let supported = matches!(
+                (comp.attribute("kind"), comp.attribute("name")),
+                (Some("3"), Some("filter"))
+                    | (
+                        Some("5"),
+                        Some(
+                            "first-items"
+                                | "skip-first-items"
+                                | "last-items"
+                                | "items-from-till"
+                                | "sort"
+                                | "group-by"
+                                | "group-adjacent"
+                                | "group-starting-with"
+                                | "group-ending-with"
+                                | "group-into-blocks"
+                        )
+                    )
+            );
+            if !supported {
+                return false;
+            }
+            let Some(seq_in) = source_datapoint_key(comp, "0") else {
+                return false;
+            };
+            let Some(&upstream) = self.edges.get(&seq_in) else {
+                return false;
+            };
+            feed = upstream;
+        }
+        false
     }
 
     fn validate_root(

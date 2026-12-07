@@ -116,6 +116,9 @@ impl IterationFeed {
     }
 }
 
+pub(super) const FILTER_AFTER_FIRST_ITEMS_ISSUE: &str =
+    "applies filter after first-items, which cannot be represented exactly";
+
 pub(super) fn note_iteration_control_order(
     upstream: u8,
     nearest_downstream: &mut Option<u8>,
@@ -129,7 +132,7 @@ pub(super) fn note_iteration_control_order(
             (2, 0) => "applies sort after group-by, which cannot be represented exactly",
             (2, 1) => "applies filter after group-by, which cannot be represented exactly",
             (3, 0) => "applies sort after first-items, which cannot be represented exactly",
-            (3, 1) => "applies filter after first-items, which cannot be represented exactly",
+            (3, 1) => FILTER_AFTER_FIRST_ITEMS_ISSUE,
             (3, 2) => "applies group-by after first-items, which cannot be represented exactly",
             _ => "uses a sequence-control order that cannot be represented exactly",
         });

@@ -845,9 +845,11 @@ fn identity_wired_terminal_items_register_cleanly_without_bypassing_root_filters
     );
 
     // Best-effort import registers both terminal-item variables cleanly (zero
-    // `unsupported root selection` warnings), while keeping the soundness guard
-    // so ordinary lowering does not bypass the root filter/if-else through
-    // descendant scalar wires.
+    // `unsupported root selection` warnings). `FilteredBatches` drives
+    // repeating target `rows` with all descendant consumers enclosed so it no
+    // longer hits the terminal-item descendant-override guard, while
+    // `SelectedFacility` (no repeating target driver) and `CachedBatches`
+    // (repeating array variable) still refuse rather than bypassing controls.
     let imported = mfd::import(&mfd_path).unwrap();
     assert!(
         !imported
@@ -858,16 +860,24 @@ fn identity_wired_terminal_items_register_cleanly_without_bypassing_root_filters
         imported.warnings
     );
     assert!(
-        imported
+        !imported
             .warnings
             .iter()
             .any(|warning| warning.contains("FilteredBatches")
                 && warning.contains("connected descendant overrides")),
-        "expected soundness guard on filtered identity-wired variable: {:?}",
+        "repeating-target identity-wired FilteredBatches should clear descendant-override guard: {:?}",
+        imported.warnings
+    );
+    assert!(
+        imported
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("binding for `site` comes from an unsupported feed")),
+        "expected scalar-only identity-wired SelectedFacility to keep soundness guard: {:?}",
         imported.warnings
     );
     // Strict import still refuses incomplete lowering rather than silently
-    // dropping the root filter.
+    // dropping the root filter or conditional first-items control.
     assert!(import_strict(&mfd_path).is_err());
 }
 
