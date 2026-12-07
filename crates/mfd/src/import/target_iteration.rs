@@ -637,7 +637,12 @@ fn build_one_with_singular_feeds(
             }
         }
     }
-    if let Some(issue) = feed.order_issue {
+    let filter_after_single_first = join.is_none()
+        && !has_inherited_filter
+        && super::first_presence::is_filter_after_single_first(builder, iteration.feed, &feed);
+    if let Some(issue) = feed.order_issue
+        && !filter_after_single_first
+    {
         builder.warnings.push(format!(
             "sequence into `{}` {issue}; imported using ferrule's sequence order",
             target_path.join("/")
@@ -940,6 +945,31 @@ fn build_one_with_singular_feeds(
             None => presence,
         });
     }
+    if filter_after_single_first {
+        // `filter(first-items(S, 1), P)` evaluates `P` only on the first
+        // candidate and drops every later candidate without evaluating `P`.
+        let pos = builder.alloc(Node::Position {
+            collection: Vec::new(),
+        });
+        let one = builder.alloc(Node::Const {
+            value: Value::Int(1),
+        });
+        let is_first = builder.alloc(Node::Call {
+            function: "equal".into(),
+            args: vec![pos, one],
+        });
+        let no = builder.alloc(Node::Const {
+            value: Value::Bool(false),
+        });
+        filter = Some(match filter {
+            Some(predicate) => builder.alloc(Node::If {
+                condition: is_first,
+                then: predicate,
+                else_: no,
+            }),
+            None => is_first,
+        });
+    }
     if !database_controls.windows.is_empty()
         && (feed.db_where_component.is_some()
             || feed.has_filter
@@ -1087,12 +1117,13 @@ fn build_one_with_singular_feeds(
         });
     }
     let primary_sort = sort_keys.first().copied();
-    let window_feeds =
-        if iteration.output == IterationOutput::First && feed.has_terminal_default_first() {
-            &feed.windows[..feed.windows.len() - 1]
-        } else {
-            feed.windows.as_slice()
-        };
+    let window_feeds = if filter_after_single_first
+        || (iteration.output == IterationOutput::First && feed.has_terminal_default_first())
+    {
+        &feed.windows[..feed.windows.len() - 1]
+    } else {
+        feed.windows.as_slice()
+    };
     let windows = if !database_controls.windows.is_empty() {
         Some(materialize_query_windows(
             builder,
@@ -1123,7 +1154,7 @@ fn build_one_with_singular_feeds(
         return;
     }
     let mut windows = windows.unwrap_or_default();
-    if singular_json_object && !feed.has_terminal_default_first() {
+    if singular_json_object && !filter_after_single_first && !feed.has_terminal_default_first() {
         let one = builder.alloc(Node::Const {
             value: Value::Int(1),
         });
