@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ir::{Instance, Value as IrValue};
-use serde_json::{Value, json};
+#[cfg(feature = "codegen-tests")]
+use serde_json::Value;
+use serde_json::json;
 
 struct FixtureDir(PathBuf);
 
@@ -423,6 +425,7 @@ fn write_combined_edi_design(root: &Path) -> PathBuf {
     design
 }
 
+#[cfg(feature = "codegen-tests")]
 fn encode_instance(instance: &Instance) -> Value {
     match instance {
         Instance::Group(fields) => json!({

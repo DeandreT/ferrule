@@ -1578,6 +1578,7 @@ mod tests {
         assert_eq!(map_name("normalize-space"), Some("normalize_space"));
         assert_eq!(map_name("ends-with"), Some("ends_with"));
         assert_eq!(map_name("matches"), Some("matches"));
+        assert_eq!(map_name("match-pattern"), Some("match_pattern"));
         assert_eq!(map_name("replace"), Some("replace"));
         assert_eq!(map_name("translate"), Some("translate"));
         assert_eq!(map_name("left"), Some("left"));

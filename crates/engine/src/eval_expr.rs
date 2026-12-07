@@ -635,15 +635,18 @@ fn eval_expr_inner(
                 )
                 && let [source, ..] = args.as_slice()
             {
-                return projections
+                projections
                     .borrow_mut()
                     .call(
                         functions::JsonProjectionOwner { source: *source },
                         function,
                         &values,
                     )
-                    .map_err(EngineError::from);
+                    .map_err(EngineError::from)
+            } else {
+                functions::call(function, &values).map_err(EngineError::from)
             }
+            #[cfg(not(any(feature = "json-projections", test)))]
             functions::call(function, &values).map_err(EngineError::from)
         }
         Node::UserFunctionCall { function, args } => {

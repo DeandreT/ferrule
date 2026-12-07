@@ -131,6 +131,12 @@ fn scalar_cases() -> Vec<FunctionCase> {
             "boolean",
         ),
         FunctionCase::new(
+            "match-pattern",
+            "lang",
+            vec![text("hello"), text("h.*o")],
+            "boolean",
+        ),
+        FunctionCase::new(
             "replace",
             "xpath2",
             vec![text("hello"), text("ell"), text("ipp")],

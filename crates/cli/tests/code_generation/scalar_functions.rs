@@ -335,6 +335,30 @@ fn scalar_function_project() -> Project {
         ],
     );
 
+    let match_pattern = |graph: &mut GraphBuilder, value: Value, pattern: &str| {
+        graph.call_values("match_pattern", vec![value, Value::String(pattern.into())])
+    };
+    let match_pattern_whole =
+        match_pattern(&mut graph, Value::String("123456".into()), r"[0-9]{1,6}");
+    let match_pattern_partial =
+        match_pattern(&mut graph, Value::String("1234567".into()), r"[0-9]{1,6}");
+    let match_pattern_newline = match_pattern(&mut graph, Value::String("123\n".into()), r"[0-9]+");
+    let match_pattern_alternation =
+        match_pattern(&mut graph, Value::String("foox".into()), "foo|bar");
+    let match_pattern_null = match_pattern(&mut graph, Value::Null, "");
+    add_group(
+        &mut target,
+        &mut scopes,
+        "MatchPattern",
+        vec![
+            ("Whole", ScalarType::Bool, match_pattern_whole),
+            ("Partial", ScalarType::Bool, match_pattern_partial),
+            ("Newline", ScalarType::Bool, match_pattern_newline),
+            ("Alternation", ScalarType::Bool, match_pattern_alternation),
+            ("Null", ScalarType::Bool, match_pattern_null),
+        ],
+    );
+
     let string_null = graph.call_values("string", vec![Value::Null]);
     let string_nil = graph.call_values("string", vec![Value::xml_nil()]);
     let string_bool = graph.call_values("string", vec![Value::Bool(false)]);
@@ -711,6 +735,16 @@ fn expected() -> Instance {
                     ("Dollar", Value::String("a$0$1\\c".into())),
                     ("Overlap", Value::String("ba".into())),
                     ("Null", Value::String(String::new())),
+                ]),
+            ),
+            (
+                "MatchPattern".into(),
+                values(vec![
+                    ("Whole", Value::Bool(true)),
+                    ("Partial", Value::Bool(false)),
+                    ("Newline", Value::Bool(false)),
+                    ("Alternation", Value::Bool(false)),
+                    ("Null", Value::Bool(true)),
                 ]),
             ),
             (

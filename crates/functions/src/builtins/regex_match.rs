@@ -43,6 +43,20 @@ pub(super) fn matches(args: &[Value]) -> Result<Value, FunctionError> {
     Ok(Value::Bool(regex.is_match(&input)))
 }
 
+pub(super) fn match_pattern(args: &[Value]) -> Result<Value, FunctionError> {
+    let [input, pattern] = args else {
+        return Err(FunctionError::ArityMismatch {
+            function: "match_pattern",
+            expected: 2,
+            got: args.len(),
+        });
+    };
+    let input = scalar_text(input);
+    let pattern = scalar_text(pattern);
+    let regex = compile_anchored("match_pattern", &pattern)?;
+    Ok(Value::Bool(regex.is_match(&input)))
+}
+
 pub(super) fn replace(args: &[Value]) -> Result<Value, FunctionError> {
     let (input, pattern, replacement, flags) = match args {
         [input, pattern, replacement] => (input, pattern, replacement, String::new()),
@@ -109,6 +123,26 @@ fn compile(function: &'static str, pattern: &str, flags: &str) -> Result<Regex, 
             message: "pattern exceeds 64 KiB",
         });
     }
+    compile_bounded(function, pattern, flags)
+}
+
+fn compile_anchored(function: &'static str, pattern: &str) -> Result<Regex, FunctionError> {
+    // Validate the caller's pattern alone first so unbalanced groups like
+    // `a)(b` cannot become valid once wrapped in `\A(?:...)\z`.
+    compile(function, pattern, "")?;
+    let anchored = format!(r"\A(?:{pattern})\z");
+    compile_bounded(function, &anchored, "").or_else(|_| {
+        // An inline `(?x)` trailing `#` comment swallows `)\z` unless ended by LF.
+        let terminated = format!("\\A(?:{pattern}\n)\\z");
+        compile_bounded(function, &terminated, "")
+    })
+}
+
+fn compile_bounded(
+    function: &'static str,
+    pattern: &str,
+    flags: &str,
+) -> Result<Regex, FunctionError> {
     let mut mask = 0usize;
     for flag in flags.chars() {
         match flag {
@@ -412,5 +446,125 @@ mod tests {
         let cache = REGEX_CACHE.read().unwrap_or_else(PoisonError::into_inner);
         assert!(cache.count <= MAX_CACHED_REGEXES);
         assert!(cache.pattern_bytes <= MAX_CACHED_PATTERN_BYTES);
+    }
+
+    #[test]
+    fn match_pattern_anchors_whole_text_and_handles_edge_cases() {
+        let cases = [
+            (Value::String("123456".into()), r"[0-9]{1,6}", true),
+            (Value::String("1234567".into()), r"[0-9]{1,6}", false),
+            (Value::String("x123".into()), r"[0-9]+", false),
+            (Value::String("123x".into()), r"[0-9]+", false),
+            (Value::String("123\n".into()), r"[0-9]+", false),
+            (Value::String("\n123".into()), r"[0-9]+", false),
+            (Value::String("abc\ndef".into()), r"(?m)^abc$", false),
+            (Value::String("abc\ndef".into()), r".*", false),
+            (Value::String("abc\ndef".into()), r"(?s).*", true),
+            (
+                Value::String("abc*def".into()),
+                r"[\s\S]*[\*~\r\n][\s\S]*",
+                true,
+            ),
+            (
+                Value::String("abc\ndef".into()),
+                r"[\s\S]*[\*~\r\n][\s\S]*",
+                true,
+            ),
+            (
+                Value::String("abcdef".into()),
+                r"[\s\S]*[\*~\r\n][\s\S]*",
+                false,
+            ),
+            (Value::String("123456".into()), r"\A[0-9]{1,6}\z", true),
+            (Value::String("1234567".into()), r"\A[0-9]{1,6}\z", false),
+            (Value::String("foo".into()), r"foo|bar", true),
+            (Value::String("bar".into()), r"foo|bar", true),
+            (Value::String("foox".into()), r"foo|bar", false),
+            (Value::String("xbar".into()), r"foo|bar", false),
+            (Value::String("ab".into()), r"a|ab", true),
+            (Value::String("abc".into()), r"a|ab", false),
+            (Value::String("a.b".into()), r"a\.b", true),
+            (Value::String("axb".into()), r"a\.b", false),
+            (Value::String("ABC".into()), r"(?i)abc", true),
+            (
+                Value::String("ab".into()),
+                r"(?x) a b # trailing comment",
+                true,
+            ),
+            (
+                Value::String("ab\n".into()),
+                r"(?x) a b # trailing comment",
+                false,
+            ),
+            (Value::String("🙂".into()), r".", true),
+            (Value::String(String::new()), "", true),
+            (Value::String("a".into()), "", false),
+            (Value::Null, "", true),
+            (Value::Null, ".*", true),
+            (Value::Null, "a+", false),
+            (Value::Int(12345), r"\d{5}", true),
+            (Value::Int(12345), r"\d{3}", false),
+            (Value::Bool(true), "true", true),
+        ];
+        for (input, pattern, expected) in cases {
+            assert_eq!(
+                match_pattern(&[input.clone(), Value::String(pattern.into())]),
+                Ok(Value::Bool(expected)),
+                "input={input:?} pattern={pattern:?}"
+            );
+        }
+        // Exact 64 KiB pattern is accepted even after adding `\A(?:...)\z`.
+        let max_pattern = "a".repeat(MAX_PATTERN_BYTES);
+        assert_eq!(
+            match_pattern(&[
+                Value::String(max_pattern.clone()),
+                Value::String(max_pattern),
+            ]),
+            Ok(Value::Bool(true))
+        );
+    }
+
+    #[test]
+    fn match_pattern_rejects_invalid_patterns_and_wrong_arity() {
+        for pattern in [
+            "[".to_string(),
+            ")".to_string(),
+            "(abc".to_string(),
+            // Unbalanced parentheses must never become valid once wrapped in `\A(?:...)\z`.
+            "foo)(bar".to_string(),
+            "a".repeat(MAX_PATTERN_BYTES + 1),
+        ] {
+            assert!(
+                matches!(
+                    match_pattern(&[
+                        Value::String("foobar".into()),
+                        Value::String(pattern.clone())
+                    ]),
+                    Err(FunctionError::InvalidArgument {
+                        function: "match_pattern",
+                        ..
+                    })
+                ),
+                "expected invalid pattern error for {pattern:?}"
+            );
+        }
+        for args in [
+            vec![],
+            vec![Value::String("abc".into())],
+            vec![
+                Value::String("abc".into()),
+                Value::String("abc".into()),
+                Value::String("i".into()),
+            ],
+        ] {
+            assert_eq!(
+                match_pattern(&args),
+                Err(FunctionError::ArityMismatch {
+                    function: "match_pattern",
+                    expected: 2,
+                    got: args.len(),
+                })
+            );
+        }
     }
 }

@@ -649,18 +649,17 @@ internal static partial class FerruleScalarRegex
                         Group();
                         break;
                     case ')':
-                        var closingStart = _output.Length;
+                        if (!_groups.TryPop(out var previous))
+                        {
+                            throw Invalid("unmatched closing parenthesis");
+                        }
                         _index++;
                         Append(")");
-                        if (_groups.TryPop(out var previous))
-                        {
-                            _options = previous.Options;
-                            _unicode = previous.Unicode;
-                            _ungreedy = previous.Ungreedy;
-                            _crlf = previous.Crlf;
-                            closingStart = previous.Start;
-                        }
-                        Operand(closingStart);
+                        _options = previous.Options;
+                        _unicode = previous.Unicode;
+                        _ungreedy = previous.Ungreedy;
+                        _crlf = previous.Crlf;
+                        Operand(previous.Start);
                         break;
                     case '[':
                         var start = _index;
@@ -729,6 +728,10 @@ internal static partial class FerruleScalarRegex
                         }
                         break;
                 }
+            }
+            if (_groups.Count != 0)
+            {
+                throw Invalid("unterminated regex group");
             }
             return Render();
         }

@@ -19,6 +19,11 @@ name = "code_generation"
 path = "tests/code_generation.rs"
 required-features = ["codegen-tests"]
 
+[[test]]
+name = "match_pattern_codegen"
+path = "tests/match_pattern_codegen.rs"
+required-features = ["codegen-tests"]
+
 [dependencies]
 ir = { workspace = true }
 mapping = { workspace = true }

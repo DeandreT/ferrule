@@ -269,8 +269,8 @@ define_builtins! {
     // below keep the independent editor display order. An exhaustive match
     // above requires each new ID to choose ordinary or specialized lowering.
     portable [
-        And, Or, Not, Exists, IsEmpty, StartsWith, EndsWith, Contains, Matches, Replace,
-        ReplaceLiteral, Concat, Upper, Lower, NormalizeSpace, Trim, Left, Right, LeftTrim,
+        And, Or, Not, Exists, IsEmpty, StartsWith, EndsWith, Contains, Matches, MatchPattern,
+        Replace, ReplaceLiteral, Concat, Upper, Lower, NormalizeSpace, Trim, Left, Right, LeftTrim,
         RightTrim, Length, SubstringBefore, SubstringAfter, Translate, String, IsNumeric,
         ToNumber, DecimalFromNullableText, Boolean, Positive, Floor, CreateGuid, Random,
         JsonParseField, JsonParseObjectExists, JsonParseArrayLength, JsonParseArrayField,
@@ -485,6 +485,19 @@ define_builtins! {
         true,
         Authoring,
         "Tests a bounded regular expression."
+    ),
+    MatchPattern(
+        "match_pattern",
+        mfd_name!("lang", "match-pattern"),
+        "Match Pattern",
+        String,
+        &[parameter("value", Any), parameter("pattern", Any)],
+        BuiltinArity::fixed(2),
+        Boolean,
+        true,
+        true,
+        Authoring,
+        "Tests whether a bounded regular expression matches the whole lexical text."
     ),
     Replace(
         "replace",

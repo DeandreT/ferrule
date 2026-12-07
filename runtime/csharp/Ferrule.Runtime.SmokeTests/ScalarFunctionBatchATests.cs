@@ -134,6 +134,33 @@ internal static partial class Program
         CallEquals(Text("ac"), "replace_literal", Text("abc"), Text("b"), FerruleValue.Null);
         CallEquals(Text("91"), "replace_literal", Text("a1"), Text("a"), FerruleValue.FromInt64(9));
 
+        CallEquals(Bool(true), "match_pattern", Text("123456"), Text(@"[0-9]{1,6}"));
+        CallEquals(Bool(false), "match_pattern", Text("1234567"), Text(@"[0-9]{1,6}"));
+        CallEquals(Bool(false), "match_pattern", Text("x123"), Text(@"[0-9]+"));
+        CallEquals(Bool(false), "match_pattern", Text("123\n"), Text(@"[0-9]+"));
+        CallEquals(Bool(false), "match_pattern", Text("\n123"), Text(@"[0-9]+"));
+        CallEquals(Bool(false), "match_pattern", Text("abc\ndef"), Text(@"(?m)^abc$"));
+        CallEquals(Bool(false), "match_pattern", Text("abc\ndef"), Text(".*"));
+        CallEquals(Bool(true), "match_pattern", Text("abc\ndef"), Text("(?s).*"));
+        CallEquals(Bool(true), "match_pattern", Text("abc*def"), Text(@"[\s\S]*[\*~\r\n][\s\S]*"));
+        CallEquals(Bool(true), "match_pattern", Text("abc\ndef"), Text(@"[\s\S]*[\*~\r\n][\s\S]*"));
+        CallEquals(Bool(false), "match_pattern", Text("abcdef"), Text(@"[\s\S]*[\*~\r\n][\s\S]*"));
+        CallEquals(Bool(true), "match_pattern", Text("123456"), Text(@"\A[0-9]{1,6}\z"));
+        CallEquals(Bool(true), "match_pattern", Text("foo"), Text("foo|bar"));
+        CallEquals(Bool(false), "match_pattern", Text("foox"), Text("foo|bar"));
+        CallEquals(Bool(false), "match_pattern", Text("xbar"), Text("foo|bar"));
+        CallEquals(Bool(true), "match_pattern", Text("ab"), Text("a|ab"));
+        CallEquals(Bool(true), "match_pattern", Text("ABC"), Text("(?i)abc"));
+        CallEquals(Bool(true), "match_pattern", Text("ab"), Text("(?x) a b # trailing comment"));
+        CallEquals(Bool(false), "match_pattern", Text("ab\n"), Text("(?x) a b # trailing comment"));
+        CallEquals(Bool(true), "match_pattern", Text("\U0001F642"), Text("."));
+        CallEquals(Bool(true), "match_pattern", Text(string.Empty), Text(string.Empty));
+        CallEquals(Bool(false), "match_pattern", Text("a"), Text(string.Empty));
+        CallEquals(Bool(true), "match_pattern", FerruleValue.Null, Text(string.Empty));
+        CallEquals(Bool(false), "match_pattern", FerruleValue.Null, Text("a+"));
+        CallEquals(Bool(true), "match_pattern", FerruleValue.FromInt64(12345), Text(@"\d{5}"));
+        CallEquals(Bool(false), "match_pattern", FerruleValue.FromInt64(12345), Text(@"\d{3}"));
+
         CallEquals(Text(string.Empty), "string", FerruleValue.Null);
         CallEquals(Text(string.Empty), "string", FerruleValue.XmlNil);
         CallEquals(Text("false"), "string", Bool(false));
@@ -239,6 +266,20 @@ internal static partial class Program
             Text(string.Empty),
             FerruleValue.Null,
             Text("-")
+        );
+        AssertFunctionArity("match_pattern", 2, Text("a"));
+        AssertFunctionArity("match_pattern", 2, Text("a"), Text("a"), Text("i"));
+        AssertInvalidArgument(
+            "match_pattern",
+            "pattern is invalid or exceeds the compiled-size limit",
+            Text("foobar"),
+            Text("foo)(bar")
+        );
+        AssertInvalidArgument(
+            "match_pattern",
+            "pattern is invalid or exceeds the compiled-size limit",
+            Text("abc"),
+            Text("[")
         );
         AssertFunctionArity("string", 1, Text("one"), Text("two"));
         AssertFunctionArity("substitute_missing", 2, FerruleValue.Null);

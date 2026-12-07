@@ -155,6 +155,13 @@ fn emits_exact_scalar_function_names_through_the_shared_runtime() {
                 args: vec![100, 106, 108],
             },
         },
+        ExpressionNode {
+            id: 121,
+            expression: Expression::Call {
+                function: ScalarFunction::MatchPattern,
+                args: vec![100, 106],
+            },
+        },
     ]);
     for (expression, name) in [
         (102, "trim"),
@@ -170,6 +177,7 @@ fn emits_exact_scalar_function_names_through_the_shared_runtime() {
         (118, "sqlite_multiply"),
         (119, "translate"),
         (120, "replace_literal"),
+        (121, "match_pattern"),
     ] {
         let selected = program
             .root
