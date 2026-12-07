@@ -3,6 +3,9 @@ use std::path::Path;
 
 use test_support::TempDir;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn mapping(source_schema: Option<&str>, source_name: &str, target_name: &str) -> String {
     let source_schema = source_schema
         .map(|schema| format!(" schema=\"{schema}\""))
@@ -195,7 +198,10 @@ fn copy_all_recovers_a_same_named_group_lost_by_entry_tree_fallback() -> Result<
     assert!(export_warnings.is_empty(), "{export_warnings:?}");
     let roundtrip = mfd::import(&roundtrip_design)?;
     assert!(roundtrip.warnings.is_empty(), "{:?}", roundtrip.warnings);
-    assert_eq!(roundtrip.project.source, imported.project.source);
+    assert_eq!(
+        roundtrip.project.source,
+        no_namespace::from_plain_xsd(&imported.project.source)
+    );
     let source = format_xml::from_str(input_xml, &roundtrip.project.source)?;
     let expected = format_xml::from_str(output_xml, &roundtrip.project.target)?;
     assert_eq!(engine::run(&roundtrip.project, &source)?, expected);

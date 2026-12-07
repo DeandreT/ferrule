@@ -119,6 +119,7 @@ fn build_target_scope_inner(
     let edge_from = builder.edge_from;
     builder.rejected_join_paths.clear();
     builder.scope_projection_feeds.clear();
+    builder.enclosing_scope_variable_counts.clear();
     let mut scopes = ScopeBuilder::new(BTreeMap::new());
     if let Some(plan) = document_plan {
         plan.initialize(&mut scopes);
@@ -294,6 +295,7 @@ fn build_target_scope_inner(
             }
         }
     }
+    builder.note_enclosing_scope_variable_counts(&iterations, target);
     materialize::eager_functions(builder, eager_functions);
     scalar_root::install(target, structure, resources, builder, &mut scopes);
     let document_path = document_plan

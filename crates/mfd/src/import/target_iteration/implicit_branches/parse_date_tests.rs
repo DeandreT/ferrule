@@ -80,6 +80,7 @@ fn with_world(
         refused_value_feeds: BTreeSet::new(),
         refused_filter_projections: BTreeSet::new(),
         scope_projection_feeds: BTreeSet::new(),
+        enclosing_scope_variable_counts: BTreeSet::new(),
         sequence_items: BTreeMap::new(),
         sequence_scope_components: BTreeSet::new(),
         sequence_predicate_components: BTreeSet::new(),

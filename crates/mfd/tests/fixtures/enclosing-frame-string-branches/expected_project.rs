@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 
+#[path = "../../../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 // Every Project field and node identity is an independently authored expectation.
 pub fn expected(mixed: bool) -> Project {
     let rows = SchemaNode::group(
@@ -20,7 +23,7 @@ pub fn expected(mixed: bool) -> Project {
     .unwrap();
     let mut text = SchemaNode::scalar("Text", ScalarType::String);
     text.xml_optional = true;
-    let target = SchemaNode::group(
+    let target = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Result",
         vec![
             SchemaNode::group(
@@ -29,7 +32,7 @@ pub fn expected(mixed: bool) -> Project {
             )
             .repeating(),
         ],
-    );
+    ));
     let field = |name: &str| Node::SourceField {
         path: vec![name.into()],
         frame: Some(vec!["Rows".into()]),

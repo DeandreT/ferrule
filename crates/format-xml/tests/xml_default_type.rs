@@ -2,6 +2,9 @@ use format_xml::xsd;
 use ir::{GroupAlternative, Instance, ScalarType, SchemaNode, Value, XML_TYPE_FIELD};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "support/no_namespace.rs"]
+mod no_namespace;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Dir(PathBuf);
 impl Dir {
@@ -194,7 +197,12 @@ fn single_concrete_default_retains_its_exported_projection() {
         let d = Dir::new();
         let exported = xsd::export(&schema).unwrap();
         let reimported = xsd::import(&d.file("root.xsd", &exported)).unwrap();
-        assert_eq!(schema, reimported);
+        let expected = if namespace.is_none() {
+            no_namespace::from_plain_xsd(&schema)
+        } else {
+            schema
+        };
+        assert_eq!(expected, reimported);
         assert!(xml_type(&format_xml::to_string(&reimported, &plain()).unwrap()).is_none());
     }
 }

@@ -4,6 +4,9 @@ use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 use std::collections::BTreeMap;
 
+#[path = "../../../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 pub fn expected_total_string_value_map_project() -> Project {
     let mut rows = SchemaNode::group("Rows", vec![SchemaNode::scalar("Code", ScalarType::String)])
         .repeating()
@@ -18,7 +21,7 @@ pub fn expected_total_string_value_map_project() -> Project {
         node.xml_optional = true;
         node
     };
-    let target = SchemaNode::group(
+    let target = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Result",
         vec![
             SchemaNode::group(
@@ -27,7 +30,7 @@ pub fn expected_total_string_value_map_project() -> Project {
             )
             .repeating(),
         ],
-    );
+    ));
     let table = vec![
         (Value::String("A".into()), Value::String("alpha".into())),
         (Value::String("B".into()), Value::String("beta".into())),

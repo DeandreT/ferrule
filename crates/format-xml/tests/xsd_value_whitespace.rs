@@ -8,6 +8,9 @@ use ir::{
     XML_TEXT_FIELD,
 };
 
+#[path = "support/no_namespace.rs"]
+mod no_namespace;
+
 const VALUE: &str = "start\tline\nreturn\rend & <\" &#13;";
 const ENCODED: &str = "start&#9;line&#10;return&#13;end &amp; &lt;&quot; &amp;#13;";
 
@@ -73,7 +76,7 @@ fn xsd_fixed_and_default_values_preserve_xml_whitespace_and_literal_references()
     let path = directory.0.join("values.xsd");
     std::fs::write(&path, &exported)?;
     let imported = xsd::import_root(&path, Some("Root"))?;
-    assert_eq!(imported, original);
+    assert_eq!(imported, no_namespace::from_plain_xsd(&original));
 
     let input = format!(
         "<Root fixedAttribute=\"{ENCODED}\"><FixedElement>{ENCODED}</FixedElement><DefaultElement/><FixedText>{ENCODED}</FixedText><DefaultText/></Root>"

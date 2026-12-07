@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use ir::{ItemCountRange, ScalarType, SchemaNode};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration};
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/constructed-variable-drivers")
@@ -163,10 +166,10 @@ fn constructed_variable_driver_preserves_optional_xml_attribute_input() {
     let imported = mfd::import(&fixture("xml.mfd")).unwrap();
     assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     let mut project = expected(false);
-    project.source = SchemaNode::group(
+    project.source = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Source",
         vec![SchemaNode::scalar("Count", ScalarType::Int).attribute()],
-    );
+    ));
     project.source_path = Some("source.xml".into());
     project.source_options = FormatOptions {
         xml_document: true,

@@ -4,6 +4,9 @@ use mapping::{
     Node, NodeId, Project, Scope, ScopeIteration, UserFunction,
 };
 use std::collections::BTreeMap;
+
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
 fn insert(nodes: &mut BTreeMap<NodeId, Node>, node: Node) -> NodeId {
     let id = nodes.keys().next_back().copied().unwrap_or(0) + 1;
     nodes.insert(id, node);
@@ -325,8 +328,14 @@ fn exact_matched_group_key_and_required_metadata_survive_two_public_roundtrips()
             )
             .unwrap();
             assert!(r.imported.warnings.is_empty());
-            assert_eq!(r.imported.project.source, p.source);
-            assert_eq!(r.imported.project.target, p.target);
+            assert_eq!(
+                r.imported.project.source,
+                no_namespace::from_plain_xsd(&p.source)
+            );
+            assert_eq!(
+                r.imported.project.target,
+                no_namespace::from_plain_xsd(&p.target)
+            );
             p = r.imported.project;
         }
     }

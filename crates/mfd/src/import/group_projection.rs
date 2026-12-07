@@ -221,7 +221,10 @@ pub(super) fn classify_target_connection(
             .is_some_and(|source_path| {
                 source_path.source == 0
                     && source_path.path.is_empty()
-                    && builder.schema_node(source_path) == Some(target_node)
+                    && builder.schema_node(source_path).is_some_and(|source| {
+                        source.without_unqualified_xml_namespace()
+                            == target_node.without_unqualified_xml_namespace()
+                    })
             });
     let max_one_database_source = builder
         .iteration_source_path(&resolved)

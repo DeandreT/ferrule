@@ -6,6 +6,9 @@ use mapping::{Binding, FormatOptions, FunctionId, Graph, Node, Project, Scope, U
 
 use test_support::TempDir as Directory;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn project(ty: ScalarType, value: Value, function: bool) -> Project {
     let mut p = Project {
         execution_contract: None,
@@ -446,7 +449,14 @@ fn physical_facets_and_aliases_are_not_proved_by_plain_scalar_projection() {
             std::fs::write(&schema_path, restricted).unwrap();
             let imported = mfd::import(&path).unwrap();
             let projected = if component == "Input" { &imported.project.source } else { &imported.project.target };
-            assert_eq!(*projected, SchemaNode::group(component, vec![SchemaNode::scalar("Value", ScalarType::String)]), "{component} physical profile {index}");
+            assert_eq!(
+                *projected,
+                no_namespace::from_plain_xsd(&SchemaNode::group(
+                    component,
+                    vec![SchemaNode::scalar("Value", ScalarType::String)],
+                )),
+                "{component} physical profile {index}"
+            );
             check_warning(&path);
         }
         std::fs::write(schema_path, original).unwrap();

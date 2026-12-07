@@ -164,6 +164,8 @@ impl DynamicJsonTarget {
         let previous_refused_value_feeds = builder.refused_value_feeds.clone();
         let previous_refused_filter_projections = builder.refused_filter_projections.clone();
         let previous_scope_projection_feeds = builder.scope_projection_feeds.clone();
+        let previous_enclosing_scope_variable_counts =
+            builder.enclosing_scope_variable_counts.clone();
         let previous_sequence_items = builder.sequence_items.clone();
         let previous_sequence_scope_components = builder.sequence_scope_components.clone();
         let previous_sequence_predicate_components = builder.sequence_predicate_components.clone();
@@ -201,6 +203,7 @@ impl DynamicJsonTarget {
                 builder.refused_value_feeds = previous_refused_value_feeds;
                 builder.refused_filter_projections = previous_refused_filter_projections;
                 builder.scope_projection_feeds = previous_scope_projection_feeds;
+                builder.enclosing_scope_variable_counts = previous_enclosing_scope_variable_counts;
                 builder.sequence_items = previous_sequence_items;
                 builder.sequence_scope_components = previous_sequence_scope_components;
                 builder.sequence_predicate_components = previous_sequence_predicate_components;

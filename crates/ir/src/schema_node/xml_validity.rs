@@ -55,6 +55,28 @@ impl SchemaNode {
             && matches!(self.xml_namespace, None | Some(XmlNamespace::Unqualified))
     }
 
+    /// Clones this schema with explicit unqualified XML names normalized to
+    /// `None`, preserving qualified names, alternatives, and all other metadata.
+    pub fn without_unqualified_xml_namespace(&self) -> Self {
+        fn clear(node: &mut SchemaNode) {
+            if node.xml_name_in_no_namespace() {
+                node.xml_namespace = None;
+            }
+            if let SchemaKind::Group {
+                children, dynamic, ..
+            } = &mut node.kind
+            {
+                children.iter_mut().for_each(clear);
+                if let Some(dynamic) = dynamic {
+                    clear(dynamic);
+                }
+            }
+        }
+        let mut normalized = self.clone();
+        clear(&mut normalized);
+        normalized
+    }
+
     /// Marks this XML name as belonging to a non-empty namespace URI.
     pub fn xml_qualified(mut self, uri: impl Into<String>) -> Option<Self> {
         self.xml_namespace = Some(XmlNamespace::qualified(uri)?);
