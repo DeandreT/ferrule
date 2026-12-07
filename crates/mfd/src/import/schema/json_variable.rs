@@ -13,11 +13,16 @@ pub(in crate::import) fn item_schema(array: &SchemaNode) -> Option<SchemaNode> {
     }
     let mut item = array.clone();
     item.repeating = false;
+    item.item_count_range = None;
     // The owned iteration admits an object before this transient view is used.
     // The reader continues to use the complete, nullable collection schema.
     item.container_nullable = false;
     item.json_object_item_nullable = None;
     Some(item)
+}
+
+fn is_singleton_item_count_range(range: ir::ItemCountRange) -> bool {
+    range.minimum() <= 1 && range.maximum() == Some(1)
 }
 
 pub(in crate::import) fn item_refusal(array: &SchemaNode) -> Option<&'static str> {
@@ -36,7 +41,11 @@ pub(in crate::import) fn item_refusal(array: &SchemaNode) -> Option<&'static str
     ) {
         return Some("selected root is an array; its JSON null layers are unsupported");
     }
-    if array.item_count_range.is_some() || array.json_unique_items || array.json_contains.is_some()
+    if array
+        .item_count_range
+        .is_some_and(|range| !is_singleton_item_count_range(range))
+        || array.json_unique_items
+        || array.json_contains.is_some()
     {
         return Some(
             "selected root is an array; terminal item selection with array assertions is unsupported",
@@ -45,7 +54,7 @@ pub(in crate::import) fn item_refusal(array: &SchemaNode) -> Option<&'static str
     None
 }
 
-fn compute_when_protocol_namespace(
+pub(in crate::import) fn protocol_namespace_matches(
     root: roxmltree::Node<'_, '_>,
     entry: roxmltree::Node<'_, '_>,
 ) -> bool {
@@ -87,7 +96,7 @@ pub(super) fn is_static_compute_when_once(
         || !entry
             .attributes()
             .all(|attr| attr.namespace().is_none() && matches!(attr.name(), "name" | "ns"))
-        || !compute_when_protocol_namespace(root, entry)
+        || !protocol_namespace_matches(root, entry)
         || entry
             .children()
             .any(|node| node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()))
@@ -466,6 +475,52 @@ mod tests {
                 select(doc.root_element(), &schema).err(),
                 Some("compute-when and parent-context controls require a separate scope contract"),
                 "{invalid_root}"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_item_admits_singleton_bounds_and_refuses_multi_item_assertions() {
+        let make = |range: Option<ir::ItemCountRange>| {
+            let mut rows = SchemaNode::group(
+                "Rows",
+                vec![SchemaNode::scalar("Code", ir::ScalarType::String)],
+            )
+            .repeating();
+            rows.item_count_range = range;
+            SchemaNode::group("Root", vec![rows])
+        };
+        let path = format!("{PREFIX}{ITEM}");
+        let text = format!(
+            "<data><parameter usageKind=\"variable\"><root>{path}</root></parameter></data>"
+        );
+        let doc = roxmltree::Document::parse(&text).unwrap();
+
+        for admitted in [
+            None,
+            ir::ItemCountRange::new(1, Some(1)),
+            ir::ItemCountRange::new(0, Some(1)),
+        ] {
+            let root = make(admitted);
+            let sel = select(doc.root_element(), &root).unwrap().unwrap();
+            assert!(sel.terminal_item);
+            let projected = item_schema(&sel.schema).unwrap();
+            assert!(!projected.repeating);
+            assert!(projected.item_count_range.is_none());
+            assert!(projected.item_count_range_is_valid());
+        }
+
+        for refused in [
+            ir::ItemCountRange::new(0, Some(2)),
+            ir::ItemCountRange::new(1, None),
+            ir::ItemCountRange::new(2, Some(4)),
+        ] {
+            let root = make(refused);
+            assert_eq!(
+                select(doc.root_element(), &root).err(),
+                Some(
+                    "selected root is an array; terminal item selection with array assertions is unsupported"
+                )
             );
         }
     }

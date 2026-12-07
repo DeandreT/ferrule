@@ -133,6 +133,7 @@ pub(super) fn declares_constructed_output(output: u32, builder: &GraphBuilder<'_
     builder.intermediates.iter().any(|component| {
         component.is_variable
             && !component.is_pass_through
+            && !super::json_variable::is_terminal_item(component)
             && matches!(
                 component.format,
                 ComponentFormat::Json | ComponentFormat::Edi
@@ -188,6 +189,7 @@ fn recognize_record(
     if owners.next().is_some()
         || !variable.is_variable
         || variable.is_pass_through
+        || super::json_variable::is_terminal_item(variable)
         || !matches!(
             variable.format,
             ComponentFormat::Json | ComponentFormat::Edi

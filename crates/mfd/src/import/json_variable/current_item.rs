@@ -14,12 +14,12 @@ use crate::import::schema::{
     schema_node_at,
 };
 
-mod connections;
+pub(super) mod connections;
 mod owned;
 pub(in crate::import) use owned::OwnedFrames;
 
-type Edges = BTreeMap<u32, u32>;
-type Pins<'doc, 'xml> = BTreeMap<u32, Option<Node<'doc, 'xml>>>;
+pub(super) type Edges = BTreeMap<u32, u32>;
+pub(super) type Pins<'doc, 'xml> = BTreeMap<u32, Option<Node<'doc, 'xml>>>;
 
 /// Prove the pending variables as a unit: one may consume another's output.
 /// No provisional component reaches ordinary lowering on a failed proof.
@@ -40,15 +40,19 @@ pub(in crate::import) fn prove_terminal_items<'doc, 'xml>(
     };
     let mut frames = OwnedFrames::default();
     let mut dependencies = BTreeSet::new();
-    let schemas = pending
+    if let Some(schemas) = pending
         .iter()
         .map(|(raw, component)| proof.variable(*raw, component, &mut frames, &mut dependencies))
         .collect::<Option<Vec<_>>>()
-        .ok_or(
-            "terminal item requires an explicit item-object feed and matching JSON target frames",
-        )?;
-    modes.require_direct(&dependencies)?;
-    Ok((schemas, frames))
+    {
+        modes.require_direct(&dependencies)?;
+        return Ok((schemas, frames));
+    }
+    if super::validated_item::is_general_candidate(pending, components, edges, &proof.pins) {
+        return super::validated_item::prove(pending, components, edges, &proof.pins, &modes)
+            .map(|schemas| (schemas, OwnedFrames::default()));
+    }
+    Err("terminal item requires an explicit item-object feed and matching JSON target frames")
 }
 
 struct Proof<'a, 'doc, 'xml> {
@@ -398,7 +402,8 @@ fn object_frames<'a>(schema: &SchemaNode, path: &'a [String]) -> Option<Vec<&'a 
             return None;
         }
         if node.repeating {
-            if prefix.is_empty() || item_refusal(node).is_some() {
+            if prefix.is_empty() || item_refusal(node).is_some() || node.item_count_range.is_some()
+            {
                 return None;
             }
             frames.push(prefix);
