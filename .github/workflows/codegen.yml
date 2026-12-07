@@ -30,7 +30,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_BUILD_JOBS: "2"
+  # GitHub-hosted Linux runners have 4 vCPUs; prepare-ovh-build.sh overrides
+  # CARGO_BUILD_JOBS=1 on self-hosted and compiled-consumer steps pin "1".
+  CARGO_BUILD_JOBS: "4"
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_DEV_STRIP: symbols
@@ -96,6 +98,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           shared-key: codegen-${{ matrix.suite }}-bounded-builds
+          save-if: ${{ matrix.shard == 1 }}
       - name: clippy
         if: matrix.suite == 'mappings' && matrix.shard == 1
         run: >-
