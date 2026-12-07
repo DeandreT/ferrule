@@ -103,14 +103,14 @@ jobs:
           fi
 
   test:
-    name: test (${{ matrix.shard }}/3)
+    name: test (${{ matrix.shard }})
     # Dedicated routing is opt-in; forks and unknown choices stay hosted.
     runs-on: ${{ fromJSON(vars.OVH_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((inputs.runner || vars.CI_RUNNER || 'auto') == 'cleo' && '["self-hosted", "Linux", "X64", "ferrule-cleo"]' || (inputs.runner || vars.CI_RUNNER || 'auto') == 'over' && '["self-hosted", "Linux", "X64", "ferrule-over"]' || (inputs.runner || vars.CI_RUNNER || 'auto') == 'auto' && '["self-hosted", "Linux", "X64", "ferrule-primary"]') || '["ubuntu-latest"]') }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ["1/3", "2/3", "3/3", "db_query_not_in_null"]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -141,7 +141,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           shared-key: workspace-bounded-builds
-          save-if: ${{ matrix.shard == 1 }}
+          save-if: ${{ matrix.shard == '1/3' }}
       - name: graphics dependencies
         if: runner.environment == 'github-hosted'
         run: |
@@ -155,22 +155,34 @@ jobs:
           grep -Eq 'deviceType[[:space:]]*=[[:space:]]*PHYSICAL_DEVICE_TYPE_CPU' <<< "$summary"
       - name: linker
         run: mold --version
+      # Isolate the slowest single integration binary so it compiles only mfd
+      # and starts right away instead of sitting at the tail of a workspace shard.
+      - name: test (db_query_not_in_null)
+        if: matrix.shard == 'db_query_not_in_null'
+        env:
+          RUSTC_WRAPPER: ${{ runner.environment == 'self-hosted' && '/opt/ferrule-runner-tools/sccache' || '' }}
+        run: >-
+          cargo nextest run --profile ci --locked
+          -p mfd --test db_query_not_in_null
+          --test-threads "$RUST_TEST_THREADS"
       # This subset builds no generated consumers, so it need not keep the
       # repository profile's single build lane.
       - name: test
+        if: matrix.shard != 'db_query_not_in_null'
         env:
           RUSTC_WRAPPER: ${{ runner.environment == 'self-hosted' && '/opt/ferrule-runner-tools/sccache' || '' }}
         run: >-
           xvfb-run -a env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET LIBGL_ALWAYS_SOFTWARE=1
           cargo nextest run --profile ci --workspace --locked
-          --partition hash:${{ matrix.shard }}/3
+          --partition hash:${{ matrix.shard }}
           --test-threads "$RUST_TEST_THREADS"
           --exclude codegen
           --exclude codegen-runtime
           --exclude codegen-rust
           --exclude codegen-csharp
+          -E 'not binary_id(=mfd::db_query_not_in_null)'
       - name: doctests
-        if: matrix.shard == 1
+        if: matrix.shard == '1/3'
         run: >-
           cargo test --doc --workspace --locked
           --exclude codegen
