@@ -9,7 +9,9 @@ use super::{
 };
 use crate::MfdError;
 
+mod multi_endpoint;
 mod transport_diagnostic;
+pub(super) use multi_endpoint::{Candidate, MultiEndpointPlan};
 pub use transport_diagnostic::FilenameTransportDiagnostic;
 
 /// Import the bounded, explicit one-EDI-document to one-JSON-document route.
@@ -657,12 +659,15 @@ impl Endpoints {
             }
             if documents[0].attributes().any(|attribute| {
                 attribute.namespace().is_some()
-                    || !matches!(attribute.name(), "name" | "ns" | "expanded")
+                    || !(matches!(attribute.name(), "name" | "ns" | "expanded")
+                        || (!is_edi
+                            && attribute.name() == "casttotargettypemode"
+                            && attribute.value() == "cast-in-subtree"))
             }) {
                 return Err(unsupported("unsupported document wrapper metadata"));
             }
             if !is_edi
-                && documents[0].descendants().any(|node| {
+                && documents[0].descendants().skip(1).any(|node| {
                     node.attributes()
                         .any(|attribute| attribute.name() == "casttotargettypemode")
                 })
@@ -759,9 +764,31 @@ pub(super) fn warn_with_admitted_outputs(
     admitted_outputs: &BTreeSet<u32>,
     warnings: &mut Vec<String>,
 ) {
+    warn_with_admitted_ports(
+        component,
+        feeds,
+        format,
+        admitted_outputs,
+        &BTreeSet::new(),
+        false,
+        warnings,
+    );
+}
+
+pub(super) fn warn_with_admitted_ports(
+    component: roxmltree::Node<'_, '_>,
+    feeds: &BTreeMap<u32, u32>,
+    format: &str,
+    admitted_inputs: &BTreeSet<u32>,
+    admitted_outputs: &BTreeSet<u32>,
+    check_unconnected_dynamic: bool,
+    warnings: &mut Vec<String>,
+) {
     let name = component.attribute("name").unwrap_or_default();
     let outputs = feeds.values().copied().collect::<BTreeSet<_>>();
     let mut connected = BTreeSet::new();
+    let mut malformed = BTreeSet::new();
+    let mut any_connected_input = false;
     for data in component
         .children()
         .filter(|node| node.has_tag_name("data"))
@@ -771,23 +798,45 @@ pub(super) fn warn_with_admitted_outputs(
                 node.has_tag_name("entry") && node.attribute("name") == Some("FileInstance")
             }) {
                 for (attribute, direction) in [("inpkey", "input"), ("outkey", "output")] {
-                    if let Some(key) = parse_u32(wrapper.attribute(attribute))
-                        && (if direction == "input" {
-                            feeds.contains_key(&key)
-                        } else {
-                            outputs.contains(&key)
-                        })
-                        && (direction != "input" || !admitted_outputs.contains(&key))
-                    {
+                    let Some(raw) = wrapper.attribute(attribute) else {
+                        continue;
+                    };
+                    let Some(key) = parse_u32(Some(raw)) else {
+                        malformed.insert((direction, raw));
+                        continue;
+                    };
+                    if direction == "input" {
+                        if feeds.contains_key(&key) {
+                            any_connected_input = true;
+                            if !admitted_inputs.contains(&key) {
+                                connected.insert((direction, key));
+                            }
+                        }
+                    } else if outputs.contains(&key) && !admitted_outputs.contains(&key) {
                         connected.insert((direction, key));
                     }
                 }
             }
         }
     }
+    for (direction, raw) in malformed {
+        warnings.push(format!(
+            "{format} component `{name}` has malformed FileInstance {direction} port `{raw}`; filename-driven documents are unsupported"
+        ));
+    }
     for (direction, key) in connected {
         warnings.push(format!(
             "{format} component `{name}` has connected FileInstance {direction} port `{key}`; filename-driven documents are unsupported"
+        ));
+    }
+    if check_unconnected_dynamic
+        && !any_connected_input
+        && component.children().any(|node| {
+            node.has_tag_name("properties") && node.attribute("DynamicFilenames") == Some("1")
+        })
+    {
+        warnings.push(format!(
+            "{format} component `{name}` declares DynamicFilenames=\"1\" without a connected FileInstance input port; filename-driven documents are unsupported"
         ));
     }
 }

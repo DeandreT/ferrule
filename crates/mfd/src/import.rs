@@ -529,6 +529,9 @@ fn import_resolved_attempt(
     let mut fallback_xml_target_inputs = BTreeSet::new();
     let mut virtual_edi_parser_error_outputs = BTreeSet::new();
     let mut authoritative_edi_target_inputs = BTreeSet::new();
+    let multi_endpoint_file_instances =
+        matches!(selection, StageSelection::Ordinary) && !retain_primary_filename;
+    let mut file_instance_candidates = Vec::new();
     let source_node_functions = source_node_function::read(&mapping_el, &mut warnings);
 
     if let Some(children) = structure
@@ -698,17 +701,29 @@ fn import_resolved_attempt(
                                 ) {
                                     Ok(Some(parser)) => json_parsers.push(parser),
                                     Ok(None) => {
+                                        let schema_index = schema_components.len();
                                         if !sc.is_variable {
-                                            document_paths::warn_with_admitted_outputs(
-                                                component,
-                                                &edges.feeds,
-                                                "JSON",
-                                                &filename_endpoints
-                                                    .as_ref()
-                                                    .map(|endpoints| endpoints.inputs())
-                                                    .unwrap_or_default(),
-                                                &mut warnings,
-                                            );
+                                            if multi_endpoint_file_instances {
+                                                file_instance_candidates.push(
+                                                    document_paths::Candidate {
+                                                        schema_index,
+                                                        component,
+                                                        is_edi: false,
+                                                        unconsumed_edi_selection: None,
+                                                    },
+                                                );
+                                            } else {
+                                                document_paths::warn_with_admitted_outputs(
+                                                    component,
+                                                    &edges.feeds,
+                                                    "JSON",
+                                                    &filename_endpoints
+                                                        .as_ref()
+                                                        .map(|endpoints| endpoints.inputs())
+                                                        .unwrap_or_default(),
+                                                    &mut warnings,
+                                                );
+                                            }
                                         }
                                         schema_components.push(sc);
                                     }
@@ -765,17 +780,27 @@ fn import_resolved_attempt(
                         ) {
                             Some(read) => {
                                 let sc = read.component;
+                                let schema_index = schema_components.len();
                                 if !sc.is_variable {
-                                    document_paths::warn_with_admitted_outputs(
-                                        component,
-                                        &edges.feeds,
-                                        "EDI",
-                                        &filename_endpoints
-                                            .as_ref()
-                                            .map(|endpoints| endpoints.inputs())
-                                            .unwrap_or_default(),
-                                        &mut warnings,
-                                    );
+                                    if multi_endpoint_file_instances {
+                                        file_instance_candidates.push(document_paths::Candidate {
+                                            schema_index,
+                                            component,
+                                            is_edi: true,
+                                            unconsumed_edi_selection: read.unconsumed_edi_selection,
+                                        });
+                                    } else {
+                                        document_paths::warn_with_admitted_outputs(
+                                            component,
+                                            &edges.feeds,
+                                            "EDI",
+                                            &filename_endpoints
+                                                .as_ref()
+                                                .map(|endpoints| endpoints.inputs())
+                                                .unwrap_or_default(),
+                                            &mut warnings,
+                                        );
+                                    }
                                     if sc.is_source {
                                         virtual_edi_parser_error_outputs
                                             .extend(read.virtual_parser_error_leaf_outputs);
@@ -1496,6 +1521,24 @@ fn import_resolved_attempt(
         .flatten()
         .filter_map(|key| key.parse::<u32>().ok())
         .collect();
+    let mut multi_endpoint_plan = if multi_endpoint_file_instances {
+        document_paths::MultiEndpointPlan::prepare(
+            structure,
+            &file_instance_candidates,
+            &schema_components,
+            &sources,
+            &connected_targets,
+            &fn_components,
+            &udf_calls,
+            edge_from,
+            edges.complete,
+            !edges.conflicts.is_empty(),
+        )
+    } else {
+        document_paths::MultiEndpointPlan::empty(sources.len(), connected_targets.len())
+    };
+    let rewritten_edge_from = multi_endpoint_plan.rewritten_feeds(edge_from);
+    let builder_edge_from = rewritten_edge_from.as_ref().unwrap_or(edge_from);
     let mut builder = GraphBuilder {
         graph: Graph::default(),
         native_decimal_input_names: BTreeMap::new(),
@@ -1531,7 +1574,7 @@ fn import_resolved_attempt(
         warned_unscoped_queries: BTreeSet::new(),
         xml_type_conditions,
         xml_condition_ports,
-        edge_from,
+        edge_from: builder_edge_from,
         csv_occurrence_raw_authority,
         sources: &sources,
         source_names: &source_names,
@@ -1573,12 +1616,17 @@ fn import_resolved_attempt(
     #[cfg(test)]
     udf::certificate::probe_speculative_builder(&builder);
 
+    multi_endpoint_plan.lower_source_filenames(&mut builder);
+
     // Dynamic document inputs must establish their driver frames before any
     // target expression is materialized. A filename expression can also feed
     // an ordinary target binding, and SourceField nodes created there need the
     // same framed suffix as the loader path expression.
     let mut dynamic_source_inputs: Vec<Option<(u32, SourcePath)>> = vec![None; sources.len()];
     for (index, extra) in sources.iter().enumerate().skip(1) {
+        if multi_endpoint_plan.handles_extra_source(index) {
+            continue;
+        }
         if matches!(selection, StageSelection::OutOf { earlier_source_key: Some(key), .. } if extra.input_keys.contains(&key))
         {
             // These inputs computed the earlier stage result; they are not
@@ -1686,40 +1734,20 @@ fn import_resolved_attempt(
         });
     }
 
-    let mut extra_sources = Vec::new();
-    for (index, extra) in sources.iter().enumerate().skip(1) {
-        let dynamic_path = dynamic_source_inputs[index]
-            .as_ref()
-            .and_then(|(feed, driver)| {
-                builder.binding_node(*feed, &[]).map(|node| {
-                    mapping::DynamicSourcePath::legacy(node, builder.context_path(driver))
-                })
-            });
-        if dynamic_path.is_none() && extra.input_instance.is_none() {
-            builder.warnings.push(format!(
-                "extra source `{}` has no input instance path; the imported project needs one \
-                 before it can run",
-                source_names[index]
-            ));
-        }
-        extra_sources.push(NamedSource {
-            name: source_names[index].clone(),
-            path: extra
-                .input_instance
-                .as_deref()
-                .map(|stored| {
-                    if dynamic_path.is_none() {
-                        resources.static_input(stored)
-                    } else {
-                        stored.to_string()
-                    }
-                })
-                .unwrap_or_default(),
-            schema: extra.schema.clone(),
-            options: extra.options.clone(),
-            dynamic_path,
-        });
-    }
+    multi_endpoint_plan.lower_target_filenames(
+        root.produces_documents(),
+        &mut extra_targets,
+        &mut builder,
+    );
+
+    let extra_sources = build_extra_sources(
+        &sources,
+        &source_names,
+        &dynamic_source_inputs,
+        &mut multi_endpoint_plan,
+        &mut builder,
+        resources,
+    );
 
     for (input, path) in &primary.ports {
         if !matches!(
@@ -1735,21 +1763,27 @@ fn import_resolved_attempt(
             ));
         }
     }
-    let source_path = primary
-        .input_instance
-        .clone()
-        .or_else(|| {
-            if matches!(
-                selection,
-                StageSelection::OutOf { .. } | StageSelection::Between { .. }
-            ) {
-                None
-            } else {
-                builder.static_component_input_path(primary)
-            }
-        })
-        .map(|stored| resources.static_input(&stored));
-    let target_path = if root.produces_documents() {
+    let primary_source_endpoint_filename = multi_endpoint_plan.source_filename(0);
+    let primary_target_endpoint_filename = multi_endpoint_plan.target_filename(0);
+    let source_path = if primary_source_endpoint_filename.is_some() {
+        None
+    } else {
+        primary
+            .input_instance
+            .clone()
+            .or_else(|| {
+                if matches!(
+                    selection,
+                    StageSelection::OutOf { .. } | StageSelection::Between { .. }
+                ) {
+                    None
+                } else {
+                    builder.static_component_input_path(primary)
+                }
+            })
+            .map(|stored| resources.static_input(&stored))
+    };
+    let target_path = if root.produces_documents() || primary_target_endpoint_filename.is_some() {
         None
     } else if matches!(
         selection,
@@ -1826,8 +1860,16 @@ fn import_resolved_attempt(
             &mut warnings,
         );
     }
+    if multi_endpoint_file_instances {
+        multi_endpoint_plan.warn_unadmitted_ports(
+            &file_instance_candidates,
+            edge_from,
+            &mut warnings,
+        );
+    }
     warnings.extend(builder.warnings);
     let mut source_options = primary.options.clone();
+    source_options.endpoint_filename = primary_source_endpoint_filename;
     source_options.mfd_decimal_input_names =
         std::mem::take(&mut builder.native_decimal_input_names);
     source_options.mfd_optional_parser_input_names =
@@ -1843,7 +1885,10 @@ fn import_resolved_attempt(
         source_path,
         target_path,
         source_options,
-        target_options: target_format_options(target, edge_from),
+        target_options: with_endpoint_filename(
+            target_format_options(target, edge_from),
+            primary_target_endpoint_filename,
+        ),
         extra_sources,
         extra_targets,
         failure_rules,
@@ -1998,6 +2043,71 @@ fn import_resolved_attempt(
         },
         source_components,
     }))
+}
+
+#[inline(never)]
+fn build_extra_sources(
+    sources: &[&SchemaComponent],
+    source_names: &[String],
+    dynamic_source_inputs: &[Option<(u32, SourcePath)>],
+    multi_endpoint_plan: &mut document_paths::MultiEndpointPlan,
+    builder: &mut GraphBuilder<'_>,
+    resources: &ResourceResolver,
+) -> Vec<NamedSource> {
+    let mut extra_sources = Vec::new();
+    for (index, extra) in sources.iter().enumerate().skip(1) {
+        let endpoint_filename = multi_endpoint_plan.source_filename(index);
+        let dynamic_path = dynamic_source_inputs[index]
+            .as_ref()
+            .and_then(|(feed, driver)| {
+                builder.binding_node(*feed, &[]).map(|node| {
+                    mapping::DynamicSourcePath::legacy(node, builder.context_path(driver))
+                })
+            });
+        if dynamic_path.is_some() {
+            multi_endpoint_plan.mark_dynamic_extra_source_admitted(index);
+        }
+        if dynamic_path.is_none() && endpoint_filename.is_none() && extra.input_instance.is_none() {
+            builder.warnings.push(format!(
+                "extra source `{}` has no input instance path; the imported project needs one \
+                 before it can run",
+                source_names[index]
+            ));
+        }
+        let mut options = extra.options.clone();
+        options.endpoint_filename = endpoint_filename;
+        extra_sources.push(NamedSource {
+            name: source_names[index].clone(),
+            path: if endpoint_filename.is_some() {
+                String::new()
+            } else {
+                extra
+                    .input_instance
+                    .as_deref()
+                    .map(|stored| {
+                        if dynamic_path.is_none() {
+                            resources.static_input(stored)
+                        } else {
+                            stored.to_string()
+                        }
+                    })
+                    .unwrap_or_default()
+            },
+            schema: extra.schema.clone(),
+            options,
+            dynamic_path,
+        });
+    }
+    extra_sources
+}
+
+#[inline(never)]
+fn with_endpoint_filename(
+    mut options: mapping::FormatOptions,
+    endpoint_filename: Option<mapping::NodeId>,
+) -> mapping::FormatOptions {
+    options.endpoint_filename = endpoint_filename;
+    options
 }
 
 /// A component's format options in its target role, including the output

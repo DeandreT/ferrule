@@ -81,7 +81,7 @@ pub use identity::{Identity, MAPPING_CLASS_SUFFIX, MAX_IDENTITY_BYTES, Options};
 pub use json5_output::Json5EmitError;
 pub use primary_csv::{PrimaryCsvEmitError, emit_with_primary_csv_acquisition};
 pub use primary_csv_document::emit_with_primary_csv_documents;
-pub use primary_filename::emit_with_primary_filename;
+pub use primary_filename::{emit_with_endpoint_filenames, emit_with_primary_filename};
 pub use primary_mapped_csv_document::{
     PrimaryMappedCsvDocumentEmitError, emit_with_primary_mapped_csv_documents,
 };

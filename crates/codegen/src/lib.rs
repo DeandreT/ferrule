@@ -68,8 +68,8 @@ pub use csv_x12_boundary::{
 };
 pub use diagnostic::{Diagnostic, LowerError, ScopeFeature, UnsupportedNodeKind};
 pub use document_program::{
-    DocumentLowerError, DocumentProgram, FixedWidthDocumentPolicy, PrimaryFilenamePlan,
-    lower_document,
+    DocumentLowerError, DocumentProgram, EndpointFilenamesProgram, FixedWidthDocumentPolicy,
+    PrimaryFilenamePlan, lower_document, lower_with_endpoint_filenames,
 };
 pub use embedded_schema::{
     EmbeddedSchemaError, MAX_EMBEDDED_JSON_SCHEMA_BYTES, MAX_EMBEDDED_XML_SCHEMA_BYTES,

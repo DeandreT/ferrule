@@ -93,7 +93,9 @@ pub use primary_document::{
     PrimaryDocumentRunError, admit_primary_document_source_contract, run_primary_document,
 };
 pub use primary_filename::{
-    PrimaryFilenameEvaluationError, evaluate_output_filename, evaluate_primary_filename,
+    EndpointFilenames, PrimaryFilenameEvaluationError, evaluate_output_filename,
+    evaluate_primary_filename, evaluate_source_endpoint_filenames,
+    evaluate_target_endpoint_filenames,
 };
 pub use trace::{
     TraceEvent, TraceFilterPhase, TraceGrouping, TraceIteration, TraceOutputKind,

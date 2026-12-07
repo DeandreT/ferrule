@@ -36,6 +36,7 @@ pub(crate) fn lower_primary_xml_documents(project: &Project) -> Result<Program, 
         OwnedJoinLowering::Closed,
         Some(request),
         None,
+        &[],
     )
 }
 
@@ -76,7 +77,21 @@ fn lower_with_policy(
     validator: impl Fn(&Program) -> Result<(), ProgramValidationError>,
     owned_joins: OwnedJoinLowering,
 ) -> Result<Program, LowerError> {
-    lower_with_xml_request(project, validator, owned_joins, None, None)
+    lower_with_xml_request(project, validator, owned_joins, None, None, &[])
+}
+
+pub(crate) fn lower_with_extra_roots(
+    project: &Project,
+    extra_roots: &[NodeId],
+) -> Result<Program, LowerError> {
+    lower_with_xml_request(
+        project,
+        validate_program,
+        OwnedJoinLowering::Closed,
+        None,
+        None,
+        extra_roots,
+    )
 }
 
 pub(crate) fn lower_primary_json_documents(
@@ -88,6 +103,7 @@ pub(crate) fn lower_primary_json_documents(
         OwnedJoinLowering::Closed,
         None,
         Some(document),
+        &[],
     )
 }
 
@@ -97,6 +113,7 @@ fn lower_with_xml_request(
     owned_joins: OwnedJoinLowering,
     xml_request: Option<XmlRequest>,
     document: Option<&mapping::DocumentProject>,
+    extra_roots: &[NodeId],
 ) -> Result<Program, LowerError> {
     let validation = document.map_or_else(
         || validate::validate(project),
@@ -137,7 +154,7 @@ fn lower_with_xml_request(
         None => XmlRequest::classify(project)?,
     };
     let mut diagnostics = Vec::new();
-    let mut roots = Vec::new();
+    let mut roots = extra_roots.to_vec();
     let extra_sources = project
         .extra_sources
         .iter()

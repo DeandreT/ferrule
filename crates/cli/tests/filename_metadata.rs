@@ -214,14 +214,29 @@ fn isolated_and_composed_transport_metadata_preserve_the_complete_plan_and_outpu
         );
         assert_eq!(std::fs::read_to_string(fixture.0.join("design.mfd"))?, text);
         assert!(!fixture.0.join("unused-target.json").exists());
+        let ordinary = mfd::import_with_profile(
+            &fixture.0.join("design.mfd"),
+            &mfd::ImportOptions::default(),
+            mfd::ImportProfile::Executable,
+        )?;
         assert!(
-            mfd::import_with_profile(
-                &fixture.0.join("design.mfd"),
-                &mfd::ImportOptions::default(),
-                mfd::ImportProfile::Executable
-            )
-            .is_err()
+            ordinary
+                .imported
+                .project
+                .source_options
+                .endpoint_filename
+                .is_some()
         );
+        assert!(
+            ordinary
+                .imported
+                .project
+                .target_options
+                .endpoint_filename
+                .is_some()
+        );
+        assert!(ordinary.imported.project.source_path.is_none());
+        assert!(ordinary.imported.project.target_path.is_none());
     }
     for source in [
         "<sources/>",
@@ -696,24 +711,54 @@ fn reader_and_cast_metadata_without_a_preserved_policy_still_refuse() -> Result 
     ] {
         fixture.refuse(&with_text_children(&original, children), reason)?;
     }
-    // Ordinary import keeps compiling the configuration's own message.
-    let ordinary = |text: &str| -> Result<(String, Vec<String>)> {
+    // Ordinary import keeps compiling the configuration's own message, while
+    // refusing connected FileInstance endpoints with unconsumed message selections.
+    let ordinary = |text: &str| -> Result<mfd::Imported> {
         std::fs::write(fixture.0.join("design.mfd"), text)?;
-        let imported = mfd::import(&fixture.0.join("design.mfd"))?;
-        Ok((
-            mapping::project_file::encode_pretty(&imported.project)?,
-            imported.warnings,
-        ))
+        Ok(mfd::import(&fixture.0.join("design.mfd"))?)
     };
+    let ordinary_other = ordinary(&with_text_children(
+        &original,
+        "<messages><message type=\"OTHER\"/></messages>",
+    ))?;
+    let ordinary_matching = ordinary(&with_text_children(
+        &original,
+        "<messages><message type=\"OBSERVATION\"/></messages>",
+    ))?;
     assert_eq!(
-        ordinary(&with_text_children(
-            &original,
-            "<messages><message type=\"OTHER\"/></messages>"
-        ))?,
-        ordinary(&with_text_children(
-            &original,
-            "<messages><message type=\"OBSERVATION\"/></messages>"
-        ))?,
+        ordinary_other.project.source,
+        ordinary_matching.project.source
+    );
+    assert_eq!(
+        ordinary_other.project.target,
+        ordinary_matching.project.target
+    );
+    assert!(
+        ordinary_other
+            .project
+            .source_options
+            .endpoint_filename
+            .is_none()
+    );
+    assert!(
+        ordinary_other
+            .warnings
+            .iter()
+            .any(|w| { w.contains("has connected FileInstance input port `110`") }),
+        "{:?}",
+        ordinary_other.warnings
+    );
+    assert!(
+        ordinary_matching.warnings.is_empty(),
+        "{:?}",
+        ordinary_matching.warnings
+    );
+    assert!(
+        ordinary_matching
+            .project
+            .source_options
+            .endpoint_filename
+            .is_some()
     );
     fixture.refuse(
         &with_text_children(
@@ -722,12 +767,25 @@ fn reader_and_cast_metadata_without_a_preserved_policy_still_refuse() -> Result 
         ),
         Some("EDI message selection requires an EDI configuration"),
     )?;
-    for mode in [
-        "cast-in-subtree",
-        "suppress-cast-in-subtree",
-        "cast-node",
-        "unknown",
-    ] {
+    // JSON document wrapper `cast-in-subtree` matches Ferrule's existing JSON
+    // target scalar coercion; non-default modes, EDI wrappers, and descendant
+    // cast attributes continue to refuse.
+    let cast_in_subtree_doc = fixture.import(&original.replace(
+        "inpkey=\"120\"><entry name=\"document\">",
+        "inpkey=\"120\"><entry name=\"document\" casttotargettypemode=\"cast-in-subtree\">",
+    ))?;
+    assert_eq!(
+        run_interpreter(&fixture, &cast_in_subtree_doc)?,
+        JSON.as_bytes()
+    );
+    fixture.refuse(
+        &original.replace(
+            "inpkey=\"110\"><entry name=\"document\">",
+            "inpkey=\"110\"><entry name=\"document\" casttotargettypemode=\"cast-in-subtree\">",
+        ),
+        Some("unsupported document wrapper metadata"),
+    )?;
+    for mode in ["suppress-cast-in-subtree", "cast-node", "unknown"] {
         fixture.refuse(
             &original.replace(
                 "inpkey=\"120\"><entry name=\"document\">",
@@ -737,6 +795,13 @@ fn reader_and_cast_metadata_without_a_preserved_policy_still_refuse() -> Result 
             ),
             Some("unsupported document wrapper metadata"),
         )?;
+    }
+    for mode in [
+        "cast-in-subtree",
+        "suppress-cast-in-subtree",
+        "cast-node",
+        "unknown",
+    ] {
         for entry in ["root", "reading", "count"] {
             fixture.refuse(
                 &original.replace(

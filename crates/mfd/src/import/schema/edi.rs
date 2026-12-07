@@ -15,6 +15,7 @@ pub(in crate::import) struct EdiComponentRead {
     pub(in crate::import) component: SchemaComponent,
     pub(in crate::import) virtual_parser_error_leaf_outputs: BTreeSet<u32>,
     pub(in crate::import) authoritative_schema: bool,
+    pub(in crate::import) unconsumed_edi_selection: Option<String>,
 }
 
 #[path = "edi/config_source.rs"]
@@ -277,6 +278,7 @@ pub(super) fn read_with_provenance(
                                 Vec::new(),
                                 Vec::new(),
                                 Vec::new(),
+                                None,
                             )
                         })
                         .map_err(|error| error.to_string()),
@@ -296,6 +298,7 @@ pub(super) fn read_with_provenance(
                             Vec::new(),
                             Vec::new(),
                             Vec::new(),
+                            None,
                         )
                     })
                     .map_err(|error| error.to_string()),
@@ -335,6 +338,7 @@ pub(super) fn read_with_provenance(
                             compiled.implied_decimals,
                             compiled.lexical_formats,
                             compiled.value_constraints,
+                            compiled.unconsumed_selection,
                         )
                     })
                     .map_err(|error| error.to_string()),
@@ -386,6 +390,7 @@ pub(super) fn read_with_provenance(
         edi_implied_decimals,
         edi_lexical_formats,
         edi_value_constraints,
+        unconsumed_edi_selection,
     ) = compiled.unwrap_or((
         fallback_schema,
         embedded_idoc,
@@ -394,6 +399,7 @@ pub(super) fn read_with_provenance(
         embedded_implied_decimals,
         embedded_lexical_formats,
         embedded_value_constraints,
+        None,
     ));
     let mut occurrence_authoritative = has_compiled_schema && !is_variable && kind == "EDIX12";
     if is_variable {
@@ -567,6 +573,7 @@ pub(super) fn read_with_provenance(
         },
         virtual_parser_error_leaf_outputs,
         authoritative_schema: has_compiled_schema || has_embedded_schema,
+        unconsumed_edi_selection,
     })
 }
 

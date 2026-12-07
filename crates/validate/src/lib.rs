@@ -370,6 +370,14 @@ fn validate_in_document_context(
         &project.source,
         &mut issues,
     );
+    validate_endpoint_filename(
+        project,
+        "source format options",
+        project.source_options.endpoint_filename,
+        true,
+        false,
+        &mut issues,
+    );
     validate_swift_options(
         "source format options",
         &project.source_options,
@@ -455,6 +463,14 @@ fn validate_in_document_context(
         "target format options",
         &project.target_options,
         false,
+        &mut issues,
+    );
+    validate_endpoint_filename(
+        project,
+        "target format options",
+        project.target_options.endpoint_filename,
+        false,
+        project.root.produces_documents(),
         &mut issues,
     );
     own_issues(
@@ -572,6 +588,14 @@ fn validate_in_document_context(
                 "a dynamic target path cannot be combined with a stored target path",
             ));
         }
+        validate_endpoint_filename(
+            project,
+            &format!("extra target `{name}` format options"),
+            target.options.endpoint_filename,
+            false,
+            target.root.produces_documents(),
+            &mut issues,
+        );
         own_issues(&mut issues[start..], ValidationOwner::Endpoint(endpoint));
     }
     let mut source_names = BTreeSet::new();
@@ -698,6 +722,14 @@ fn validate_in_document_context(
             }
             dynamic_loading::validate_driver(project, source, dynamic, &location, &mut issues);
         }
+        validate_endpoint_filename(
+            project,
+            &format!("{location} format options"),
+            source.options.endpoint_filename,
+            true,
+            source.dynamic_path.is_some(),
+            &mut issues,
+        );
         own_issues(&mut issues[start..], ValidationOwner::Endpoint(endpoint));
     }
     dynamic_loading::validate_references(project, &mut issues);
@@ -741,6 +773,134 @@ fn validate_in_document_context(
         );
     }
     issues
+}
+
+fn validate_endpoint_filename(
+    project: &Project,
+    location: &str,
+    node: Option<mapping::NodeId>,
+    is_source: bool,
+    conflicts_with_dynamic: bool,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    let Some(node_id) = node else {
+        return;
+    };
+    if conflicts_with_dynamic {
+        issues.push(ValidationIssue::new(
+            location,
+            if is_source {
+                "endpoint filename cannot be combined with a dynamic source path"
+            } else {
+                "endpoint filename cannot be combined with dynamic document output"
+            },
+        ));
+    }
+    let Some(root) = project.graph.nodes.get(&node_id) else {
+        issues.push(ValidationIssue::new(
+            location,
+            format!("endpoint filename expression references missing node {node_id}"),
+        ));
+        return;
+    };
+    if let mapping::Node::Const { value } = root {
+        match value {
+            ir::Value::String(text) => {
+                if let Err(error) = mapping::DocumentProject::validate_endpoint_text(node_id, text)
+                {
+                    issues.push(ValidationIssue::new(location, error.to_string()));
+                }
+            }
+            _ => {
+                issues.push(ValidationIssue::new(
+                    location,
+                    format!("endpoint filename node {node_id} must be a string"),
+                ));
+            }
+        }
+    }
+    if is_source && !is_source_independent_expression(project, node_id) {
+        issues.push(ValidationIssue::new(
+            location,
+            format!(
+                "source endpoint filename node {node_id} cannot depend on source document data"
+            ),
+        ));
+    }
+}
+
+fn is_source_independent_expression(project: &Project, root: mapping::NodeId) -> bool {
+    let mut visited = BTreeSet::new();
+    let mut visited_functions = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let Some(node) = project.graph.nodes.get(&id) else {
+            return false;
+        };
+        if let mapping::Node::UserFunctionCall { function, .. } = node
+            && !is_source_independent_user_function(project, *function, &mut visited_functions)
+        {
+            return false;
+        }
+        let allowed = matches!(
+            node,
+            mapping::Node::Const { .. }
+                | mapping::Node::RuntimeParameter { .. }
+                | mapping::Node::RuntimeParameterDefault { .. }
+                | mapping::Node::RuntimeValue { .. }
+                | mapping::Node::If { .. }
+                | mapping::Node::Call { .. }
+                | mapping::Node::ValueMap { .. }
+                | mapping::Node::UserFunctionCall { .. }
+        );
+        if !allowed {
+            return false;
+        }
+        pending.extend(node.dependencies());
+    }
+    true
+}
+
+fn is_source_independent_user_function(
+    project: &Project,
+    id: mapping::FunctionId,
+    visited: &mut BTreeSet<mapping::FunctionId>,
+) -> bool {
+    if !visited.insert(id) {
+        return true;
+    }
+    let Some(function) = project.user_functions.get(&id) else {
+        return false;
+    };
+    for node in function.body.nodes.values() {
+        if let mapping::Node::UserFunctionCall {
+            function: callee, ..
+        } = node
+            && !is_source_independent_user_function(project, *callee, visited)
+        {
+            return false;
+        }
+        let allowed = matches!(
+            node,
+            mapping::Node::Const { .. }
+                | mapping::Node::FunctionParameter { .. }
+                | mapping::Node::RuntimeParameter { .. }
+                | mapping::Node::RuntimeParameterDefault { .. }
+                | mapping::Node::RuntimeValue { .. }
+                | mapping::Node::If { .. }
+                | mapping::Node::Raise { .. }
+                | mapping::Node::Call { .. }
+                | mapping::Node::ValueMap { .. }
+                | mapping::Node::UserFunctionCall { .. }
+        );
+        if !allowed {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
