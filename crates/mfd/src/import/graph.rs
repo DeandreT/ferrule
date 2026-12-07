@@ -23,6 +23,8 @@ pub(super) struct GraphBuilder<'a> {
     pub(super) refused_filter_projections: BTreeSet<(u32, Vec<String>)>,
     /// Controlled structural feeds already enforced by a successfully built scope.
     pub(super) scope_projection_feeds: BTreeSet<(u32, Vec<String>, Vec<String>)>,
+    /// Unfiltered descendant counts whose filtered ancestor variable drives every consuming scope.
+    pub(super) enclosing_scope_variable_counts: BTreeSet<usize>,
     pub(super) sequence_items: BTreeMap<usize, NodeId>,
     pub(super) sequence_scope_components: BTreeSet<usize>,
     pub(super) sequence_predicate_components: BTreeSet<usize>,

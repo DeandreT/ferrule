@@ -7,6 +7,9 @@ use mapping::{
     ScopeSequence,
 };
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/enclosing-frame-clones")
@@ -121,14 +124,14 @@ fn target_schema(design: &str) -> SchemaNode {
         ],
     )
     .repeating();
-    SchemaNode::group(
+    no_namespace::from_plain_xsd(&SchemaNode::group(
         "Result",
         if design == "nested" {
             vec![SchemaNode::group("Section", vec![batch]).repeating()]
         } else {
             vec![batch]
         },
-    )
+    ))
 }
 
 /// Import derives each XML target's output schema-location hint from its schema.

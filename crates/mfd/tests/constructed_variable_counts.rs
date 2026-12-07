@@ -122,6 +122,27 @@ fn refuses_unresolved(design: &str, label: &str) {
     refuses_with(design, label, false);
 }
 
+fn refuses_physical_filtered_count(design: &str, label: &str) {
+    let (package, path) = Package::new(design);
+    let options = mfd::ImportOptions::default().with_package_root(&package.0);
+    assert!(
+        matches!(
+            mfd::import_with_options(&path, &options),
+            Err(mfd::MfdError::UnsupportedImport(ref reason))
+                if reason.starts_with("physical filtered count:")
+        ),
+        "{label}"
+    );
+    assert!(
+        matches!(
+            mfd::import_with_profile(&path, &options, mfd::ImportProfile::Executable),
+            Err(mfd::MfdError::UnsupportedImport(ref reason))
+                if reason.starts_with("physical filtered count:")
+        ),
+        "{label}"
+    );
+}
+
 fn refuses_with(design: &str, label: &str, feed_warning: bool) {
     let (package, path) = Package::new(design);
     let imported = import(&path);
@@ -347,9 +368,7 @@ fn counts_refuse_controlled_ambiguous_and_retyped_sequences() {
             ("filtered forward", with_vertices(&with_components(&unfed, filter), &[(10, 300), (303, 301), (302, 200)])),
             ("sorted forward", with_vertices(&with_components(&unfed, sort), &[(10, 310), (12, 311), (312, 200)])),
             ("windowed forward", with_vertices(&with_components(&unfed, window), &[(10, 320), (323, 321), (322, 200)])),
-            ("distinct forward", with_vertices(&with_components(&unfed, distinct), &[(10, 330), (331, 200)])),
             ("grouped forward", with_vertices(&with_components(&unfed, group), &[(10, 340), (11, 341), (342, 200)])),
-            ("filtered count", with_vertices(&with_components(&unconsumed, filter), &[(201, 300), (303, 301), (302, 61)])),
             ("generated sequence", with_vertices(&with_components(&unconsumed, tokenize), &[(354, 350), (355, 351), (352, 61)])),
             ("UDF sequence", with_vertices(&with_components(&unfed, udf_call), &[(10, 360), (361, 200)]).replace("</mapping>", &format!("{udf_definition}</mapping>"))),
             ("self-forwarding cycle", with_vertices(&unfed, &[(201, 200)])),
@@ -359,6 +378,22 @@ fn counts_refuse_controlled_ambiguous_and_retyped_sequences() {
         ] {
             assert_ne!(design, original, "{label}");
             refuses(&design, label);
+        }
+        for (label, design) in [
+            (
+                "distinct forward",
+                with_vertices(&with_components(&unfed, distinct), &[(10, 330), (331, 200)]),
+            ),
+            (
+                "filtered count",
+                with_vertices(
+                    &with_components(&unconsumed, filter),
+                    &[(201, 300), (303, 301), (302, 61)],
+                ),
+            ),
+        ] {
+            assert_ne!(design, original, "{label}");
+            refuses_physical_filtered_count(&design, label);
         }
     }
     // Two chained forwards that feed each other never reach a physical source.

@@ -320,7 +320,8 @@ pub(super) fn validate_scope(
         if let (Some(source), Some(target)) = (current_source, target)
             && matches!(source.kind, SchemaKind::Group { .. })
             && matches!(target.kind, SchemaKind::Group { .. })
-            && source.kind != target.kind
+            && source.without_unqualified_xml_namespace().kind
+                != target.without_unqualified_xml_namespace().kind
         {
             issues.push(ValidationIssue::new(
                 &location,

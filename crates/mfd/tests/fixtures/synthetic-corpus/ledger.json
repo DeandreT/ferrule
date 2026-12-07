@@ -61,17 +61,8 @@
   },
   "order-json-filename-to-945": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "connected FileInstance input port"
-      },
-      {
-        "kind": "import_warning",
-        "contains": "connected FileInstance input port"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   },
@@ -125,13 +116,8 @@
   },
   "x12-940-filename-to-order-json": {
     "import": "ok",
-    "executable": false,
-    "issues": [
-      {
-        "kind": "import_warning",
-        "contains": "connected FileInstance input port"
-      }
-    ],
+    "executable": true,
+    "issues": [],
     "rust": "ok",
     "csharp": "ok"
   },

@@ -8,6 +8,9 @@ use mapping::{
 
 use test_support::TempDir as Directory;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn project(optional_source: bool, optional_target: bool) -> Project {
     let schema = |name: &str, optional| {
         let mut value = SchemaNode::scalar("Value", ScalarType::String);
@@ -392,8 +395,8 @@ fn ordinary_xsd_optional_occurrence_emits_no_new_private_annotation_or_guard() {
     p.target_options.wsdl = None;
     p.target_path = Some("output.xml".into());
     let imported = publish_and_import(&p, &directory.path().join("mapping.mfd"));
-    assert_eq!(imported.source, p.source);
-    assert_eq!(imported.target, p.target);
+    assert_eq!(imported.source, no_namespace::from_plain_xsd(&p.source));
+    assert_eq!(imported.target, no_namespace::from_plain_xsd(&p.target));
     let text = std::fs::read_to_string(directory.path().join("mapping.mfd")).unwrap();
     assert!(!text.contains("ferrule-xml-optional"));
     assert!(

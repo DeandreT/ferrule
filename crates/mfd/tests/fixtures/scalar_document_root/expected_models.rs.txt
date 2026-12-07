@@ -14,13 +14,14 @@ pub fn scalar(case: &serde_json::Value) -> Value {
     }
 }
 pub fn xml_scalar(name: &str, ty: ScalarType) -> SchemaNode {
-    SchemaNode::scalar(name, ty)
+    SchemaNode::scalar(name, ty).xml_unqualified()
 }
 pub fn source_schema() -> SchemaNode {
     SchemaNode::group("Input", vec![
         xml_scalar("Text", ScalarType::String), xml_scalar("Flag", ScalarType::Bool),
         xml_scalar("Count", ScalarType::Int), xml_scalar("Measure", ScalarType::Float),
     ])
+    .xml_unqualified()
 }
 pub fn source_instance() -> Instance {
     Instance::Group(vec![

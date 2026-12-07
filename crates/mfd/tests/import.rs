@@ -1217,6 +1217,44 @@ fn aggregate_position_filter_and_scalar_designs_import_run_and_roundtrip() {
     assert!(reimported.warnings.is_empty(), "{:?}", reimported.warnings);
     let out_b = engine::run(&reimported.project, &source).unwrap();
     assert_eq!(target, out_b);
+
+    // Counting a child of the filtered scope variable outside the scope it
+    // drives must still refuse rather than drop the ancestor filter.
+    let root_leaked = out.with_file_name("orders-root-leak.mfd");
+    let leaked_xml = exported.replacen(
+        "<entry name=\"AllIds\" inpkey=\"",
+        "<entry name=\"AllIds\" inpkey=\"9990\"/><entry name=\"UnusedAllIds\" inpkey=\"",
+        1,
+    );
+    let count_out = roxmltree::Document::parse(&exported)
+        .unwrap()
+        .descendants()
+        .find(|n| n.has_tag_name("component") && n.attribute("name") == Some("count"))
+        .and_then(|c| {
+            c.descendants().find(|n| {
+                n.has_tag_name("datapoint") && n.parent().is_some_and(|p| p.has_tag_name("targets"))
+            })
+        })
+        .and_then(|dp| dp.attribute("key"))
+        .unwrap()
+        .to_string();
+    let leaked_xml = leaked_xml.replacen(
+        "</vertices>",
+        &format!(
+            "<vertex vertexkey=\"{count_out}\"><edges><edge vertexkey=\"9990\"/></edges></vertex></vertices>"
+        ),
+        1,
+    );
+    std::fs::write(&root_leaked, leaked_xml).unwrap();
+    let leaked = mfd::import(&root_leaked).unwrap();
+    assert!(
+        leaked
+            .warnings
+            .iter()
+            .any(|w| w.contains("filtered Count requires a proved owner and predicate")),
+        "{:?}",
+        leaked.warnings
+    );
 }
 
 #[test]

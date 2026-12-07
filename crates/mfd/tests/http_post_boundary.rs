@@ -5,6 +5,9 @@ use mapping::{ExternalPayloadFormat, ExternalSourceOrigin};
 
 use test_support::TempDir;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn write_fixture(dir: &Path) -> Result<PathBuf, std::io::Error> {
     std::fs::write(
         dir.join("source.xsd"),
@@ -251,7 +254,10 @@ fn legacy_copy_all_refines_an_unconstrained_json_preview() -> Result<(), Box<dyn
     let dir = TempDir::new("mfd_http_post")?;
     let imported = mfd::import(&write_legacy_copy_fixture(dir.path())?)?;
     assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
-    assert_eq!(imported.project.target, imported.project.source);
+    assert_eq!(
+        no_namespace::from_plain_xsd(&imported.project.target),
+        imported.project.source
+    );
     assert_eq!(
         imported.project.root.construction,
         mapping::ScopeConstruction::CopyCurrentSource

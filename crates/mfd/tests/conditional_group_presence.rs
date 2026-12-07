@@ -5,6 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/conditional-group-presence")
@@ -109,7 +112,7 @@ fn project(
     Project {
         execution_contract: None,
         source,
-        target,
+        target: no_namespace::from_plain_xsd(&target),
         source_path: Some("source.json".into()),
         target_path: Some("report.xml".into()),
         source_options: FormatOptions {

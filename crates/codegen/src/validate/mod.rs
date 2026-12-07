@@ -1195,7 +1195,9 @@ fn validate_scope(
                     },
                 );
             }
-            if scope_source.node().kind != target_node.kind {
+            if scope_source.node().without_unqualified_xml_namespace().kind
+                != target_node.without_unqualified_xml_namespace().kind
+            {
                 return Err(
                     ProgramValidationError::CopyConstructionRequiresMatchingGroups {
                         target_path: target_path.clone(),

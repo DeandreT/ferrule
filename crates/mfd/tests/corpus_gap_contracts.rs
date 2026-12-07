@@ -306,12 +306,19 @@ fn string_parser_with_unconnected_target_wrapper_executes() {
 fn string_parser_does_not_mask_connected_target_filename() {
     let baseline = parser_package(false);
     let baseline = mfd::import(&baseline.mapping()).unwrap();
+    assert!(baseline.project.target_options.endpoint_filename.is_none());
     let package = parser_package(true);
-    let imported = assert_refusal(
+    let imported = mfd::import_with_profile(
         &package.mapping(),
-        "JSON component `target` has connected FileInstance input port `90`; filename-driven documents are unsupported",
-    );
+        &mfd::ImportOptions::default(),
+        mfd::ImportProfile::Executable,
+    )
+    .unwrap()
+    .imported;
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     assert!(imported.project.extra_sources.is_empty());
+    assert!(imported.project.target_options.endpoint_filename.is_some());
+    assert!(engine::validate(&imported.project).is_empty());
     let parser_calls = |project: &mapping::Project| {
         project
             .graph
@@ -332,4 +339,42 @@ fn string_parser_does_not_mask_connected_target_filename() {
     );
     assert_eq!(parser_calls(&imported.project), expected);
     assert!(!package.0.join("absent-preview.json").exists());
+
+    // An unsupported connected target FileInstance output port must still refuse
+    // rather than being masked by the string parser component.
+    let refused = parser_package(false);
+    let design = std::fs::read_to_string(refused.mapping())
+        .unwrap()
+        .replace(
+            r#"<entry name="FileInstance" inpkey="90">"#,
+            r#"<entry name="FileInstance" outkey="91">"#,
+        )
+        .replace(
+            "</children>",
+            r#"<component name="string-length" library="core" kind="5"><sources><datapoint pos="0" key="92"/></sources><targets><datapoint pos="0" key="93"/></targets></component></children>"#,
+        )
+        .replace("</connections>", r#"<edge from="91" to="92"/></connections>"#);
+    refused.write("mapping.mfd", &design);
+    let refused_import = mfd::import(&refused.mapping()).unwrap();
+    let expected_warning = "JSON component `target` has connected FileInstance output port `91`; filename-driven documents are unsupported";
+    assert!(
+        refused_import
+            .warnings
+            .iter()
+            .any(|warning| warning == expected_warning),
+        "{:?}",
+        refused_import.warnings
+    );
+    let report = mfd::assess_import(&refused_import);
+    assert!(!report.executable);
+    assert!(matches!(
+        mfd::import_with_profile(
+            &refused.mapping(),
+            &mfd::ImportOptions::default(),
+            mfd::ImportProfile::Executable,
+        ),
+        Err(mfd::MfdError::IncompatibleImport(actual)) if *actual == report
+    ));
+    assert_eq!(parser_calls(&refused_import.project), expected);
+    assert!(!refused.0.join("absent-preview.json").exists());
 }

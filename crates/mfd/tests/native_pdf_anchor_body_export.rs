@@ -14,6 +14,9 @@ const AWKWARD_FINITE: u64 = 0x3feffffffffffc19;
 
 use test_support::TempDir;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 // A self-authored two-page document. Both pages have two ruled rows, but only
 // the first page's header should appear in the extracted instance.
 fn two_page_ruled_pdf() -> Vec<u8> {
@@ -358,7 +361,12 @@ fn first_page_header_and_all_page_rows_survive_two_strict_native_cycles()
 
     for cycle in 0..=2 {
         assert_eq!(current.source, expected_source_schema);
-        assert_eq!(current.target, expected_target_schema);
+        let expected_target = if cycle == 0 {
+            expected_target_schema.clone()
+        } else {
+            no_namespace::from_plain_xsd(&expected_target_schema)
+        };
+        assert_eq!(current.target, expected_target);
         let source_layout = current.source_options.pdf.as_ref().unwrap();
         assert_exact_layout_bits(source_layout);
         let source = format_pdf::from_bytes(&pdf, source_layout)?;

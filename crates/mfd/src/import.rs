@@ -1550,6 +1550,7 @@ fn import_resolved_attempt(
         refused_value_feeds: BTreeSet::new(),
         refused_filter_projections: BTreeSet::new(),
         scope_projection_feeds: BTreeSet::new(),
+        enclosing_scope_variable_counts: BTreeSet::new(),
         sequence_items: BTreeMap::new(),
         sequence_scope_components: BTreeSet::new(),
         sequence_predicate_components: BTreeSet::new(),
@@ -2240,7 +2241,7 @@ fn refine_copied_json_root_schemas(
                 let path = source.ports.get(feed)?;
                 let node = schema_node_at(&source.schema, path)?;
                 (!node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
-                    .then(|| node.clone())
+                    .then(|| node.without_unqualified_xml_namespace())
             })?;
             Some((target_index, source_schema))
         })

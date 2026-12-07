@@ -1045,10 +1045,12 @@ fn validate_copy_scope_shape(
             display_scope_path(path)
         )));
     };
+    let source_normalized = source.without_unqualified_xml_namespace();
+    let target_normalized = target.without_unqualified_xml_namespace();
     let schemas_match = if path.is_empty() && !root_row_copy {
-        source == target
+        source_normalized == target_normalized
     } else {
-        source.kind == target.kind
+        source_normalized.kind == target_normalized.kind
     };
     if !matches!(source.kind, SchemaKind::Group { .. })
         || !matches!(target.kind, SchemaKind::Group { .. })

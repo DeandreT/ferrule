@@ -120,6 +120,167 @@ impl GraphBuilder<'_> {
         )
     }
 
+    pub(super) fn note_enclosing_scope_variable_counts(
+        &mut self,
+        iterations: &[super::group_projection::TargetIteration],
+        target: &super::schema::SchemaComponent,
+    ) {
+        use std::collections::BTreeSet;
+
+        use super::function::{
+            is_distinct_values, is_filter, is_group_adjacent, is_group_ending_with,
+            is_group_into_blocks, is_group_starting_with, is_sequence_producer, is_sequence_window,
+            is_sort,
+        };
+
+        self.enclosing_scope_variable_counts.clear();
+        for idx in 0..self.fn_components.len() {
+            let component = &self.fn_components[idx];
+            if component.kind != 5
+                || component.library != "core"
+                || component.name != "count"
+                || self.owns_filtered_count_index(idx)
+                || self.input_feed(idx, 0).is_some()
+                || self.input_feed(idx, 2).is_some()
+            {
+                continue;
+            }
+            let input_count = component.inputs.len();
+            let Some(sequence_feed) = self.input_feed(idx, 1).or_else(|| {
+                (input_count == 1)
+                    .then(|| self.input_feed(idx, 0))
+                    .flatten()
+            }) else {
+                continue;
+            };
+            if self.source_abs_path(sequence_feed).is_some() {
+                continue;
+            }
+            let Some(intermediate) = self.intermediate_feed(sequence_feed) else {
+                continue;
+            };
+            if intermediate.suffix.is_empty() {
+                continue;
+            }
+            let mut owners = self
+                .intermediates
+                .iter()
+                .copied()
+                .filter(|component| component.output_keys.contains(&sequence_feed));
+            let (Some(variable), None) = (owners.next(), owners.next()) else {
+                continue;
+            };
+            if !variable.is_variable
+                || variable.is_pass_through
+                || !variable.unambiguous_declared_output(sequence_feed)
+            {
+                continue;
+            }
+            let Some(output_path) = variable.ports.get(&sequence_feed) else {
+                continue;
+            };
+            if output_path.len() < intermediate.suffix.len() {
+                continue;
+            }
+            let driver_path = &output_path[..output_path.len() - intermediate.suffix.len()];
+            let has_deeper_input = variable.ports.iter().any(|(key, candidate_path)| {
+                variable.input_keys.contains(key)
+                    && self.edge_from.contains_key(key)
+                    && output_path.starts_with(candidate_path)
+                    && candidate_path.len() > driver_path.len()
+            });
+            if has_deeper_input {
+                continue;
+            }
+            let Some(seq_source) = self.sequence_source_path(sequence_feed) else {
+                continue;
+            };
+            let matching_iteration = iterations.iter().find(|iteration| {
+                if !iteration.additional_feeds.is_empty()
+                    || !variable.output_keys.contains(&iteration.feed)
+                    || variable.ports.get(&iteration.feed).map(Vec::as_slice) != Some(driver_path)
+                {
+                    return false;
+                }
+                let resolved = self.resolve_iteration_feed(iteration.feed);
+                if resolved.has_key_grouping
+                    || resolved.has_start_grouping
+                    || resolved.has_adjacent_grouping
+                    || resolved.has_end_grouping
+                    || resolved.has_block_grouping
+                    || resolved.sequence_component.is_some()
+                {
+                    return false;
+                }
+                self.iteration_source_path(&resolved).is_some_and(|owner| {
+                    seq_source.source == owner.source
+                        && seq_source.path.starts_with(&owner.path)
+                        && seq_source.path.len() > owner.path.len()
+                })
+            });
+            let Some(iteration) = matching_iteration else {
+                continue;
+            };
+            let mut pending = component.outputs.clone();
+            let mut visited = BTreeSet::new();
+            let mut sinks = 0usize;
+            let mut scoped = !pending.is_empty();
+            while let Some(out_key) = pending.pop() {
+                if !visited.insert(out_key) {
+                    continue;
+                }
+                for (&to, &from) in self.edge_from {
+                    if from != out_key {
+                        continue;
+                    }
+                    if target.input_keys.contains(&to) {
+                        if target.ports.get(&to).is_some_and(|path| {
+                            path.starts_with(&iteration.target_path)
+                                && path.len() > iteration.target_path.len()
+                        }) {
+                            sinks += 1;
+                        } else {
+                            scoped = false;
+                            break;
+                        }
+                        continue;
+                    }
+                    let consumer = self
+                        .fn_components
+                        .iter()
+                        .find(|candidate| candidate.inputs.iter().flatten().any(|&k| k == to));
+                    if let Some(consumer) = consumer
+                        && !consumer.outputs.is_empty()
+                        && (matches!(consumer.kind, 4 | 23)
+                            || (consumer.kind == 5
+                                && aggregate_op(&consumer.name).is_none()
+                                && !is_filter(consumer)
+                                && !is_sort(consumer)
+                                && !is_sequence_window(consumer)
+                                && !is_sequence_producer(consumer)
+                                && !is_distinct_values(consumer)
+                                && !is_group_starting_with(consumer)
+                                && !is_group_adjacent(consumer)
+                                && !is_group_ending_with(consumer)
+                                && !is_group_into_blocks(consumer)
+                                && consumer.name != "group-by"))
+                    {
+                        pending.extend(consumer.outputs.iter().copied());
+                    } else {
+                        scoped = false;
+                        break;
+                    }
+                }
+                if !scoped {
+                    break;
+                }
+            }
+            if scoped && sinks > 0 {
+                self.enclosing_scope_variable_counts.insert(idx);
+            }
+        }
+    }
+
     pub(super) fn aggregate_node_at_anchor(
         &mut self,
         op: AggregateOp,
@@ -413,7 +574,10 @@ impl GraphBuilder<'_> {
                     .outputs
                     .iter()
                     .any(|output| self.edge_from.values().any(|from| from == output));
-            if connected && self.sequence_crosses_filter(sequence_feed) {
+            if connected
+                && !self.enclosing_scope_variable_counts.contains(&idx)
+                && self.sequence_crosses_filter(sequence_feed)
+            {
                 return Err("filtered Count requires a proved owner and predicate".into());
             }
             if let Some(node) =

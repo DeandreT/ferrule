@@ -3,6 +3,9 @@ use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration};
 use std::collections::BTreeMap;
 
+#[path = "../../../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 pub fn expected(ty: ScalarType, literal: Option<Value>) -> Project {
     let rows = SchemaNode::group(
         "Rows",
@@ -51,7 +54,7 @@ pub fn expected(ty: ScalarType, literal: Option<Value>) -> Project {
     Project {
         execution_contract: None,
         source,
-        target: SchemaNode::group(
+        target: no_namespace::from_plain_xsd(&SchemaNode::group(
             "Summary",
             vec![
                 SchemaNode::group(
@@ -67,7 +70,7 @@ pub fn expected(ty: ScalarType, literal: Option<Value>) -> Project {
                 )
                 .repeating(),
             ],
-        ),
+        )),
         source_path: Some("source.json".into()),
         target_path: Some("report.xml".into()),
         source_options: FormatOptions {
@@ -118,7 +121,7 @@ pub fn expected(ty: ScalarType, literal: Option<Value>) -> Project {
 
 pub fn legacy_xml(substring: bool) -> Project {
     let mut project = expected(ScalarType::String, None);
-    project.source = SchemaNode::group(
+    project.source = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Feed",
         vec![
             SchemaNode::group(
@@ -130,7 +133,7 @@ pub fn legacy_xml(substring: bool) -> Project {
             )
             .repeating(),
         ],
-    );
+    ));
     project.source_path = Some("source.xml".into());
     project.source_options = FormatOptions {
         xml_document: true,
@@ -175,10 +178,10 @@ pub fn legacy_csv() -> Project {
     Project {
         execution_contract: None,
         source: SchemaNode::group("Feed", vec![SchemaNode::scalar("Key", ScalarType::String)]),
-        target: SchemaNode::group(
+        target: no_namespace::from_plain_xsd(&SchemaNode::group(
             "Summary",
             vec![SchemaNode::scalar("Key", ScalarType::String)],
-        ),
+        )),
         source_path: Some("source.csv".into()),
         target_path: Some("report.xml".into()),
         source_options: FormatOptions {

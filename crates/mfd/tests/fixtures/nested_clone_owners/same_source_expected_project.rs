@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use ir::{ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 
+#[path = "../../../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn text(name: &str) -> SchemaNode {
     SchemaNode::scalar(name, ScalarType::String)
 }
@@ -55,8 +58,11 @@ fn group(side: u32, fixed_rows: &[u32]) -> Scope {
 pub fn project() -> Project {
     Project {
         execution_contract: None,
-        source: SchemaNode::group("Source", vec![batch("Left", true), batch("Right", true)]),
-        target: SchemaNode::group(
+        source: no_namespace::from_plain_xsd(&SchemaNode::group(
+            "Source",
+            vec![batch("Left", true), batch("Right", true)],
+        )),
+        target: no_namespace::from_plain_xsd(&SchemaNode::group(
             "Result",
             vec![
                 SchemaNode::group(
@@ -68,7 +74,7 @@ pub fn project() -> Project {
                 )
                 .repeating(),
             ],
-        ),
+        )),
         source_path: Some("input.xml".into()),
         target_path: Some("output.xml".into()),
         source_options: FormatOptions {

@@ -16,6 +16,9 @@ const FIELDS: [&str; 4] = [
 
 use test_support::TempDir as TempDirectory;
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn schema(name: &str) -> SchemaNode {
     SchemaNode::group(
         name,
@@ -140,8 +143,14 @@ fn strict_xml_roundtrips_preserve_fixed_default_values_and_boundary_behavior()
         }
         let imported = mfd::import(&path)?;
         assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
-        assert_eq!(imported.project.source, original.source);
-        assert_eq!(imported.project.target, original.target);
+        assert_eq!(
+            imported.project.source,
+            no_namespace::from_plain_xsd(&original.source)
+        );
+        assert_eq!(
+            imported.project.target,
+            no_namespace::from_plain_xsd(&original.target)
+        );
         assert_runtime(&imported.project)?;
         current = imported.project;
     }

@@ -3,6 +3,9 @@ use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 use std::collections::BTreeMap;
 
+#[path = "../../../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 pub fn expected(picture: &str) -> Project {
     let rows = SchemaNode::group(
         "Rows",
@@ -30,7 +33,7 @@ pub fn expected(picture: &str) -> Project {
     Project {
         execution_contract: None,
         source: SchemaNode::group("Source", vec![rows]),
-        target: SchemaNode::group(
+        target: no_namespace::from_plain_xsd(&SchemaNode::group(
             "Result",
             vec![
                 SchemaNode::group(
@@ -39,7 +42,7 @@ pub fn expected(picture: &str) -> Project {
                 )
                 .repeating(),
             ],
-        ),
+        )),
         source_path: Some("source.json".into()),
         target_path: Some("report.xml".into()),
         source_options: FormatOptions {

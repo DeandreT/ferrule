@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/enclosing-frame-conditionals")
@@ -28,7 +31,7 @@ fn expected() -> Project {
         node.xml_optional = true;
         node
     };
-    let target = SchemaNode::group(
+    let target = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Result",
         vec![
             SchemaNode::group(
@@ -47,7 +50,7 @@ fn expected() -> Project {
             )
             .repeating(),
         ],
-    );
+    ));
     let mut nodes = BTreeMap::from([
         (
             0,

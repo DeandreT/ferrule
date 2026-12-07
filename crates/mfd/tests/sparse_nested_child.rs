@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sparse-nested-child")
@@ -124,7 +127,7 @@ fn expected() -> Project {
                 ),
             ],
         ),
-        target: SchemaNode::group(
+        target: no_namespace::from_plain_xsd(&SchemaNode::group(
             "Result",
             vec![
                 SchemaNode::group(
@@ -137,7 +140,7 @@ fn expected() -> Project {
                 )
                 .repeating(),
             ],
-        ),
+        )),
         source_path: Some("source.json".into()),
         target_path: Some("report.xml".into()),
         source_options: FormatOptions {

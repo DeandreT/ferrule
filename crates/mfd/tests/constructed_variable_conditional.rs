@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration};
 
+#[path = "../../format-xml/tests/support/no_namespace.rs"]
+mod no_namespace;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/constructed-variable-conditionals")
@@ -246,13 +249,13 @@ fn scalar_conditionals_preserve_optional_xml_attributes() {
     .unwrap();
     assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     let mut oracle = expected(false);
-    oracle.source = SchemaNode::group(
+    oracle.source = no_namespace::from_plain_xsd(&SchemaNode::group(
         "Source",
         vec![
             SchemaNode::scalar("Count", ScalarType::Int).attribute(),
             SchemaNode::scalar("Choose", ScalarType::Bool).attribute(),
         ],
-    );
+    ));
     oracle.source_path = Some("source.xml".into());
     oracle.source_options = FormatOptions {
         xml_document: true,

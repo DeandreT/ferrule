@@ -184,11 +184,23 @@ fn exited(pidfd: &OwnedFd, timeout_ms: i32) -> bool {
 }
 
 fn children(pid: u32) -> Vec<u32> {
-    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(|pid| pid.parse().unwrap())
-        .collect()
+    // The CLI runs commands on an 8 MiB worker thread, so its child appears
+    // under that thread's /proc/{pid}/task/{tid}/children entry.
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for task in tasks.flatten() {
+        if let Ok(text) = std::fs::read_to_string(task.path().join("children")) {
+            result.extend(
+                text.split_whitespace()
+                    .filter_map(|pid| pid.parse::<u32>().ok()),
+            );
+        }
+    }
+    result.sort_unstable();
+    result.dedup();
+    result
 }
 
 /// Whether `pid` currently catches `signal` with a handler.
