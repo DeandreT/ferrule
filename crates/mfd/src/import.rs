@@ -1686,6 +1686,12 @@ fn import_resolved_attempt(
             .get_or_insert_with(|| (0..fn_components.len()).collect())
             .retain(|index| !absorbed_alignment.contains(index));
     }
+    let file_instance_only = multi_endpoint_plan.file_instance_only_functions(&builder);
+    if !file_instance_only.is_empty() {
+        eager_functions
+            .get_or_insert_with(|| (0..fn_components.len()).collect())
+            .retain(|index| !file_instance_only.contains(index));
+    }
     let csv_documents = (connected_targets.len() == 1)
         .then(|| csv_document_output::build(target, structure, &copy_all_targets, &mut builder))
         .flatten();
