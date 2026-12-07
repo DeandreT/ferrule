@@ -25,10 +25,13 @@ enum Mode {
 }
 
 #[derive(Default)]
-pub(super) struct SavedModes(BTreeMap<u32, Mode>);
+pub(in crate::import::json_variable) struct SavedModes(BTreeMap<u32, Mode>);
 
 impl SavedModes {
-    pub(super) fn require_direct(&self, inputs: &BTreeSet<u32>) -> Result<(), &'static str> {
+    pub(in crate::import::json_variable) fn require_direct(
+        &self,
+        inputs: &BTreeSet<u32>,
+    ) -> Result<(), &'static str> {
         for input in inputs {
             match self.0.get(input) {
                 Some(Mode::Direct) => {}

@@ -8,6 +8,7 @@ use super::schema::{ComponentFormat, SchemaComponent, schema_node_at};
 use super::source::SourcePath;
 
 mod current_item;
+mod validated_item;
 pub(super) use current_item::prove_terminal_items;
 
 pub(super) fn is_terminal_item(component: &SchemaComponent) -> bool {
