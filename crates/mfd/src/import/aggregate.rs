@@ -91,7 +91,7 @@ impl GraphBuilder<'_> {
                     && self.filtered_counts.owns_index(idx)
                     && let Some(&id) = self.fn_nodes.get(&idx)
                 {
-                    self.materialized_counts.earlier(idx, id);
+                    self.materialized_counts.earlier_proved(idx, id);
                 }
                 return Ok(node);
             }

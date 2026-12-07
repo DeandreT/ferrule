@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
 use ir::{ScalarType, SchemaKind, Value, XML_TEXT_FIELD};
-use mapping::{AggregateOp, Node, NodeId};
+use mapping::{AggregateOp, Node, NodeId, SequenceExpr};
 
 use super::super::constructed_variable_driver::declared_producer_count;
 use super::super::function::{
-    SequenceWindowComponent, is_distinct_values, is_filter, map_component_name, parse_constant,
-    sequence_window_component,
+    FnComponent, SequenceWindowComponent, is_distinct_values, is_filter, map_component_name,
+    parse_constant, sequence_window_component,
 };
 use super::super::graph::GraphBuilder;
 use super::super::iteration::split_at_innermost_repeating;
@@ -16,6 +16,7 @@ use super::super::source::{MAX_SEQUENCE_HOPS, SourcePath};
 
 const MAX_PREDICATE_DEPTH: usize = 32;
 const MAX_PREDICATE_NODES: usize = 128;
+const MAX_NESTED_COUNT_DEPTH: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CountContext {
@@ -51,12 +52,15 @@ enum VariableDriver {
     Plain(SourcePath),
     Filtered {
         row_source: SourcePath,
+        base_feed: u32,
         filters: Vec<(u32, bool)>,
     },
     Grouped {
         group: GroupByOrigin,
+        base_feed: u32,
         filters: Vec<(u32, bool)>,
     },
+    Outer(SourcePath),
 }
 
 struct VariableScalarInfo {
@@ -65,6 +69,17 @@ struct VariableScalarInfo {
     is_string: bool,
     nullable: bool,
     xml_nillable: bool,
+}
+
+struct SelfCorrelation {
+    outer_comp: usize,
+    outer_source: SourcePath,
+    inner_comps: BTreeSet<usize>,
+    inner_row_source: SourcePath,
+    inner_group: Option<usize>,
+    outer_group: Option<usize>,
+    full_collection: Vec<String>,
+    item_id: NodeId,
 }
 
 impl GraphBuilder<'_> {
@@ -217,6 +232,23 @@ impl GraphBuilder<'_> {
             let &[single] = inputs.as_slice() else {
                 return None;
             };
+            return Some(single);
+        }
+        if target_path.is_empty() && is_terminal_json_item(variable) {
+            if let Some(feed) = output_feed
+                && (!variable.unambiguous_declared_output(feed)
+                    || variable.json_array_role(feed).is_some())
+            {
+                return None;
+            }
+            let &[single] = inputs.as_slice() else {
+                return None;
+            };
+            if !variable.unambiguous_declared_input(single.0)
+                || is_json_array_container_feed(self, single.1)
+            {
+                return None;
+            }
             return Some(single);
         }
         let expected_role = match output_feed {
@@ -670,19 +702,59 @@ impl GraphBuilder<'_> {
         if let Some(plain) = self.resolve_plain_source_group(driver_feed) {
             return Some(VariableDriver::Plain(plain));
         }
-        let (base, filters) = self.unwrap_filter_chain(driver_feed)?;
-        if let Some(group) = self.resolve_group_by_source(base, true) {
-            return Some(VariableDriver::Grouped { group, filters });
+        if let Some((base, filters)) = self.unwrap_filter_chain(driver_feed) {
+            if let Some(group) = self.resolve_group_by_source(base, true) {
+                return Some(VariableDriver::Grouped {
+                    group,
+                    base_feed: base,
+                    filters,
+                });
+            }
+            if !filters.is_empty()
+                && let Some(row_source) = self.resolve_plain_source_group(base)
+            {
+                return Some(VariableDriver::Filtered {
+                    row_source,
+                    base_feed: base,
+                    filters,
+                });
+            }
         }
-        if !filters.is_empty()
-            && let Some(row_source) = self.resolve_plain_source_group(base)
-        {
-            return Some(VariableDriver::Filtered {
-                row_source,
-                filters,
+        self.resolve_outer_context_source(driver_feed)
+            .map(VariableDriver::Outer)
+    }
+
+    fn verify_outer_variable_ancestors(
+        &self,
+        variable: &SchemaComponent,
+        path: &[String],
+        resolved: &SourcePath,
+    ) -> bool {
+        for prefix_len in 0..path.len() {
+            let prefix = &path[..prefix_len];
+            let has_connected = variable.ports.iter().any(|(key, candidate_path)| {
+                variable.input_keys.contains(key)
+                    && candidate_path.as_slice() == prefix
+                    && self.edge_from.contains_key(key)
             });
+            if !has_connected {
+                continue;
+            }
+            let Some((_, driver_feed)) = self.select_variable_group_input(variable, prefix, None)
+            else {
+                return false;
+            };
+            let Some(ancestor) = self.resolve_outer_context_source(driver_feed) else {
+                return false;
+            };
+            if ancestor.source != resolved.source
+                || !(resolved.path.starts_with(&ancestor.path)
+                    || ancestor.path.starts_with(&resolved.path))
+            {
+                return false;
+            }
         }
-        None
+        true
     }
 
     /// Resolves a declared scalar output port on a constructed variable
@@ -752,24 +824,29 @@ impl GraphBuilder<'_> {
                 continue;
             }
             let (_, driver_feed) = self.select_variable_group_input(variable, prefix, None)?;
-            let driver = self.resolve_variable_driver(driver_feed)?;
+            let mut driver = self.resolve_variable_driver(driver_feed)?;
+            if let VariableDriver::Plain(path) = &driver
+                && !self.verify_plain_variable_ancestors(
+                    variable,
+                    prefix,
+                    path,
+                    MAX_SEQUENCE_HOPS.saturating_sub(1),
+                )
+            {
+                if self.verify_outer_variable_ancestors(variable, prefix, path) {
+                    driver = VariableDriver::Outer(path.clone());
+                } else {
+                    return None;
+                }
+            }
             let row_source = match &driver {
                 VariableDriver::Plain(path)
+                | VariableDriver::Outer(path)
                 | VariableDriver::Filtered {
                     row_source: path, ..
                 } => path,
                 VariableDriver::Grouped { group, .. } => &group.row_source,
             };
-            if matches!(driver, VariableDriver::Plain(_))
-                && !self.verify_plain_variable_ancestors(
-                    variable,
-                    prefix,
-                    row_source,
-                    MAX_SEQUENCE_HOPS.saturating_sub(1),
-                )
-            {
-                return None;
-            }
             let src = *self.sources.get(row_source.source)?;
             if !split_at_innermost_repeating(&src.schema, &row_source.path)
                 .0
@@ -866,6 +943,32 @@ impl GraphBuilder<'_> {
             }
         }
         false
+    }
+
+    /// Returns true if any active frame below the document root along `outer`
+    /// (or primary root when `outer` is a secondary named source) defines a
+    /// field with the same name as `collection[0]`, which would shadow a
+    /// root-anchored full scan of `collection`.
+    fn same_source_collection_shadowed(&self, collection: &[String], outer: &SourcePath) -> bool {
+        let Some(first) = collection.first() else {
+            return true;
+        };
+        let Some(outer_source) = self.sources.get(outer.source) else {
+            return true;
+        };
+        for len in 1..=outer.path.len() {
+            let Some(node) = schema_node_at(&outer_source.schema, &outer.path[..len]) else {
+                return true;
+            };
+            if node.child(first).is_some() {
+                return true;
+            }
+        }
+        outer.source > 0
+            && self
+                .sources
+                .first()
+                .is_none_or(|primary| primary.schema.child(first).is_some())
     }
 
     fn unframed_field_shadowed_by_row(&self, field_path: &[String], row: &SourcePath) -> bool {
@@ -1014,9 +1117,23 @@ impl GraphBuilder<'_> {
         {
             return None;
         }
-        let ctx = self
-            .validate_json_count_context(idx, &row_source_path)
-            .ok()?;
+        let ctx = match self.validate_json_count_context(idx, &row_source_path) {
+            Ok(ctx) => ctx,
+            Err(_) => {
+                let predicate_feed = self.input_feed(filter_idx, 1)?;
+                let mut active_counts = BTreeSet::new();
+                active_counts.insert(idx);
+                return self.self_correlated_filtered_json_group_count(
+                    idx,
+                    active_anchor,
+                    row_feed,
+                    &row_source_path,
+                    predicate_feed,
+                    exclude,
+                    &mut active_counts,
+                );
+            }
+        };
         // Single-source direct XML filtered counts remain owned by
         // `filtered_count` (`PhysicalCount`) so its exact refusal profile is preserved.
         if source.format == ComponentFormat::Xml
@@ -1230,9 +1347,42 @@ impl GraphBuilder<'_> {
         if !group.through_json_boundary && group_filters.is_empty() {
             return None;
         }
-        let ctx = self
-            .validate_json_count_context(idx, &group.row_source)
-            .ok()?;
+        let ctx = match self.validate_json_count_context(idx, &group.row_source) {
+            Ok(ctx) => ctx,
+            Err(_) => {
+                let mut active_counts = BTreeSet::new();
+                active_counts.insert(idx);
+                return self.self_correlated_group_by_count(
+                    idx,
+                    active_anchor,
+                    &group,
+                    &group_filters,
+                    base_feed,
+                    &mut active_counts,
+                );
+            }
+        };
+        if let Some(CountContext::SameSource(ref same)) = ctx
+            && !group_filters.is_empty()
+            && let Some(src) = self.sources.get(same.source)
+            && !split_at_innermost_repeating(&src.schema, &same.path)
+                .0
+                .is_empty()
+            && self.is_disjoint_variable_feed(base_feed, idx)
+        {
+            let mut active_counts = BTreeSet::new();
+            active_counts.insert(idx);
+            if let Some(node) = self.self_correlated_group_by_count(
+                idx,
+                active_anchor,
+                &group,
+                &group_filters,
+                base_feed,
+                &mut active_counts,
+            ) {
+                return Some(node);
+            }
+        }
         let outer_ctx = match &ctx {
             Some(CountContext::OtherSource(outer)) => Some(outer.clone()),
             _ => None,
@@ -1374,15 +1524,20 @@ impl GraphBuilder<'_> {
             return;
         }
         if comp.library == "core" && comp.kind == 5 && comp.name == "concat" {
-            let mut operands = Vec::with_capacity(comp.inputs.len());
-            for pos in 0..comp.inputs.len() {
-                let Some(arg) = self.input_feed(fn_idx, pos) else {
-                    return;
-                };
-                operands.push(arg);
+            let mut operands = Vec::new();
+            let mut intermediate_feeds = Vec::new();
+            let mut flatten_active = BTreeSet::new();
+            if !self.flatten_concat_operands(
+                feed,
+                &mut operands,
+                &mut intermediate_feeds,
+                &mut flatten_active,
+            ) {
+                return;
             }
             // Literal-delimited concat: if every non-last variable segment is
-            // provably free of its following literal separator, every segment is
+            // provably free of its following literal separator, every segment
+            // (and every flattened intermediate concat/variable port) is
             // uniquely recoverable from the concatenated key.
             let non_const: Vec<(usize, u32)> = operands
                 .iter()
@@ -1394,6 +1549,9 @@ impl GraphBuilder<'_> {
                 })
                 .collect();
             if non_const.len() == 1 {
+                for inter in intermediate_feeds {
+                    prov.determined_feeds.insert(inter);
+                }
                 self.collect_key_provenance_inner(non_const[0].1, prov, visited);
                 return;
             }
@@ -1417,11 +1575,71 @@ impl GraphBuilder<'_> {
                 }
             }
             if separable {
+                for inter in intermediate_feeds {
+                    prov.determined_feeds.insert(inter);
+                }
                 for (_, op) in non_const {
                     self.collect_key_provenance_inner(op, prov, visited);
                 }
             }
         }
+    }
+
+    fn flatten_concat_operands(
+        &self,
+        feed: u32,
+        operands: &mut Vec<u32>,
+        intermediate_feeds: &mut Vec<u32>,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if operands.len() >= MAX_PREDICATE_NODES || !active.insert(feed) {
+            return false;
+        }
+        let ok = (|| {
+            if let Some((_, scalar_input, _, _)) = self.resolve_variable_scalar_port(feed) {
+                let mut probe_operands = Vec::new();
+                let mut probe_inter = Vec::new();
+                let mut probe_active = active.clone();
+                if self.fn_by_output.get(&scalar_input).is_some_and(|&idx| {
+                    self.fn_components
+                        .get(idx)
+                        .is_some_and(|c| c.library == "core" && c.kind == 5 && c.name == "concat")
+                }) && self.flatten_concat_operands(
+                    scalar_input,
+                    &mut probe_operands,
+                    &mut probe_inter,
+                    &mut probe_active,
+                ) {
+                    intermediate_feeds.push(feed);
+                    intermediate_feeds.extend(probe_inter);
+                    operands.extend(probe_operands);
+                    return operands.len() <= MAX_PREDICATE_NODES;
+                }
+                operands.push(feed);
+                return true;
+            }
+            if let Some(&idx) = self.fn_by_output.get(&feed)
+                && let Some(comp) = self.fn_components.get(idx)
+                && comp.library == "core"
+                && comp.kind == 5
+                && comp.name == "concat"
+            {
+                intermediate_feeds.push(feed);
+                for pos in 0..comp.inputs.len() {
+                    let Some(arg) = self.input_feed(idx, pos) else {
+                        return false;
+                    };
+                    if !self.flatten_concat_operands(arg, operands, intermediate_feeds, active) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            operands.push(feed);
+            true
+        })();
+        active.remove(&feed);
+        ok
     }
 
     fn literal_string_constant(&self, feed: u32) -> Option<String> {
@@ -1607,7 +1825,8 @@ impl GraphBuilder<'_> {
                         }
                         return matches_outer(&var_group.row_source);
                     }
-                    VariableDriver::Filtered { row_source, .. } => {
+                    VariableDriver::Filtered { row_source, .. }
+                    | VariableDriver::Outer(row_source) => {
                         return matches_outer(row_source);
                     }
                 }
@@ -1637,6 +1856,16 @@ impl GraphBuilder<'_> {
                 }
                 return matches!(ctx, Some(CountContext::OtherSource(outer)) if pos_source.source == outer.source && outer.path.starts_with(&repeating));
             }
+            if comp.library == "core" && comp.kind == 5 && comp.name == "count" {
+                return self.nested_count_is_group_invariant(
+                    fn_idx,
+                    group,
+                    prov,
+                    ctx,
+                    depth + 1,
+                    active,
+                );
+            }
             if is_filter(comp)
                 || (comp.library == "core" && comp.kind == 4 && comp.name == "if-else")
             {
@@ -1646,7 +1875,10 @@ impl GraphBuilder<'_> {
                     })
                 });
             }
-            if comp.kind == 5 && map_component_name(comp).is_some() {
+            if comp.kind == 5
+                && (map_component_name(comp).is_some()
+                    || canonical_count_function(comp, ScalarExpectation::Any).is_some())
+            {
                 return (0..comp.inputs.len()).all(|pos| {
                     self.input_feed(fn_idx, pos).is_some_and(|arg| {
                         self.is_group_invariant(arg, group, prov, ctx, depth + 1, active)
@@ -1720,24 +1952,70 @@ impl GraphBuilder<'_> {
             if coerced_to_string && info.xml_nillable {
                 return None;
             }
-            let (row_source_path, active_group_idx, filters, post_group_filters, group_origin) =
-                match info.driver {
-                    VariableDriver::Plain(path) => (path, None, Vec::new(), Vec::new(), None),
-                    VariableDriver::Filtered {
-                        row_source,
-                        filters,
-                    } => (row_source, None, filters, Vec::new(), None),
-                    VariableDriver::Grouped { group, filters } => {
-                        let mut all_filters = group.row_filters.clone();
-                        all_filters.extend(filters.iter().copied());
-                        let row = group.row_source.clone();
-                        let g_idx = group.group_by_idx;
-                        (row, Some(g_idx), all_filters, filters, Some(group))
-                    }
-                };
-            let ctx = self
-                .validate_json_count_context(idx, &row_source_path)
-                .ok()?;
+            let (
+                row_source_path,
+                active_group_idx,
+                filters,
+                post_group_filters,
+                group_origin,
+                driver_base_feed,
+            ) = match &info.driver {
+                VariableDriver::Plain(path) => {
+                    (path.clone(), None, Vec::new(), Vec::new(), None, None)
+                }
+                VariableDriver::Filtered {
+                    row_source,
+                    base_feed,
+                    filters,
+                } => (
+                    row_source.clone(),
+                    None,
+                    filters.clone(),
+                    Vec::new(),
+                    None,
+                    Some(*base_feed),
+                ),
+                VariableDriver::Grouped {
+                    group,
+                    base_feed,
+                    filters,
+                } => {
+                    let mut all_filters = group.row_filters.clone();
+                    all_filters.extend(filters.iter().copied());
+                    let row = group.row_source.clone();
+                    let g_idx = group.group_by_idx;
+                    (
+                        row,
+                        Some(g_idx),
+                        all_filters,
+                        filters.clone(),
+                        Some(group.clone()),
+                        Some(*base_feed),
+                    )
+                }
+                VariableDriver::Outer(_) => return None,
+            };
+            let ctx = match self.validate_json_count_context(idx, &row_source_path) {
+                Ok(ctx) => ctx,
+                Err(_) => {
+                    let base_feed = driver_base_feed?;
+                    let mut active_counts = BTreeSet::new();
+                    active_counts.insert(idx);
+                    return self.self_correlated_distinct_scalar_count(
+                        idx,
+                        active_anchor,
+                        var_port_feed,
+                        base_feed,
+                        &info,
+                        &row_source_path,
+                        &filters,
+                        &post_group_filters,
+                        group_origin.as_ref(),
+                        string_adapter_idx,
+                        &mut active_counts,
+                    );
+                }
+            };
             if let Some(ref group) = group_origin {
                 let prov = self.collect_key_provenance(group);
                 if !self.is_group_invariant(
@@ -2022,10 +2300,14 @@ impl GraphBuilder<'_> {
             Some(CountContext::SameSource(same)) => {
                 let source = self.sources.get(same.source)?;
                 let (same_repeating, _) = split_at_innermost_repeating(&source.schema, &same.path);
-                let ctx_anchor = self.context_path(&SourcePath {
-                    source: same.source,
-                    path: same_repeating.clone(),
-                });
+                let ctx_anchor = if same_repeating.is_empty() {
+                    Vec::new()
+                } else {
+                    self.context_path(&SourcePath {
+                        source: same.source,
+                        path: same_repeating.clone(),
+                    })
+                };
                 if let Some(anchor) = active_anchor {
                     if !same_repeating.is_empty() && !anchor.starts_with(&ctx_anchor) {
                         return None;
@@ -2061,6 +2343,17 @@ impl GraphBuilder<'_> {
         for &(fn_idx, node_id) in claimed_fns {
             if !self.fn_nodes.contains_key(&fn_idx) && self.is_count_internal_function(fn_idx) {
                 self.fn_nodes.insert(fn_idx, node_id);
+            }
+        }
+    }
+
+    /// Marks Count-internal helper functions as claimed without exposing any
+    /// `SequenceAggregate` item-dependent node through `self.fn_nodes`.
+    fn claim_count_internal_functions_unconnected(&mut self, claimed_fns: &[usize]) {
+        for &fn_idx in claimed_fns {
+            if !self.fn_nodes.contains_key(&fn_idx) && self.is_count_internal_function(fn_idx) {
+                let placeholder = self.alloc(Node::Unconnected);
+                self.fn_nodes.insert(fn_idx, placeholder);
             }
         }
     }
@@ -2164,6 +2457,37 @@ impl GraphBuilder<'_> {
         visited: &mut usize,
         claimed_fns: &mut Vec<(usize, NodeId)>,
     ) -> Option<NodeId> {
+        let mut active_counts = BTreeSet::new();
+        self.lower_group_scalar_expr_bounded(
+            feed,
+            row,
+            outer,
+            active_group,
+            expectation,
+            guarded_present,
+            depth,
+            active,
+            visited,
+            claimed_fns,
+            &mut active_counts,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_group_scalar_expr_bounded(
+        &mut self,
+        feed: u32,
+        row: &SourcePath,
+        outer: Option<&SourcePath>,
+        active_group: Option<usize>,
+        expectation: ScalarExpectation,
+        guarded_present: Option<u32>,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+        visited: &mut usize,
+        claimed_fns: &mut Vec<(usize, NodeId)>,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<NodeId> {
         *visited += 1;
         if depth > MAX_PREDICATE_DEPTH
             || *visited > MAX_PREDICATE_NODES
@@ -2183,6 +2507,7 @@ impl GraphBuilder<'_> {
             active,
             visited,
             claimed_fns,
+            active_counts,
         );
         active.remove(&feed);
         result
@@ -2201,6 +2526,7 @@ impl GraphBuilder<'_> {
         active: &mut BTreeSet<u32>,
         visited: &mut usize,
         claimed_fns: &mut Vec<(usize, NodeId)>,
+        active_counts: &mut BTreeSet<usize>,
     ) -> Option<NodeId> {
         if let Some(field_path) = self.source_abs_path(feed) {
             if self.has_source_node_functions(feed) {
@@ -2288,7 +2614,9 @@ impl GraphBuilder<'_> {
             }
             let (var_row, inner_allowed) = match &info.driver {
                 VariableDriver::Plain(path) => (path, true),
-                VariableDriver::Filtered { row_source, .. } => (row_source, false),
+                VariableDriver::Filtered { row_source, .. } | VariableDriver::Outer(row_source) => {
+                    (row_source, false)
+                }
                 VariableDriver::Grouped { group, .. } => {
                     (&group.row_source, active_group == Some(group.group_by_idx))
                 }
@@ -2304,7 +2632,7 @@ impl GraphBuilder<'_> {
             if !matches_inner && !matches_outer {
                 return None;
             }
-            return self.lower_group_scalar_expr_with_group(
+            return self.lower_group_scalar_expr_bounded(
                 info.scalar_input,
                 row,
                 outer,
@@ -2315,6 +2643,7 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             );
         }
 
@@ -2327,7 +2656,7 @@ impl GraphBuilder<'_> {
             && component.output_pins.get(1).copied().flatten() == Some(feed)
         {
             let key_feed = self.input_feed(fn_idx, 1)?;
-            return self.lower_group_scalar_expr_with_group(
+            return self.lower_group_scalar_expr_bounded(
                 key_feed,
                 row,
                 outer,
@@ -2338,6 +2667,7 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             );
         }
         if component.library == "core" && component.kind == 2 && component.name == "constant" {
@@ -2378,7 +2708,7 @@ impl GraphBuilder<'_> {
             };
             let val_feed = self.input_feed(fn_idx, 0)?;
             let pred_feed = self.input_feed(fn_idx, 1)?;
-            let val = self.lower_group_scalar_expr_with_group(
+            let val = self.lower_group_scalar_expr_bounded(
                 val_feed,
                 row,
                 outer,
@@ -2389,8 +2719,9 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             )?;
-            let mut cond = self.lower_group_scalar_expr_with_group(
+            let mut cond = self.lower_group_scalar_expr_bounded(
                 pred_feed,
                 row,
                 outer,
@@ -2401,6 +2732,7 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             )?;
             if exclude {
                 cond = self.alloc(Node::Call {
@@ -2443,7 +2775,7 @@ impl GraphBuilder<'_> {
             } else {
                 raw_cond_feed
             };
-            let condition = self.lower_group_scalar_expr_with_group(
+            let condition = self.lower_group_scalar_expr_bounded(
                 cond_feed,
                 row,
                 outer,
@@ -2454,8 +2786,9 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             )?;
-            let then = self.lower_group_scalar_expr_with_group(
+            let then = self.lower_group_scalar_expr_bounded(
                 then_feed,
                 row,
                 outer,
@@ -2466,9 +2799,10 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             )?;
             let else_ = match else_feed {
-                Some(else_feed) => self.lower_group_scalar_expr_with_group(
+                Some(else_feed) => self.lower_group_scalar_expr_bounded(
                     else_feed,
                     row,
                     outer,
@@ -2479,6 +2813,7 @@ impl GraphBuilder<'_> {
                     active,
                     visited,
                     claimed_fns,
+                    active_counts,
                 )?,
                 None => self.alloc(Node::Const { value: Value::Null }),
             };
@@ -2513,10 +2848,30 @@ impl GraphBuilder<'_> {
             if !in_scope {
                 return None;
             }
-            let collection = self.context_path(&SourcePath {
-                source: pos_source.source,
-                path: repeating,
-            });
+            let collection = {
+                let prev_repeating_len = (1..repeating.len())
+                    .rev()
+                    .find(|&len| {
+                        schema_node_at(pos_schema, &repeating[..len])
+                            .is_some_and(|node| node.repeating)
+                    })
+                    .unwrap_or(0);
+                let suffix = &repeating[prev_repeating_len..];
+                let collides_deeper = pos_source.source == row.source
+                    && ((repeating.len() + 1)..=row.path.len()).any(|len| {
+                        schema_node_at(pos_schema, &row.path[..len])
+                            .is_some_and(|node| node.repeating)
+                            && row.path[..len].ends_with(suffix)
+                    });
+                if prev_repeating_len > 0 && !collides_deeper {
+                    suffix.to_vec()
+                } else {
+                    self.context_path(&SourcePath {
+                        source: pos_source.source,
+                        path: repeating,
+                    })
+                }
+            };
             let node_id = self.alloc(Node::Position { collection });
             claimed_fns.push((fn_idx, node_id));
             return Some(node_id);
@@ -2530,90 +2885,60 @@ impl GraphBuilder<'_> {
             if input_count > 2 || self.input_feed(fn_idx, 2).is_some() {
                 return None;
             }
-            if let Some(ctx_feed) = self.input_feed(fn_idx, 0) {
-                let ctx = self.resolve_plain_source_group(ctx_feed)?;
-                if ctx.source != row.source || !row.path.starts_with(&ctx.path) {
-                    return None;
+            if let Some(seq_feed) = self.input_feed(fn_idx, 1)
+                && declared_producer_count(seq_feed, self) == 1
+                && !self.has_source_node_functions(seq_feed)
+                && let Some(child) = self.source_abs_path(seq_feed)
+                && child.source == row.source
+                && child.path.starts_with(&row.path)
+                && child.path.len() > row.path.len()
+            {
+                let ctx_ok = match self.input_feed(fn_idx, 0) {
+                    Some(ctx_feed) => {
+                        self.resolve_plain_source_group(ctx_feed)
+                            .is_some_and(|ctx| {
+                                ctx.source == row.source && row.path.starts_with(&ctx.path)
+                            })
+                    }
+                    None => true,
+                };
+                if ctx_ok {
+                    let source = *self.sources.get(child.source)?;
+                    if !source.unambiguous_declared_output(seq_feed) {
+                        return None;
+                    }
+                    if source.format == ComponentFormat::Json
+                        && source.json_array_role(seq_feed) == Some(JsonArrayRole::Array)
+                    {
+                        let node = self
+                            .json_array_occurrence_count(fn_idx, seq_feed, input_count, None)
+                            .ok()??;
+                        return Some(self.alloc(node));
+                    }
+                    let child_node = schema_node_at(&source.schema, &child.path)?;
+                    if !child_node.repeating
+                        || child_node.json_array_wrapper
+                        || child_node.json_any
+                        || child_node.recursive_ref.is_some()
+                        || child_node.json_tuple_frame().is_some()
+                    {
+                        return None;
+                    }
+                    return Some(self.alloc(Node::Aggregate {
+                        function: AggregateOp::Count,
+                        collection: child.path[row.path.len()..].to_vec(),
+                        value: Vec::new(),
+                        expression: None,
+                        arg: None,
+                    }));
                 }
             }
-            let seq_feed = self.input_feed(fn_idx, 1)?;
-            if declared_producer_count(seq_feed, self) != 1
-                || self.has_source_node_functions(seq_feed)
-            {
-                return None;
-            }
-            let child = self.source_abs_path(seq_feed)?;
-            if child.source != row.source
-                || !child.path.starts_with(&row.path)
-                || child.path.len() <= row.path.len()
-            {
-                return None;
-            }
-            let source = *self.sources.get(child.source)?;
-            if !source.unambiguous_declared_output(seq_feed) {
-                return None;
-            }
-            if source.format == ComponentFormat::Json
-                && source.json_array_role(seq_feed) == Some(JsonArrayRole::Array)
-            {
-                let node = self
-                    .json_array_occurrence_count(fn_idx, seq_feed, input_count, None)
-                    .ok()??;
-                return Some(self.alloc(node));
-            }
-            let child_node = schema_node_at(&source.schema, &child.path)?;
-            if !child_node.repeating
-                || child_node.json_array_wrapper
-                || child_node.json_any
-                || child_node.recursive_ref.is_some()
-                || child_node.json_tuple_frame().is_some()
-            {
-                return None;
-            }
-            return Some(self.alloc(Node::Aggregate {
-                function: AggregateOp::Count,
-                collection: child.path[row.path.len()..].to_vec(),
-                value: Vec::new(),
-                expression: None,
-                arg: None,
-            }));
+            return self.lower_nested_self_correlated_count(fn_idx, row, active_counts);
         }
 
-        let canonical = map_component_name(component)?.to_string();
-        let (arity_ok, produces_string, arg_expectation) =
-            match (component.library.as_str(), canonical.as_str()) {
-                (
-                    "core",
-                    "equal" | "not_equal" | "less_than" | "less_or_equal" | "greater_than"
-                    | "greater_or_equal",
-                ) => (component.inputs.len() == 2, false, ScalarExpectation::Any),
-                ("core", "and" | "or" | "add" | "subtract" | "multiply") => {
-                    (component.inputs.len() >= 2, false, ScalarExpectation::Any)
-                }
-                ("core", "not" | "exists") | ("core" | "lang", "is_empty") => {
-                    (component.inputs.len() == 1, false, ScalarExpectation::Any)
-                }
-                ("core", "to_number") => {
-                    (component.inputs.len() == 1, false, ScalarExpectation::Any)
-                }
-                ("core", "string") => (component.inputs.len() == 1, true, ScalarExpectation::Any),
-                ("core", "concat") => (!component.inputs.is_empty(), true, ScalarExpectation::Any),
-                ("core", "substring_before" | "substring_after") => {
-                    (component.inputs.len() == 2, true, ScalarExpectation::Any)
-                }
-                ("core" | "lang", "trim" | "left_trim" | "right_trim" | "normalize_space") => (
-                    component.inputs.len() == 1,
-                    true,
-                    ScalarExpectation::NonNullString,
-                ),
-                ("core" | "db", "substitute_missing") => (
-                    component.inputs.len() == 2,
-                    expectation != ScalarExpectation::Any,
-                    expectation,
-                ),
-                _ => return None,
-            };
-        if !arity_ok || (expectation != ScalarExpectation::Any && !produces_string) {
+        let (canonical, produces_string, arg_expectation) =
+            canonical_count_function(component, expectation)?;
+        if expectation != ScalarExpectation::Any && !produces_string {
             return None;
         }
         let arity = component.inputs.len();
@@ -2623,7 +2948,7 @@ impl GraphBuilder<'_> {
         }
         let mut args = Vec::with_capacity(arity);
         for arg_feed in arg_feeds {
-            args.push(self.lower_group_scalar_expr_with_group(
+            args.push(self.lower_group_scalar_expr_bounded(
                 arg_feed,
                 row,
                 outer,
@@ -2634,6 +2959,7 @@ impl GraphBuilder<'_> {
                 active,
                 visited,
                 claimed_fns,
+                active_counts,
             )?);
         }
         let node_id = if canonical == "string" && expectation == ScalarExpectation::NullableString {
@@ -2643,7 +2969,7 @@ impl GraphBuilder<'_> {
                 args: vec![arg],
             });
             let as_text = self.alloc(Node::Call {
-                function: canonical,
+                function: canonical.into(),
                 args,
             });
             let null = self.alloc(Node::Const { value: Value::Null });
@@ -2654,13 +2980,1434 @@ impl GraphBuilder<'_> {
             })
         } else {
             self.alloc(Node::Call {
-                function: canonical,
+                function: canonical.into(),
                 args,
             })
         };
         claimed_fns.push((fn_idx, node_id));
         Some(node_id)
     }
+
+    fn resolve_component_owner(&self, feed: u32) -> Option<usize> {
+        let mut var_matches = self
+            .intermediates
+            .iter()
+            .copied()
+            .filter(|c| c.output_keys.contains(&feed));
+        if let Some(first) = var_matches.next() {
+            return var_matches
+                .next()
+                .is_none()
+                .then_some(std::ptr::from_ref(first) as usize);
+        }
+        let mut src_matches = self
+            .sources
+            .iter()
+            .copied()
+            .filter(|c| c.output_keys.contains(&feed));
+        let first = src_matches.next()?;
+        src_matches
+            .next()
+            .is_none()
+            .then_some(std::ptr::from_ref(first) as usize)
+    }
+
+    fn resolve_variable_owner(&self, feed: u32) -> Option<usize> {
+        let mut matches = self.intermediates.iter().copied().filter(|c| {
+            c.output_keys.contains(&feed)
+                && c.is_variable
+                && !c.is_pass_through
+                && c.compute_when_key.is_none()
+                && c.dynamic_json.is_none()
+        });
+        let first = matches.next()?;
+        matches
+            .next()
+            .is_none()
+            .then_some(std::ptr::from_ref(first) as usize)
+    }
+
+    fn is_disjoint_variable_feed(&self, base_feed: u32, count_idx: usize) -> bool {
+        let Some(inner_var) = self.resolve_variable_owner(base_feed) else {
+            return false;
+        };
+        let Some(ctx_feed) = self.input_feed(count_idx, 0) else {
+            return false;
+        };
+        let Some(outer_comp) = self.resolve_component_owner(ctx_feed) else {
+            return false;
+        };
+        inner_var != outer_comp
+    }
+
+    fn resolve_self_correlation_outer(
+        &self,
+        idx: usize,
+        active_anchor: Option<&[String]>,
+        inner_row_source: &SourcePath,
+        inner_comps: &BTreeSet<usize>,
+    ) -> Option<(usize, SourcePath, Option<usize>, Vec<String>)> {
+        let context_feed = self.input_feed(idx, 0)?;
+        let outer_comp = self.resolve_component_owner(context_feed)?;
+        if inner_comps.contains(&outer_comp) {
+            return None;
+        }
+        let outer_raw = self.resolve_outer_context_source(context_feed)?;
+        if outer_raw.source != inner_row_source.source {
+            return None;
+        }
+        let source = *self.sources.get(outer_raw.source)?;
+        let (outer_repeating, _) = split_at_innermost_repeating(&source.schema, &outer_raw.path);
+        if outer_repeating.is_empty() {
+            return None;
+        }
+        let outer_source = SourcePath {
+            source: outer_raw.source,
+            path: outer_repeating,
+        };
+        if let Some(anchor) = active_anchor {
+            let outer_anchor = self.context_path(&outer_source);
+            if !anchor.starts_with(&outer_anchor) {
+                return None;
+            }
+        }
+        let full_collection = self.context_path(inner_row_source);
+        if full_collection.is_empty()
+            || self.same_source_collection_shadowed(&full_collection, &outer_source)
+        {
+            return None;
+        }
+        let outer_group = self
+            .resolve_group_by_source(context_feed, false)
+            .map(|g| g.group_by_idx);
+        Some((outer_comp, outer_source, outer_group, full_collection))
+    }
+
+    fn expr_uses_outer(
+        &self,
+        feed: u32,
+        outer_comp: usize,
+        inner_comps: &BTreeSet<usize>,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if depth > MAX_PREDICATE_DEPTH || !active.insert(feed) {
+            return false;
+        }
+        let result = (|| {
+            if let Some(owner) = self.resolve_component_owner(feed) {
+                if inner_comps.contains(&owner) {
+                    return false;
+                }
+                if owner == outer_comp {
+                    return true;
+                }
+                return false;
+            }
+            let Some(&fn_idx) = self.fn_by_output.get(&feed) else {
+                return false;
+            };
+            let Some(comp) = self.fn_components.get(fn_idx) else {
+                return false;
+            };
+            if comp.library == "core" && comp.kind == 5 && comp.name == "count" {
+                return self.input_feed(fn_idx, 0).is_some_and(|ctx_feed| {
+                    self.resolve_component_owner(ctx_feed) == Some(outer_comp)
+                });
+            }
+            (0..comp.inputs.len()).any(|pos| {
+                self.input_feed(fn_idx, pos).is_some_and(|arg| {
+                    self.expr_uses_outer(arg, outer_comp, inner_comps, depth + 1, active)
+                })
+            })
+        })();
+        active.remove(&feed);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expr_is_self_correlated_group_invariant(
+        &self,
+        feed: u32,
+        group: &GroupByOrigin,
+        prov: &KeyProvenance,
+        inner_comps: &BTreeSet<usize>,
+        outer_comp: usize,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if depth > MAX_PREDICATE_DEPTH || !active.insert(feed) {
+            return false;
+        }
+        let result = (|| {
+            if let Some(owner) = self.resolve_component_owner(feed) {
+                if owner == outer_comp {
+                    // Outer-context reads are fixed across all inner rows for a given outer item.
+                    return true;
+                }
+                if inner_comps.contains(&owner) {
+                    return self.is_group_invariant(
+                        feed,
+                        group,
+                        prov,
+                        None,
+                        depth + 1,
+                        &mut BTreeSet::new(),
+                    );
+                }
+                if let Some(field_path) = self.source_abs_path(feed)
+                    && let Some(src) = self.sources.get(field_path.source)
+                    && split_at_innermost_repeating(&src.schema, &field_path.path)
+                        .0
+                        .is_empty()
+                {
+                    return true;
+                }
+                return false;
+            }
+            let Some(&fn_idx) = self.fn_by_output.get(&feed) else {
+                return false;
+            };
+            let Some(comp) = self.fn_components.get(fn_idx) else {
+                return false;
+            };
+            if comp.library == "core" && comp.kind == 2 && comp.name == "constant" {
+                return true;
+            }
+            if comp.library == "core" && comp.kind == 5 && comp.name == "count" {
+                let Some(ctx_feed) = self.input_feed(fn_idx, 0) else {
+                    return false;
+                };
+                let Some(sub_owner) = self.resolve_component_owner(ctx_feed) else {
+                    return false;
+                };
+                if sub_owner == outer_comp {
+                    return true;
+                }
+                if inner_comps.contains(&sub_owner) {
+                    return self.nested_count_is_group_invariant(
+                        fn_idx,
+                        group,
+                        prov,
+                        None,
+                        depth + 1,
+                        active,
+                    );
+                }
+                return false;
+            }
+            if is_filter(comp)
+                || (comp.library == "core" && comp.kind == 4 && comp.name == "if-else")
+            {
+                return (0..comp.inputs.len()).all(|pos| {
+                    self.input_feed(fn_idx, pos).is_none_or(|arg| {
+                        self.expr_is_self_correlated_group_invariant(
+                            arg,
+                            group,
+                            prov,
+                            inner_comps,
+                            outer_comp,
+                            depth + 1,
+                            active,
+                        )
+                    })
+                });
+            }
+            if comp.kind == 5
+                && (map_component_name(comp).is_some()
+                    || canonical_count_function(comp, ScalarExpectation::Any).is_some())
+            {
+                return (0..comp.inputs.len()).all(|pos| {
+                    self.input_feed(fn_idx, pos).is_some_and(|arg| {
+                        self.expr_is_self_correlated_group_invariant(
+                            arg,
+                            group,
+                            prov,
+                            inner_comps,
+                            outer_comp,
+                            depth + 1,
+                            active,
+                        )
+                    })
+                });
+            }
+            false
+        })();
+        active.remove(&feed);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn outer_reads_are_group_invariant(
+        &self,
+        feed: u32,
+        sub_outer_comp: usize,
+        sub_inner_comps: &BTreeSet<usize>,
+        group: &GroupByOrigin,
+        prov: &KeyProvenance,
+        ctx: Option<&CountContext>,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if depth > MAX_PREDICATE_DEPTH || !active.insert(feed) {
+            return false;
+        }
+        let result = (|| {
+            if let Some(owner) = self.resolve_component_owner(feed) {
+                if sub_inner_comps.contains(&owner) {
+                    return true;
+                }
+                if owner == sub_outer_comp {
+                    return self.is_group_invariant(
+                        feed,
+                        group,
+                        prov,
+                        ctx,
+                        depth + 1,
+                        &mut BTreeSet::new(),
+                    );
+                }
+                if let Some(field_path) = self.source_abs_path(feed)
+                    && let Some(src) = self.sources.get(field_path.source)
+                    && split_at_innermost_repeating(&src.schema, &field_path.path)
+                        .0
+                        .is_empty()
+                {
+                    return true;
+                }
+                return false;
+            }
+            let Some(&fn_idx) = self.fn_by_output.get(&feed) else {
+                return false;
+            };
+            let Some(comp) = self.fn_components.get(fn_idx) else {
+                return false;
+            };
+            if comp.library == "core" && comp.kind == 2 && comp.name == "constant" {
+                return true;
+            }
+            if comp.library == "core" && comp.kind == 5 && comp.name == "count" {
+                let Some(ctx_feed) = self.input_feed(fn_idx, 0) else {
+                    return false;
+                };
+                let Some(owner) = self.resolve_component_owner(ctx_feed) else {
+                    return false;
+                };
+                if sub_inner_comps.contains(&owner) {
+                    return true;
+                }
+                if owner == sub_outer_comp {
+                    return self.nested_count_is_group_invariant(
+                        fn_idx,
+                        group,
+                        prov,
+                        ctx,
+                        depth + 1,
+                        active,
+                    );
+                }
+                return false;
+            }
+            if is_filter(comp)
+                || (comp.library == "core" && comp.kind == 4 && comp.name == "if-else")
+            {
+                return (0..comp.inputs.len()).all(|pos| {
+                    self.input_feed(fn_idx, pos).is_none_or(|arg| {
+                        self.outer_reads_are_group_invariant(
+                            arg,
+                            sub_outer_comp,
+                            sub_inner_comps,
+                            group,
+                            prov,
+                            ctx,
+                            depth + 1,
+                            active,
+                        )
+                    })
+                });
+            }
+            if comp.kind == 5
+                && (map_component_name(comp).is_some()
+                    || canonical_count_function(comp, ScalarExpectation::Any).is_some())
+            {
+                return (0..comp.inputs.len()).all(|pos| {
+                    self.input_feed(fn_idx, pos).is_some_and(|arg| {
+                        self.outer_reads_are_group_invariant(
+                            arg,
+                            sub_outer_comp,
+                            sub_inner_comps,
+                            group,
+                            prov,
+                            ctx,
+                            depth + 1,
+                            active,
+                        )
+                    })
+                });
+            }
+            false
+        })();
+        active.remove(&feed);
+        result
+    }
+
+    fn nested_count_is_group_invariant(
+        &self,
+        count_idx: usize,
+        group: &GroupByOrigin,
+        prov: &KeyProvenance,
+        ctx: Option<&CountContext>,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if depth > MAX_PREDICATE_DEPTH {
+            return false;
+        }
+        let Some(comp) = self.fn_components.get(count_idx) else {
+            return false;
+        };
+        if comp.inputs.len() > 2 || self.input_feed(count_idx, 2).is_some() {
+            return false;
+        }
+        let Some(ctx_feed) = self.input_feed(count_idx, 0) else {
+            return false;
+        };
+        let Some(seq_feed) = self.input_feed(count_idx, 1) else {
+            return false;
+        };
+        let Some(sub_outer_comp) = self.resolve_component_owner(ctx_feed) else {
+            return false;
+        };
+        let Some(sub_outer_src) = self.resolve_outer_context_source(ctx_feed) else {
+            return false;
+        };
+        if sub_outer_src.source != group.row_source.source {
+            return false;
+        }
+
+        // Case 1: distinct-values( [string(] var_port [)] )
+        if let Some(&d_idx) = self.fn_by_output.get(&seq_feed)
+            && let Some(d_comp) = self.fn_components.get(d_idx)
+            && is_distinct_values(d_comp)
+            && let Some(d_in) = self.input_feed(d_idx, 0)
+        {
+            let var_port = if let Some(&s_idx) = self.fn_by_output.get(&d_in)
+                && let Some(s_comp) = self.fn_components.get(s_idx)
+                && s_comp.library == "core"
+                && s_comp.kind == 5
+                && s_comp.name == "string"
+                && s_comp.inputs.len() == 1
+            {
+                let Some(inner) = self.input_feed(s_idx, 0) else {
+                    return false;
+                };
+                inner
+            } else {
+                d_in
+            };
+            let Some(var_owner) = self.resolve_variable_owner(var_port) else {
+                return false;
+            };
+            let Some(info) = self.resolve_variable_scalar_info(var_port) else {
+                return false;
+            };
+            let (base_feed, filters) = match &info.driver {
+                VariableDriver::Filtered {
+                    base_feed, filters, ..
+                }
+                | VariableDriver::Grouped {
+                    base_feed, filters, ..
+                } => (*base_feed, filters),
+                _ => return false,
+            };
+            let Some(base_owner) = self.resolve_variable_owner(base_feed) else {
+                return false;
+            };
+            let mut sub_inner_comps = BTreeSet::new();
+            sub_inner_comps.insert(var_owner);
+            sub_inner_comps.insert(base_owner);
+            if sub_inner_comps.contains(&sub_outer_comp) {
+                return false;
+            }
+            return filters.iter().all(|&(pred, _)| {
+                self.outer_reads_are_group_invariant(
+                    pred,
+                    sub_outer_comp,
+                    &sub_inner_comps,
+                    group,
+                    prov,
+                    ctx,
+                    depth + 1,
+                    active,
+                )
+            });
+        }
+
+        // Case 2: filter chain over grouped or plain variable
+        let Some((base_feed, filters)) = self.unwrap_filter_chain(seq_feed) else {
+            return false;
+        };
+        if filters.is_empty() {
+            return false;
+        }
+        let Some(base_owner) = self.resolve_variable_owner(base_feed) else {
+            return false;
+        };
+        if base_owner == sub_outer_comp {
+            return false;
+        }
+        let sub_inner_comps = BTreeSet::from([base_owner]);
+        filters.iter().all(|&(pred, _)| {
+            self.outer_reads_are_group_invariant(
+                pred,
+                sub_outer_comp,
+                &sub_inner_comps,
+                group,
+                prov,
+                ctx,
+                depth + 1,
+                active,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn self_correlated_filtered_json_group_count(
+        &mut self,
+        idx: usize,
+        active_anchor: Option<&[String]>,
+        row_feed: u32,
+        row_source_path: &SourcePath,
+        predicate_feed: u32,
+        exclude: bool,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<Node> {
+        // Require a distinct constructed variable on the inner scan so direct
+        // ambiguous self-joins on the same physical source component stay refused.
+        let inner_var = self.resolve_variable_owner(row_feed)?;
+        let inner_comps = BTreeSet::from([inner_var]);
+        let (outer_comp, outer_source, outer_group, full_collection) =
+            self.resolve_self_correlation_outer(idx, active_anchor, row_source_path, &inner_comps)?;
+        let count_all = self.alloc(Node::Aggregate {
+            function: AggregateOp::Count,
+            collection: full_collection.clone(),
+            value: Vec::new(),
+            expression: None,
+            arg: None,
+        });
+        let item_id = self.alloc(Node::SourceField {
+            path: Vec::new(),
+            frame: None,
+        });
+        let sc = SelfCorrelation {
+            outer_comp,
+            outer_source,
+            inner_comps,
+            inner_row_source: row_source_path.clone(),
+            inner_group: None,
+            outer_group,
+            full_collection,
+            item_id,
+        };
+        let mut active = BTreeSet::new();
+        let mut visited = 0usize;
+        let mut claimed_fns = Vec::new();
+        let mut cond = self.lower_self_correlated_expr(
+            predicate_feed,
+            &sc,
+            ScalarExpectation::Any,
+            0,
+            &mut active,
+            &mut visited,
+            &mut claimed_fns,
+            active_counts,
+        )?;
+        if exclude {
+            cond = self.alloc(Node::Call {
+                function: "not".into(),
+                args: vec![cond],
+            });
+        }
+        self.claim_count_internal_functions_unconnected(&claimed_fns);
+        Some(Node::SequenceAggregate {
+            function: AggregateOp::Count,
+            sequence: SequenceExpr::Generate {
+                from: None,
+                to: count_all,
+                item: item_id,
+            },
+            predicate: Some(cond),
+            expression: None,
+            arg: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn self_correlated_group_by_count(
+        &mut self,
+        idx: usize,
+        active_anchor: Option<&[String]>,
+        group: &GroupByOrigin,
+        group_filters: &[(u32, bool)],
+        base_feed: u32,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<Node> {
+        if group_filters.is_empty() {
+            return None;
+        }
+        let inner_var = self.resolve_variable_owner(base_feed)?;
+        let inner_comps = BTreeSet::from([inner_var]);
+        let (outer_comp, outer_source, outer_group, full_collection) = self
+            .resolve_self_correlation_outer(idx, active_anchor, &group.row_source, &inner_comps)?;
+        let prov = self.collect_key_provenance(group);
+        for &(pred_feed, _) in group_filters {
+            if !self.expr_is_self_correlated_group_invariant(
+                pred_feed,
+                group,
+                &prov,
+                &inner_comps,
+                outer_comp,
+                0,
+                &mut BTreeSet::new(),
+            ) {
+                return None;
+            }
+        }
+        let mut key_active = BTreeSet::new();
+        let mut key_visited = 0usize;
+        let mut inner_claimed = Vec::new();
+        let key_expr = self.lower_group_scalar_expr_bounded(
+            group.key_feed,
+            &group.row_source,
+            None,
+            Some(group.group_by_idx),
+            ScalarExpectation::NullableString,
+            None,
+            0,
+            &mut key_active,
+            &mut key_visited,
+            &mut inner_claimed,
+            active_counts,
+        )?;
+        let mut inner_only_cond: Option<NodeId> = None;
+        let mut outer_corr_filters = Vec::new();
+        for &(pred_feed, exclude) in &group.row_filters {
+            let mut pred_active = BTreeSet::new();
+            let mut pred_visited = 0usize;
+            let mut cond = self.lower_group_scalar_expr_bounded(
+                pred_feed,
+                &group.row_source,
+                None,
+                Some(group.group_by_idx),
+                ScalarExpectation::Any,
+                None,
+                0,
+                &mut pred_active,
+                &mut pred_visited,
+                &mut inner_claimed,
+                active_counts,
+            )?;
+            if exclude {
+                cond = self.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![cond],
+                });
+            }
+            inner_only_cond = Some(match inner_only_cond {
+                Some(prev) => self.alloc(Node::Call {
+                    function: "and".into(),
+                    args: vec![prev, cond],
+                }),
+                None => cond,
+            });
+        }
+        for &(pred_feed, exclude) in group_filters {
+            if self.expr_uses_outer(pred_feed, outer_comp, &inner_comps, 0, &mut BTreeSet::new()) {
+                outer_corr_filters.push((pred_feed, exclude));
+            } else {
+                let mut pred_active = BTreeSet::new();
+                let mut pred_visited = 0usize;
+                let mut cond = self.lower_group_scalar_expr_bounded(
+                    pred_feed,
+                    &group.row_source,
+                    None,
+                    Some(group.group_by_idx),
+                    ScalarExpectation::Any,
+                    None,
+                    0,
+                    &mut pred_active,
+                    &mut pred_visited,
+                    &mut inner_claimed,
+                    active_counts,
+                )?;
+                if exclude {
+                    cond = self.alloc(Node::Call {
+                        function: "not".into(),
+                        args: vec![cond],
+                    });
+                }
+                inner_only_cond = Some(match inner_only_cond {
+                    Some(prev) => self.alloc(Node::Call {
+                        function: "and".into(),
+                        args: vec![prev, cond],
+                    }),
+                    None => cond,
+                });
+            }
+        }
+        let inner_val = if let Some(cond) = inner_only_cond {
+            let null = self.alloc(Node::Const { value: Value::Null });
+            self.alloc(Node::If {
+                condition: cond,
+                then: key_expr,
+                else_: null,
+            })
+        } else {
+            key_expr
+        };
+        let mut claimed_indices: Vec<usize> = inner_claimed.iter().map(|&(i, _)| i).collect();
+        if outer_corr_filters.is_empty() {
+            self.claim_count_internal_functions_unconnected(&claimed_indices);
+            return Some(Node::Aggregate {
+                function: AggregateOp::CountDistinctText,
+                collection: full_collection,
+                value: Vec::new(),
+                expression: Some(inner_val),
+                arg: None,
+            });
+        }
+        let count_all = self.alloc(Node::Aggregate {
+            function: AggregateOp::Count,
+            collection: full_collection.clone(),
+            value: Vec::new(),
+            expression: None,
+            arg: None,
+        });
+        let item_id = self.alloc(Node::SourceField {
+            path: Vec::new(),
+            frame: None,
+        });
+        let sc = SelfCorrelation {
+            outer_comp,
+            outer_source,
+            inner_comps,
+            inner_row_source: group.row_source.clone(),
+            inner_group: Some(group.group_by_idx),
+            outer_group,
+            full_collection: full_collection.clone(),
+            item_id,
+        };
+        let mut pred_cond: Option<NodeId> = None;
+        for (pred_feed, exclude) in outer_corr_filters {
+            let mut active = BTreeSet::new();
+            let mut visited = 0usize;
+            let mut cond = self.lower_self_correlated_expr(
+                pred_feed,
+                &sc,
+                ScalarExpectation::Any,
+                0,
+                &mut active,
+                &mut visited,
+                &mut claimed_indices,
+                active_counts,
+            )?;
+            if exclude {
+                cond = self.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![cond],
+                });
+            }
+            pred_cond = Some(match pred_cond {
+                Some(prev) => self.alloc(Node::Call {
+                    function: "and".into(),
+                    args: vec![prev, cond],
+                }),
+                None => cond,
+            });
+        }
+        let item_key = self.alloc(Node::Aggregate {
+            function: AggregateOp::ItemAt,
+            collection: full_collection,
+            value: Vec::new(),
+            expression: Some(inner_val),
+            arg: Some(item_id),
+        });
+        self.claim_count_internal_functions_unconnected(&claimed_indices);
+        Some(Node::SequenceAggregate {
+            function: AggregateOp::CountDistinctText,
+            sequence: SequenceExpr::Generate {
+                from: None,
+                to: count_all,
+                item: item_id,
+            },
+            predicate: pred_cond,
+            expression: Some(item_key),
+            arg: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn self_correlated_distinct_scalar_count(
+        &mut self,
+        idx: usize,
+        active_anchor: Option<&[String]>,
+        var_port_feed: u32,
+        base_feed: u32,
+        info: &VariableScalarInfo,
+        row_source_path: &SourcePath,
+        filters: &[(u32, bool)],
+        post_group_filters: &[(u32, bool)],
+        group_origin: Option<&GroupByOrigin>,
+        string_adapter_idx: Option<usize>,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<Node> {
+        if filters.is_empty() {
+            return None;
+        }
+        let var_owner = self.resolve_variable_owner(var_port_feed)?;
+        let base_owner = self.resolve_variable_owner(base_feed)?;
+        let inner_comps = BTreeSet::from([var_owner, base_owner]);
+        let source = *self.sources.get(row_source_path.source)?;
+        let (repeating, _) = split_at_innermost_repeating(&source.schema, &row_source_path.path);
+        if repeating.is_empty() {
+            return None;
+        }
+        let repeating_row = SourcePath {
+            source: row_source_path.source,
+            path: repeating,
+        };
+        let (outer_comp, outer_source, outer_group, full_collection) =
+            self.resolve_self_correlation_outer(idx, active_anchor, &repeating_row, &inner_comps)?;
+        let active_group_idx = group_origin.map(|g| g.group_by_idx);
+        if let Some(group) = group_origin {
+            let prov = self.collect_key_provenance(group);
+            if !self.is_group_invariant(
+                info.scalar_input,
+                group,
+                &prov,
+                None,
+                0,
+                &mut BTreeSet::new(),
+            ) {
+                return None;
+            }
+            for &(pred_feed, _) in post_group_filters {
+                if !self.expr_is_self_correlated_group_invariant(
+                    pred_feed,
+                    group,
+                    &prov,
+                    &inner_comps,
+                    outer_comp,
+                    0,
+                    &mut BTreeSet::new(),
+                ) {
+                    return None;
+                }
+            }
+        }
+        let coerced_to_string = string_adapter_idx.is_some();
+        let mut active = BTreeSet::new();
+        let mut visited = 0usize;
+        let mut inner_claimed = Vec::new();
+        let raw_expr = self.lower_group_scalar_expr_bounded(
+            info.scalar_input,
+            &repeating_row,
+            None,
+            active_group_idx,
+            if coerced_to_string {
+                ScalarExpectation::Any
+            } else {
+                ScalarExpectation::NullableString
+            },
+            None,
+            0,
+            &mut active,
+            &mut visited,
+            &mut inner_claimed,
+            active_counts,
+        )?;
+        let mut claimed_indices: Vec<usize> = inner_claimed.iter().map(|&(i, _)| i).collect();
+        let text_expr = if let Some(str_idx) = string_adapter_idx {
+            let present = self.alloc(Node::Call {
+                function: "exists".into(),
+                args: vec![raw_expr],
+            });
+            let as_text = self.alloc(Node::Call {
+                function: "string".into(),
+                args: vec![raw_expr],
+            });
+            let null = self.alloc(Node::Const { value: Value::Null });
+            claimed_indices.push(str_idx);
+            self.alloc(Node::If {
+                condition: present,
+                then: as_text,
+                else_: null,
+            })
+        } else {
+            raw_expr
+        };
+        let count_all = self.alloc(Node::Aggregate {
+            function: AggregateOp::Count,
+            collection: full_collection.clone(),
+            value: Vec::new(),
+            expression: None,
+            arg: None,
+        });
+        let item_id = self.alloc(Node::SourceField {
+            path: Vec::new(),
+            frame: None,
+        });
+        let sc = SelfCorrelation {
+            outer_comp,
+            outer_source,
+            inner_comps,
+            inner_row_source: repeating_row,
+            inner_group: active_group_idx,
+            outer_group,
+            full_collection: full_collection.clone(),
+            item_id,
+        };
+        let mut pred_cond: Option<NodeId> = None;
+        for &(pred_feed, exclude) in filters {
+            let mut p_active = BTreeSet::new();
+            let mut p_visited = 0usize;
+            let mut cond = self.lower_self_correlated_expr(
+                pred_feed,
+                &sc,
+                ScalarExpectation::Any,
+                0,
+                &mut p_active,
+                &mut p_visited,
+                &mut claimed_indices,
+                active_counts,
+            )?;
+            if exclude {
+                cond = self.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![cond],
+                });
+            }
+            pred_cond = Some(match pred_cond {
+                Some(prev) => self.alloc(Node::Call {
+                    function: "and".into(),
+                    args: vec![prev, cond],
+                }),
+                None => cond,
+            });
+        }
+        let item_text = self.alloc(Node::Aggregate {
+            function: AggregateOp::ItemAt,
+            collection: full_collection,
+            value: Vec::new(),
+            expression: Some(text_expr),
+            arg: Some(item_id),
+        });
+        self.claim_count_internal_functions_unconnected(&claimed_indices);
+        Some(Node::SequenceAggregate {
+            function: AggregateOp::CountDistinctText,
+            sequence: SequenceExpr::Generate {
+                from: None,
+                to: count_all,
+                item: item_id,
+            },
+            predicate: pred_cond,
+            expression: Some(item_text),
+            arg: None,
+        })
+    }
+
+    fn lower_nested_self_correlated_count(
+        &mut self,
+        fn_idx: usize,
+        row: &SourcePath,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<NodeId> {
+        if active_counts.len() >= MAX_NESTED_COUNT_DEPTH || !active_counts.insert(fn_idx) {
+            return None;
+        }
+        let result = (|| {
+            let comp = self.fn_components.get(fn_idx)?;
+            if comp.inputs.len() > 2 || self.input_feed(fn_idx, 2).is_some() {
+                return None;
+            }
+            let ctx_feed = self.input_feed(fn_idx, 0)?;
+            let seq_feed = self.input_feed(fn_idx, 1)?;
+            if declared_producer_count(seq_feed, self) != 1 {
+                return None;
+            }
+            let outer_raw = self.resolve_outer_context_source(ctx_feed)?;
+            let source = *self.sources.get(outer_raw.source)?;
+            let (outer_rep, _) = split_at_innermost_repeating(&source.schema, &outer_raw.path);
+            if outer_raw.source != row.source || !row.path.starts_with(&outer_rep) {
+                return None;
+            }
+            let anchor = self.context_path(row);
+            // Case 1: distinct-values
+            if let Some(&d_idx) = self.fn_by_output.get(&seq_feed)
+                && let Some(d_comp) = self.fn_components.get(d_idx)
+                && is_distinct_values(d_comp)
+                && d_comp.raw_filtered_count_pins_valid
+                && d_comp.raw_single_output_valid
+            {
+                let d_in = self.input_feed(d_idx, 0)?;
+                let (var_port_feed, string_adapter_idx) = if let Some(&str_idx) =
+                    self.fn_by_output.get(&d_in)
+                    && let Some(str_comp) = self.fn_components.get(str_idx)
+                    && str_comp.library == "core"
+                    && str_comp.kind == 5
+                    && str_comp.name == "string"
+                    && str_comp.raw_single_output_valid
+                    && str_comp.inputs.len() == 1
+                    && declared_producer_count(d_in, self) == 1
+                {
+                    (self.input_feed(str_idx, 0)?, Some(str_idx))
+                } else {
+                    (d_in, None)
+                };
+                let info = self.resolve_variable_scalar_info(var_port_feed)?;
+                if string_adapter_idx.is_none() && !info.is_string
+                    || string_adapter_idx.is_some() && info.xml_nillable
+                {
+                    return None;
+                }
+                let (row_source_path, base_feed, filters, post_group_filters, group_origin) =
+                    match &info.driver {
+                        VariableDriver::Filtered {
+                            row_source,
+                            base_feed,
+                            filters,
+                        } => (
+                            row_source.clone(),
+                            *base_feed,
+                            filters.clone(),
+                            Vec::new(),
+                            None,
+                        ),
+                        VariableDriver::Grouped {
+                            group,
+                            base_feed,
+                            filters,
+                        } => {
+                            let mut all = group.row_filters.clone();
+                            all.extend(filters.iter().copied());
+                            (
+                                group.row_source.clone(),
+                                *base_feed,
+                                all,
+                                filters.clone(),
+                                Some(group.clone()),
+                            )
+                        }
+                        _ => return None,
+                    };
+                let node = self.self_correlated_distinct_scalar_count(
+                    fn_idx,
+                    Some(&anchor),
+                    var_port_feed,
+                    base_feed,
+                    &info,
+                    &row_source_path,
+                    &filters,
+                    &post_group_filters,
+                    group_origin.as_ref(),
+                    string_adapter_idx,
+                    active_counts,
+                )?;
+                return Some(self.alloc(node));
+            }
+            // Case 2: group-by or filtered variable count
+            let (base_feed, filters) = self.unwrap_filter_chain(seq_feed)?;
+            if let Some(group) = self.resolve_group_by_source(base_feed, false) {
+                let node = self.self_correlated_group_by_count(
+                    fn_idx,
+                    Some(&anchor),
+                    &group,
+                    &filters,
+                    base_feed,
+                    active_counts,
+                )?;
+                return Some(self.alloc(node));
+            }
+            if let &[(pred_feed, exclude)] = filters.as_slice()
+                && let Some(row_source) = self.resolve_plain_source_group(base_feed)
+            {
+                let node = self.self_correlated_filtered_json_group_count(
+                    fn_idx,
+                    Some(&anchor),
+                    base_feed,
+                    &row_source,
+                    pred_feed,
+                    exclude,
+                    active_counts,
+                )?;
+                return Some(self.alloc(node));
+            }
+            None
+        })();
+        active_counts.remove(&fn_idx);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_self_correlated_expr(
+        &mut self,
+        feed: u32,
+        sc: &SelfCorrelation,
+        expectation: ScalarExpectation,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+        visited: &mut usize,
+        claimed_fns: &mut Vec<usize>,
+        active_counts: &mut BTreeSet<usize>,
+    ) -> Option<NodeId> {
+        *visited += 1;
+        if depth > MAX_PREDICATE_DEPTH
+            || *visited > MAX_PREDICATE_NODES
+            || !active.insert(feed)
+            || declared_producer_count(feed, self) != 1
+        {
+            return None;
+        }
+        let result = (|| {
+            if let Some(owner) = self.resolve_component_owner(feed) {
+                if sc.inner_comps.contains(&owner) {
+                    let info = self.resolve_variable_scalar_info(feed)?;
+                    if expectation == ScalarExpectation::NonNullString
+                        && (!info.is_string || info.nullable)
+                        || expectation == ScalarExpectation::NullableString && !info.is_string
+                    {
+                        return None;
+                    }
+                    let mut inner_active = BTreeSet::new();
+                    let mut inner_visited = 0usize;
+                    let mut inner_claimed = Vec::new();
+                    let inner_node = self.lower_group_scalar_expr_bounded(
+                        info.scalar_input,
+                        &sc.inner_row_source,
+                        None,
+                        sc.inner_group,
+                        expectation,
+                        None,
+                        0,
+                        &mut inner_active,
+                        &mut inner_visited,
+                        &mut inner_claimed,
+                        active_counts,
+                    )?;
+                    claimed_fns.extend(inner_claimed.into_iter().map(|(i, _)| i));
+                    return Some(self.alloc(Node::Aggregate {
+                        function: AggregateOp::ItemAt,
+                        collection: sc.full_collection.clone(),
+                        value: Vec::new(),
+                        expression: Some(inner_node),
+                        arg: Some(sc.item_id),
+                    }));
+                }
+                if owner == sc.outer_comp {
+                    let mut outer_active = BTreeSet::new();
+                    let mut outer_visited = 0usize;
+                    let mut outer_claimed = Vec::new();
+                    let outer_node = self.lower_group_scalar_expr_bounded(
+                        feed,
+                        &sc.outer_source,
+                        None,
+                        sc.outer_group,
+                        expectation,
+                        None,
+                        0,
+                        &mut outer_active,
+                        &mut outer_visited,
+                        &mut outer_claimed,
+                        active_counts,
+                    )?;
+                    claimed_fns.extend(outer_claimed.into_iter().map(|(i, _)| i));
+                    return Some(outer_node);
+                }
+                // Non-repeating document-global scalar on a physical source.
+                if let Some(field_path) = self.source_abs_path(feed)
+                    && let Some(src) = self.sources.get(field_path.source)
+                    && split_at_innermost_repeating(&src.schema, &field_path.path)
+                        .0
+                        .is_empty()
+                {
+                    let mut g_active = BTreeSet::new();
+                    let mut g_visited = 0usize;
+                    let mut g_claimed = Vec::new();
+                    let node = self.lower_group_scalar_expr_bounded(
+                        feed,
+                        &sc.outer_source,
+                        None,
+                        sc.outer_group,
+                        expectation,
+                        None,
+                        0,
+                        &mut g_active,
+                        &mut g_visited,
+                        &mut g_claimed,
+                        active_counts,
+                    )?;
+                    claimed_fns.extend(g_claimed.into_iter().map(|(i, _)| i));
+                    return Some(node);
+                }
+                return None;
+            }
+
+            let &fn_idx = self.fn_by_output.get(&feed)?;
+            let component = self.fn_components.get(fn_idx)?;
+            if component.library == "core" && component.kind == 2 && component.name == "constant" {
+                if !component.raw_single_output_valid
+                    || component.inputs.iter().any(Option::is_some)
+                {
+                    return None;
+                }
+                let (text, datatype) = component.constant.as_ref()?;
+                if expectation != ScalarExpectation::Any && datatype != "string" {
+                    return None;
+                }
+                let valid = match datatype.as_str() {
+                    "string" => true,
+                    "integer" | "int" | "long" => text.parse::<i64>().is_ok(),
+                    "decimal" | "double" | "float" => text.parse::<f64>().is_ok_and(f64::is_finite),
+                    "boolean" => matches!(text.as_str(), "true" | "false" | "1" | "0"),
+                    _ => false,
+                };
+                if !valid {
+                    return None;
+                }
+                return Some(self.alloc(Node::Const {
+                    value: parse_constant(text, datatype),
+                }));
+            }
+
+            if component.library == "core" && component.kind == 4 && component.name == "if-else" {
+                if !component.raw_single_output_valid || component.inputs.len() != 3 {
+                    return None;
+                }
+                let raw_cond_feed = self.input_feed(fn_idx, 0)?;
+                let then_feed = self.input_feed(fn_idx, 1)?;
+                let else_feed = self.input_feed(fn_idx, 2);
+                if else_feed.is_none() && expectation == ScalarExpectation::NonNullString {
+                    return None;
+                }
+                let cond_feed = if else_feed.is_none()
+                    && let Some(unwrapped) = self.unwrap_true_guard_filter_predicate(raw_cond_feed)
+                {
+                    unwrapped
+                } else {
+                    raw_cond_feed
+                };
+                let condition = self.lower_self_correlated_expr(
+                    cond_feed,
+                    sc,
+                    ScalarExpectation::Any,
+                    depth + 1,
+                    active,
+                    visited,
+                    claimed_fns,
+                    active_counts,
+                )?;
+                let then = self.lower_self_correlated_expr(
+                    then_feed,
+                    sc,
+                    expectation,
+                    depth + 1,
+                    active,
+                    visited,
+                    claimed_fns,
+                    active_counts,
+                )?;
+                let else_ = match else_feed {
+                    Some(ef) => self.lower_self_correlated_expr(
+                        ef,
+                        sc,
+                        expectation,
+                        depth + 1,
+                        active,
+                        visited,
+                        claimed_fns,
+                        active_counts,
+                    )?,
+                    None => self.alloc(Node::Const { value: Value::Null }),
+                };
+                claimed_fns.push(fn_idx);
+                return Some(self.alloc(Node::If {
+                    condition,
+                    then,
+                    else_,
+                }));
+            }
+
+            if component.kind != 5 || !component.raw_single_output_valid {
+                return None;
+            }
+
+            if component.library == "core" && component.name == "count" {
+                if expectation != ScalarExpectation::Any {
+                    return None;
+                }
+                let sub_ctx_feed = self.input_feed(fn_idx, 0)?;
+                let sub_owner = self.resolve_component_owner(sub_ctx_feed)?;
+                if sc.inner_comps.contains(&sub_owner) {
+                    let sub_node = self.lower_nested_self_correlated_count(
+                        fn_idx,
+                        &sc.inner_row_source,
+                        active_counts,
+                    )?;
+                    return Some(self.alloc(Node::Aggregate {
+                        function: AggregateOp::ItemAt,
+                        collection: sc.full_collection.clone(),
+                        value: Vec::new(),
+                        expression: Some(sub_node),
+                        arg: Some(sc.item_id),
+                    }));
+                }
+                if sub_owner == sc.outer_comp {
+                    return self.lower_nested_self_correlated_count(
+                        fn_idx,
+                        &sc.outer_source,
+                        active_counts,
+                    );
+                }
+                return None;
+            }
+
+            let (canonical, produces_string, arg_expectation) =
+                canonical_count_function(component, expectation)?;
+            if expectation != ScalarExpectation::Any && !produces_string {
+                return None;
+            }
+            let arity = component.inputs.len();
+            let mut arg_feeds = Vec::with_capacity(arity);
+            for pos in 0..arity {
+                arg_feeds.push(self.input_feed(fn_idx, pos)?);
+            }
+            let mut args = Vec::with_capacity(arity);
+            for arg_feed in arg_feeds {
+                args.push(self.lower_self_correlated_expr(
+                    arg_feed,
+                    sc,
+                    arg_expectation,
+                    depth + 1,
+                    active,
+                    visited,
+                    claimed_fns,
+                    active_counts,
+                )?);
+            }
+            claimed_fns.push(fn_idx);
+            let node_id = if canonical == "and" && args.len() >= 2 {
+                // Short-circuit self-correlated conjunctions so expensive inner
+                // `ItemAt` evaluations are skipped once an earlier key fails.
+                let false_const = self.alloc(Node::Const {
+                    value: Value::Bool(false),
+                });
+                let mut iter = args.into_iter().rev();
+                let mut acc = iter.next()?;
+                for cond in iter {
+                    acc = self.alloc(Node::If {
+                        condition: cond,
+                        then: acc,
+                        else_: false_const,
+                    });
+                }
+                acc
+            } else if canonical == "or" && args.len() >= 2 {
+                let true_const = self.alloc(Node::Const {
+                    value: Value::Bool(true),
+                });
+                let mut iter = args.into_iter().rev();
+                let mut acc = iter.next()?;
+                for cond in iter {
+                    acc = self.alloc(Node::If {
+                        condition: cond,
+                        then: true_const,
+                        else_: acc,
+                    });
+                }
+                acc
+            } else if canonical == "string" && expectation == ScalarExpectation::NullableString {
+                let arg = args[0];
+                let present = self.alloc(Node::Call {
+                    function: "exists".into(),
+                    args: vec![arg],
+                });
+                let as_text = self.alloc(Node::Call {
+                    function: canonical.into(),
+                    args,
+                });
+                let null = self.alloc(Node::Const { value: Value::Null });
+                self.alloc(Node::If {
+                    condition: present,
+                    then: as_text,
+                    else_: null,
+                })
+            } else {
+                self.alloc(Node::Call {
+                    function: canonical.into(),
+                    args,
+                })
+            };
+            Some(node_id)
+        })();
+        active.remove(&feed);
+        result
+    }
+}
+
+fn is_terminal_json_item(variable: &SchemaComponent) -> bool {
+    variable.format == ComponentFormat::Json
+        && variable.is_variable
+        && variable
+            .port_declarations
+            .as_ref()
+            .is_some_and(|facts| facts.terminal_json_item())
+}
+
+fn canonical_count_function(
+    component: &FnComponent,
+    expectation: ScalarExpectation,
+) -> Option<(&str, bool, ScalarExpectation)> {
+    if component.library == "core" && component.name == "matches" {
+        return matches!(component.inputs.len(), 2 | 3).then_some((
+            "matches",
+            false,
+            ScalarExpectation::Any,
+        ));
+    }
+    let canonical = map_component_name(component)?;
+    let (arity_ok, produces_string, arg_expectation) = match (component.library.as_str(), canonical)
+    {
+        (
+            "core",
+            "equal" | "not_equal" | "less_than" | "less_or_equal" | "greater_than"
+            | "greater_or_equal",
+        ) => (component.inputs.len() == 2, false, ScalarExpectation::Any),
+        ("lang", "match_pattern") => (component.inputs.len() == 2, false, ScalarExpectation::Any),
+        ("core", "and" | "or" | "add" | "subtract" | "multiply") => {
+            (component.inputs.len() >= 2, false, ScalarExpectation::Any)
+        }
+        ("core", "not" | "exists") | ("core" | "lang", "is_empty") => {
+            (component.inputs.len() == 1, false, ScalarExpectation::Any)
+        }
+        ("core", "to_number") => (component.inputs.len() == 1, false, ScalarExpectation::Any),
+        ("core", "string") => (component.inputs.len() == 1, true, ScalarExpectation::Any),
+        ("core", "concat") => (!component.inputs.is_empty(), true, ScalarExpectation::Any),
+        ("core", "substring_before" | "substring_after") => {
+            (component.inputs.len() == 2, true, ScalarExpectation::Any)
+        }
+        ("core" | "lang", "trim" | "left_trim" | "right_trim" | "normalize_space") => (
+            component.inputs.len() == 1,
+            true,
+            ScalarExpectation::NonNullString,
+        ),
+        ("core" | "db", "substitute_missing") => (
+            component.inputs.len() == 2,
+            expectation != ScalarExpectation::Any,
+            expectation,
+        ),
+        _ => return None,
+    };
+    arity_ok.then_some((canonical, produces_string, arg_expectation))
 }
 
 fn json_array_input_role(variable: &SchemaComponent, key: u32) -> Option<JsonArrayRole> {

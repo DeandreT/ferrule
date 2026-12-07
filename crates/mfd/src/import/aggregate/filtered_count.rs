@@ -887,16 +887,35 @@ impl GraphBuilder<'_> {
                 }
                 let anchor = scopes.enclosing_anchor(path);
                 match self.aggregate_earlier(AggregateOp::Count, index, Some(&anchor)) {
-                    Err(_) => {
+                    Err(reason) => {
                         // The unchanged earlier recognizer owns this failure;
-                        // retain its ordinary cached refusal and warning once.
-                        let node = self.fn_node(index);
+                        // retain its ordinary cached refusal and warning once,
+                        // unless unanchored eager lowering succeeded for a
+                        // context-dependent Count whose outer frame is inactive
+                        // at this receiving scope.
+                        let cached_non_fallback = self.fn_nodes.get(&index).is_some_and(|id| {
+                            !matches!(
+                                self.graph.nodes.get(id),
+                                Some(Node::Const {
+                                    value: Value::Int(0)
+                                })
+                            )
+                        });
+                        let node = if cached_non_fallback {
+                            let fallback = self.unsupported_aggregate_call(
+                                "count",
+                                &format!("cannot import its sequence: {reason}"),
+                            );
+                            self.alloc(fallback)
+                        } else {
+                            self.fn_node(index)
+                        };
                         self.materialized_counts.earlier(index, node);
                         return Ok(node);
                     }
                     Ok(super::AggregateRoute::Existing(Some(node))) => {
                         let node = self.alloc(node);
-                        self.materialized_counts.earlier(index, node);
+                        self.materialized_counts.earlier_proved(index, node);
                         return Ok(node);
                     }
                     Ok(super::AggregateRoute::Existing(None)) => {
