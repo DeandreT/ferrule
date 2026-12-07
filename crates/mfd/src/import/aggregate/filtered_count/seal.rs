@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 pub(in crate::import) struct CountSeal {
     pub(super) failure: Option<String>,
     earlier: BTreeSet<(usize, NodeId)>,
+    earlier_proved: BTreeSet<usize>,
     pub(super) receipts: BTreeMap<UseId, Receipt>,
     pub(super) templates: BTreeSet<NodeId>,
     pub(super) budget: Option<CountConstruction>,
@@ -25,12 +26,16 @@ impl Clone for CountSeal {
             return Self {
                 failure: self.failure.clone(),
                 earlier: self.earlier.clone(),
+                earlier_proved: self.earlier_proved.clone(),
                 ..Self::default()
             };
         };
         let copy = (|| {
             budget.claim(
-                self.earlier.len() + self.templates.len() + self.receipts.len(),
+                self.earlier.len()
+                    + self.earlier_proved.len()
+                    + self.templates.len()
+                    + self.receipts.len(),
                 self.failure.as_ref().map_or(0, String::len),
                 0,
             )?;
@@ -68,6 +73,7 @@ impl Clone for CountSeal {
             Ok::<_, String>(Self {
                 failure: self.failure.clone(),
                 earlier: self.earlier.clone(),
+                earlier_proved: self.earlier_proved.clone(),
                 receipts,
                 templates: self.templates.clone(),
                 budget: Some(budget.clone()),
@@ -83,6 +89,10 @@ impl Clone for CountSeal {
 impl CountSeal {
     pub(in crate::import) fn earlier(&mut self, index: usize, node: NodeId) {
         self.earlier.insert((index, node));
+    }
+    pub(in crate::import) fn earlier_proved(&mut self, index: usize, node: NodeId) {
+        self.earlier.insert((index, node));
+        self.earlier_proved.insert(index);
     }
 }
 
@@ -186,29 +196,35 @@ impl CountProofTable {
         if let Some(reason) = &seal.failure {
             return Err(format!("physical filtered count: {reason}"));
         }
-        let earlier = |candidate: &Candidate| {
+        let earlier = |id: usize, candidate: &Candidate| {
             candidate.registration.is_some_and(|i| {
                 seal.earlier
                     .iter()
                     .any(|(index, node)| *index == i && project.graph.nodes.contains_key(node))
+                    || (seal.earlier_proved.contains(&i)
+                        && !self.uses.iter().any(|(use_id, use_)| {
+                            use_.candidate == id && seal.receipts.contains_key(use_id)
+                        }))
             })
         };
-        if self.candidates.iter().all(|c| !c.connected || earlier(c)) {
+        if self
+            .candidates
+            .iter()
+            .enumerate()
+            .all(|(id, c)| !c.connected || earlier(id, c))
+        {
             return Ok(());
         }
-        budget.claim(self.candidates.len() + seal.earlier.len() + 1, 0, 0)?;
+        budget.claim(
+            self.candidates.len() + seal.earlier.len() + seal.earlier_proved.len() + 1,
+            0,
+            0,
+        )?;
         let physical = self
             .candidates
             .iter()
             .enumerate()
-            .filter(|(_, c)| {
-                c.connected
-                    && !c.registration.is_some_and(|i| {
-                        seal.earlier.iter().any(|(index, node)| {
-                            *index == i && project.graph.nodes.contains_key(node)
-                        })
-                    })
-            })
+            .filter(|&(id, c)| c.connected && !earlier(id, c))
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
         if physical.is_empty() {
