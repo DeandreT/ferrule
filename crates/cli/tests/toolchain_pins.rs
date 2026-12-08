@@ -112,8 +112,8 @@ fn dotnet_sdk_comes_from_global_json() -> anyhow::Result<()> {
 #[test]
 fn site_build_uses_a_pinned_trunk_and_the_committed_lockfile() -> anyhow::Result<()> {
     let site = read(".github/workflows/site.yml")?;
-    assert!(site.contains("version: v0.16.0"));
-    assert!(!site.contains("version: latest"));
+    assert!(site.contains("tool: trunk@0.21.14"));
+    assert!(!site.contains("trunk@latest"));
     assert!(site.contains("git diff --exit-code -- Cargo.lock"));
     Ok(())
 }
