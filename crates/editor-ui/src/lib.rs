@@ -8,6 +8,7 @@
 
 mod command;
 mod document;
+pub mod mapping_checks;
 mod selection;
 mod snapshot_history;
 
