@@ -106,9 +106,11 @@ jobs:
 
       - name: Setup job-local mold linker
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          python3 -B scripts/ci/setup-mold.py
-          mold --version
+        run: python3 -B scripts/ci/setup-mold.py
+
+      - name: Verify mold linker
+        if: matrix.os == 'ubuntu-latest'
+        run: mold --version
 
       - uses: Swatinem/rust-cache@v2
         with:

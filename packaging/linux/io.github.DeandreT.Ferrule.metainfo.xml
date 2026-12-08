@@ -20,7 +20,7 @@
   <url type="bugtracker">https://github.com/DeandreT/ferrule/issues</url>
   <url type="vcs-browser">https://github.com/DeandreT/ferrule</url>
   <releases>
-    <release version="0.1.0" date="2026-12-07">
+    <release version="0.1.0" date="2026-12-08">
       <description>
         <p>Initial release of Ferrule.</p>
       </description>
