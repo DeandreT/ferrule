@@ -4,6 +4,12 @@ ferrule is an open-source graphical data mapper written in Rust. Connect source
 fields to target fields in the editor, then run the saved mapping from the CLI.
 For example, turn nested XML orders into one CSV row per item.
 
+## Download
+
+Prebuilt archives (`ferrule`, `ferrule-gui`, and `ferrule-pdf-worker`) for
+Linux, Windows, and macOS are available on
+[GitHub Releases](https://github.com/DeandreT/ferrule/releases).
+
 ## Quick start
 
 From the repository root, with [rustup](https://rustup.rs/) installed:

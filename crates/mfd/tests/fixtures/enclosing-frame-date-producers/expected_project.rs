@@ -3,6 +3,7 @@ use ir::{ItemCountRange, ScalarType, SchemaNode, Value};
 use mapping::{Binding, FormatOptions, Graph, Node, Project, Scope, ScopeIteration, ScopeSequence};
 use std::collections::BTreeMap;
 
+#[allow(clippy::duplicate_mod)]
 #[path = "../../../../format-xml/tests/support/no_namespace.rs"]
 mod no_namespace;
 
