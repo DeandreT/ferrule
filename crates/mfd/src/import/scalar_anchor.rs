@@ -147,7 +147,9 @@ impl GraphBuilder<'_> {
             {
                 return Some(node);
             }
-            if let Some(node) = self.singleton_filter_at_anchor(index, key, &[], active_anchor) {
+            if super::json_variable::scalar_lowering::needs_direct_anchored_lowering(self, key)
+                && let Some(node) = self.singleton_filter_at_anchor(index, key, &[], active_anchor)
+            {
                 return Some(node);
             }
         }

@@ -470,7 +470,9 @@ pub(in crate::import) fn needs_direct_anchored_lowering(
             continue;
         };
         let fc = &builder.fn_components[idx];
-        if is_filter(fc) || is_single_first_window_component(builder, idx) {
+        if true_filter_gate(builder, feed).is_some()
+            || is_single_first_window_component(builder, idx)
+        {
             return true;
         }
         if fc.kind == 5 && aggregate_op(&fc.name).is_some() {

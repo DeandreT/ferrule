@@ -348,7 +348,18 @@ impl GraphBuilder<'_> {
         }
         let inferred_anchor = match anchor {
             Some(anchor) => anchor.to_vec(),
-            None => self.infer_single_framed_anchor(&[value, predicate])?,
+            None if predicate_feed != raw_predicate_feed
+                || super::json_variable::scalar_lowering::needs_direct_anchored_lowering(
+                    self, value_feed,
+                )
+                || super::json_variable::scalar_lowering::needs_direct_anchored_lowering(
+                    self,
+                    predicate_feed,
+                ) =>
+            {
+                self.infer_single_framed_anchor(&[value, predicate])?
+            }
+            None => Vec::new(),
         };
         let available = Some(inferred_anchor.as_slice());
         if !self.filter_expression_supported(value, available, &mut BTreeSet::new())
