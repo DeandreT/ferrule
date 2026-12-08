@@ -398,6 +398,14 @@ impl GraphBuilder<'_> {
         if let Some(node) = self.dynamic_xml_variable_lookup_node(key) {
             return Some(node);
         }
+        if let Some(node) =
+            super::json_variable::scalar_lowering::lower_lookup_variable_scalar(self, key, None)
+        {
+            return Some(node);
+        }
+        if let Some(scalar_input) = self.constructed_array_scalar_input(key) {
+            return self.value_node(scalar_input);
+        }
         if let Some(intermediate) = self.intermediate_feed(key) {
             if intermediate.suffix.is_empty() {
                 if let Some(node) = self.xml_mixed_content_node(&intermediate) {
@@ -536,6 +544,11 @@ impl GraphBuilder<'_> {
             return Some(self.sequence_item(idx));
         }
         if sequence_window_component(&self.fn_components[idx]).is_some() {
+            if let Some(node) =
+                super::json_variable::scalar_lowering::lower_single_first_scalar(self, idx, None)
+            {
+                return Some(node);
+            }
             return self
                 .input_feed(idx, 0)
                 .and_then(|feed| self.value_node(feed));
@@ -1024,7 +1037,7 @@ impl GraphBuilder<'_> {
                 .is_some_and(|node| matches!(node.kind, SchemaKind::Group { .. }))
         });
         let computed_source = (!direct_group_source)
-            .then(|| self.computed_iteration_source(from))
+            .then(|| self.computed_scalar_iteration_source(from))
             .flatten();
         let filter_after_grouping = if order_issue
             == Some("applies filter after group-by, which cannot be represented exactly")

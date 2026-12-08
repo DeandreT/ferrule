@@ -65,7 +65,7 @@ pub(super) fn try_lower(
     scopes: &mut ScopeBuilder,
 ) -> bool {
     let enclosing_anchor = scopes.enclosing_anchor(target_path);
-    if !can_lower(
+    if can_lower(
         target,
         target_path,
         target_port,
@@ -75,22 +75,358 @@ pub(super) fn try_lower(
         &enclosing_anchor,
         builder,
     ) {
+        let mut candidate_graph = builder.clone();
+        if let Some(condition) =
+            build_presence_condition(raw_feed, &enclosing_anchor, &mut candidate_graph)
+            && candidate_graph.warnings == builder.warnings
+        {
+            *builder = candidate_graph;
+            let scope = scopes.ensure_scope(target_path);
+            scope.iteration = ScopeIteration::OptionalPresence { condition };
+            scope.iteration_output = IterationOutput::Repeated;
+            return true;
+        }
+    }
+    try_lower_extended_presence(
+        target,
+        target_path,
+        target_port,
+        raw_feed,
+        has_inherited_filter,
+        &enclosing_anchor,
+        builder,
+        scopes,
+    )
+}
+
+/// Returns true when `target` is an EDI component whose declared clones at
+/// `path` are driven by enclosing-frame conditional/filtered scalar presence
+/// drivers rather than the XML-target `conditional_group_driver` contract.
+pub(super) fn is_edi_clone_presence_target(
+    target: &SchemaComponent,
+    path: &[String],
+    feeds: &[u32],
+    builder: &GraphBuilder<'_>,
+) -> bool {
+    target.format == ComponentFormat::Edi
+        && !target.has_target_node_controls
+        && schema_node_at(&target.schema, path)
+            .is_some_and(|node| node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
+        && feeds
+            .iter()
+            .all(|&feed| !is_repeating_structural_feed(feed, builder))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_lower_extended_presence(
+    target: &SchemaComponent,
+    target_path: &[String],
+    target_port: Option<u32>,
+    raw_feed: u32,
+    has_inherited_filter: bool,
+    enclosing_anchor: &[String],
+    builder: &mut GraphBuilder<'_>,
+    scopes: &mut ScopeBuilder,
+) -> bool {
+    if target.format != ComponentFormat::Edi
+        || target.has_target_node_controls
+        || has_inherited_filter
+        || !schema_node_at(&target.schema, target_path)
+            .is_some_and(|node| node.repeating && matches!(node.kind, SchemaKind::Group { .. }))
+        || !unique_driver_port(target, target_path, target_port, raw_feed, builder)
+    {
         return false;
     }
-    let mut candidate_graph = builder.clone();
-    let Some(condition) =
-        build_presence_condition(raw_feed, &enclosing_anchor, &mut candidate_graph)
-    else {
-        return false;
+
+    let mut candidate = builder.clone();
+    let condition = if let Some(&idx) = candidate.fn_by_output.get(&raw_feed)
+        && is_filter(&candidate.fn_components[idx])
+    {
+        let Some(branch) = candidate.fn_components[idx]
+            .output_pins
+            .iter()
+            .take(2)
+            .position(|pin| *pin == Some(raw_feed))
+        else {
+            return false;
+        };
+        let Some(nodes_feed) = candidate.input_feed(idx, 0) else {
+            return false;
+        };
+        let Some(raw_pred_feed) = candidate.input_feed(idx, 1) else {
+            return false;
+        };
+        if is_repeating_structural_feed(nodes_feed, &candidate) {
+            return false;
+        }
+        let (pred_feed, pred_inv) =
+            crate::import::json_variable::scalar_lowering::true_filter_gate(
+                &candidate,
+                raw_pred_feed,
+            )
+            .unwrap_or((raw_pred_feed, false));
+        let Some(mut pred) = candidate.scalar_node_at_anchor(pred_feed, enclosing_anchor) else {
+            return false;
+        };
+        if pred_inv != (branch == 1) {
+            pred = candidate.alloc(Node::Call {
+                function: "not".into(),
+                args: vec![pred],
+            });
+        }
+        if !valid_extended_enclosing_scalar_graph(pred, enclosing_anchor, &candidate) {
+            return false;
+        }
+        let safe_pred =
+            crate::import::json_variable::scalar_lowering::safe_bool_node(&mut candidate, pred);
+        if literal_constant_value(nodes_feed, &candidate)
+            .is_some_and(|val| !matches!(val, Value::Null))
+        {
+            safe_pred
+        } else {
+            let Some(val) = candidate.scalar_node_at_anchor(nodes_feed, enclosing_anchor) else {
+                return false;
+            };
+            if !valid_extended_enclosing_scalar_graph(val, enclosing_anchor, &candidate) {
+                return false;
+            }
+            let val_exists = candidate.alloc(Node::Call {
+                function: "exists".into(),
+                args: vec![val],
+            });
+            let no = candidate.alloc(Node::Const {
+                value: Value::Bool(false),
+            });
+            candidate.alloc(Node::If {
+                condition: val_exists,
+                then: safe_pred,
+                else_: no,
+            })
+        }
+    } else {
+        if is_repeating_structural_feed(raw_feed, &candidate) {
+            return false;
+        }
+        // Only admit true-gated conditional or single-first scalar drivers here
+        // so plain `core:exists` conditionals and other unsupported feeds keep
+        // their existing refusal behavior.
+        let is_admitted_extended = candidate
+            .fn_by_output
+            .get(&raw_feed)
+            .and_then(|&idx| {
+                let fc = candidate.fn_components.get(idx)?;
+                let true_gated_if_else = fc.library == "core"
+                    && fc.kind == 4
+                    && fc.name == "if-else"
+                    && candidate.input_feed(idx, 0).is_some_and(|cond| {
+                        crate::import::json_variable::scalar_lowering::true_filter_gate(
+                            &candidate, cond,
+                        )
+                        .is_some()
+                    });
+                Some(
+                    true_gated_if_else
+                        || crate::import::first_presence::is_single_first_window_component(
+                            &candidate, idx,
+                        ),
+                )
+            })
+            .unwrap_or(false);
+        if !is_admitted_extended {
+            return false;
+        }
+        let Some(val) = candidate.scalar_node_at_anchor(raw_feed, enclosing_anchor) else {
+            return false;
+        };
+        if !valid_extended_enclosing_scalar_graph(val, enclosing_anchor, &candidate) {
+            return false;
+        }
+        candidate.alloc(Node::Call {
+            function: "exists".into(),
+            args: vec![val],
+        })
     };
-    if candidate_graph.warnings != builder.warnings {
+
+    if candidate.warnings != builder.warnings {
         return false;
     }
-    *builder = candidate_graph;
+    *builder = candidate;
     let scope = scopes.ensure_scope(target_path);
     scope.iteration = ScopeIteration::OptionalPresence { condition };
     scope.iteration_output = IterationOutput::Repeated;
     true
+}
+
+fn is_repeating_structural_feed(feed: u32, builder: &GraphBuilder<'_>) -> bool {
+    if let Some(sp) = builder.source_abs_path(feed) {
+        return builder
+            .schema_node(&sp)
+            .is_none_or(|node| node.repeating || !node.is_scalar());
+    }
+    if let Some(intermediate) = builder.intermediate_feed(feed) {
+        if intermediate.control.is_some() {
+            return true;
+        }
+        return is_repeating_structural_feed(intermediate.feed, builder);
+    }
+    if let Some(&idx) = builder.fn_by_output.get(&feed) {
+        let fc = &builder.fn_components[idx];
+        if crate::import::first_presence::is_single_first_window_component(builder, idx) {
+            return false;
+        }
+        return is_sequence_producer(fc)
+            || is_sequence_window(fc)
+            || is_sort(fc)
+            || is_distinct_values(fc)
+            || is_db_where(fc)
+            || is_group_into_blocks(fc)
+            || is_group_starting_with(fc)
+            || is_group_adjacent(fc)
+            || is_group_ending_with(fc)
+            || (fc.library == "core" && fc.kind == 5 && fc.name == "group-by");
+    }
+    false
+}
+
+pub(super) fn valid_extended_enclosing_scalar_graph(
+    root: NodeId,
+    enclosing_anchor: &[String],
+    builder: &GraphBuilder<'_>,
+) -> bool {
+    let mut visiting = BTreeSet::new();
+    let mut validated = BTreeSet::new();
+    let mut remaining = MAX_VISITS * 4;
+    valid_extended_enclosing_scalar_node(
+        root,
+        enclosing_anchor,
+        builder,
+        &mut visiting,
+        &mut validated,
+        &mut remaining,
+    )
+}
+
+fn valid_extended_enclosing_scalar_node(
+    node_id: NodeId,
+    enclosing_anchor: &[String],
+    builder: &GraphBuilder<'_>,
+    visiting: &mut BTreeSet<NodeId>,
+    validated: &mut BTreeSet<NodeId>,
+    remaining: &mut usize,
+) -> bool {
+    if validated.contains(&node_id) {
+        return true;
+    }
+    if visiting.len() >= MAX_DEPTH || *remaining == 0 || !visiting.insert(node_id) {
+        return false;
+    }
+    *remaining -= 1;
+    let valid = match builder.graph.nodes.get(&node_id) {
+        Some(Node::Const { .. } | Node::RuntimeParameter { .. } | Node::RuntimeValue { .. }) => {
+            true
+        }
+        Some(Node::RuntimeParameterDefault { default, .. }) => {
+            valid_extended_enclosing_scalar_node(
+                *default,
+                enclosing_anchor,
+                builder,
+                visiting,
+                validated,
+                remaining,
+            )
+        }
+        Some(Node::SourceField { path, frame }) => {
+            !path.is_empty()
+                && source_field_valid_in_anchor(path, frame.as_deref(), enclosing_anchor, builder)
+        }
+        Some(Node::Position { .. }) => !enclosing_anchor.is_empty(),
+        Some(Node::Call { function, args }) => {
+            !matches!(function.as_str(), "random" | "create_guid" | "concat")
+                && !function.starts_with("unsupported:")
+                && !function.starts_with("json_parse_")
+                && !function.starts_with("flextext_")
+                && !function.starts_with("json_serialize")
+                && !function.starts_with("xml_serialize")
+                && args.iter().all(|arg| {
+                    valid_extended_enclosing_scalar_node(
+                        *arg,
+                        enclosing_anchor,
+                        builder,
+                        visiting,
+                        validated,
+                        remaining,
+                    )
+                })
+        }
+        Some(Node::If {
+            condition,
+            then,
+            else_,
+        }) => [*condition, *then, *else_].into_iter().all(|child| {
+            valid_extended_enclosing_scalar_node(
+                child,
+                enclosing_anchor,
+                builder,
+                visiting,
+                validated,
+                remaining,
+            )
+        }),
+        Some(Node::ValueMap { input, .. }) => valid_extended_enclosing_scalar_node(
+            *input,
+            enclosing_anchor,
+            builder,
+            visiting,
+            validated,
+            remaining,
+        ),
+        Some(Node::Lookup { matches, .. }) => valid_extended_enclosing_scalar_node(
+            *matches,
+            enclosing_anchor,
+            builder,
+            visiting,
+            validated,
+            remaining,
+        ),
+        Some(Node::CollectionFind { .. }) => true,
+        Some(Node::Aggregate { arg, .. }) => arg.is_none_or(|arg| {
+            valid_extended_enclosing_scalar_node(
+                arg,
+                enclosing_anchor,
+                builder,
+                visiting,
+                validated,
+                remaining,
+            )
+        }),
+        Some(Node::SequenceAggregate { sequence, arg, .. }) => {
+            sequence.inputs().into_iter().all(|input| {
+                valid_extended_enclosing_scalar_node(
+                    input,
+                    enclosing_anchor,
+                    builder,
+                    visiting,
+                    validated,
+                    remaining,
+                )
+            }) && arg.is_none_or(|arg| {
+                valid_extended_enclosing_scalar_node(
+                    arg,
+                    enclosing_anchor,
+                    builder,
+                    visiting,
+                    validated,
+                    remaining,
+                )
+            })
+        }
+        _ => false,
+    };
+    visiting.remove(&node_id);
+    if valid {
+        validated.insert(node_id);
+    }
+    valid
 }
 
 /// Returns the sole declared clone marker at `path` when `path` declares two or

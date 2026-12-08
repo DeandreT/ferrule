@@ -4352,6 +4352,538 @@ impl GraphBuilder<'_> {
         active.remove(&feed);
         result
     }
+
+    /// Lowers a scalar aggregate (`Sum`, `Min`, `Max`, `Avg`) over a filtered
+    /// constructed JSON array variable (such as `sum(OrderTotalDetails.quantity)`
+    /// where `OrderTotalDetails` filters a `compute-when=once` array variable
+    /// against an outer enclosing source frame).
+    pub(super) fn filtered_variable_scalar_aggregate(
+        &mut self,
+        op: AggregateOp,
+        idx: usize,
+        active_anchor: Option<&[String]>,
+        sequence_feed: u32,
+        input_count: usize,
+        arg_feed: Option<u32>,
+    ) -> Option<Node> {
+        if !matches!(
+            op,
+            AggregateOp::Sum | AggregateOp::Min | AggregateOp::Max | AggregateOp::Avg
+        ) || input_count > 2
+            || arg_feed.is_some()
+            || declared_producer_count(sequence_feed, self) != 1
+        {
+            return None;
+        }
+        let info = self.resolve_variable_scalar_info(sequence_feed)?;
+        let VariableDriver::Filtered {
+            row_source,
+            base_feed,
+            filters,
+        } = info.driver
+        else {
+            return None;
+        };
+        if filters.is_empty() {
+            return None;
+        }
+        let var_owner = self.resolve_variable_owner(sequence_feed)?;
+        let base_owner = self.resolve_variable_owner(base_feed)?;
+        let inner_comps = BTreeSet::from([var_owner, base_owner]);
+        let mut active_counts = BTreeSet::from([idx]);
+
+        if let Some((outer_comp, outer_source, outer_group, full_collection)) =
+            self.resolve_self_correlation_outer(idx, active_anchor, &row_source, &inner_comps)
+        {
+            let count_all = self.alloc(Node::Aggregate {
+                function: AggregateOp::Count,
+                collection: full_collection.clone(),
+                value: Vec::new(),
+                expression: None,
+                arg: None,
+            });
+            let item_id = self.alloc(Node::SourceField {
+                path: Vec::new(),
+                frame: None,
+            });
+            let sc = SelfCorrelation {
+                outer_comp,
+                outer_source,
+                inner_comps,
+                inner_row_source: row_source.clone(),
+                inner_group: None,
+                outer_group,
+                full_collection: full_collection.clone(),
+                item_id,
+            };
+            let mut claimed_indices = Vec::new();
+            let mut pred_cond: Option<NodeId> = None;
+            for (pred_feed, exclude) in filters {
+                let mut active = BTreeSet::new();
+                let mut visited = 0usize;
+                let mut cond = self.lower_self_correlated_expr(
+                    pred_feed,
+                    &sc,
+                    ScalarExpectation::Any,
+                    0,
+                    &mut active,
+                    &mut visited,
+                    &mut claimed_indices,
+                    &mut active_counts,
+                )?;
+                if exclude {
+                    cond = self.alloc(Node::Call {
+                        function: "not".into(),
+                        args: vec![cond],
+                    });
+                }
+                pred_cond = Some(match pred_cond {
+                    Some(prev) => self.alloc(Node::Call {
+                        function: "and".into(),
+                        args: vec![prev, cond],
+                    }),
+                    None => cond,
+                });
+            }
+            let mut val_active = BTreeSet::new();
+            let mut val_visited = 0usize;
+            let mut val_claimed = Vec::new();
+            let val_expr = self.lower_group_scalar_expr_bounded(
+                info.scalar_input,
+                &row_source,
+                None,
+                None,
+                ScalarExpectation::Any,
+                None,
+                0,
+                &mut val_active,
+                &mut val_visited,
+                &mut val_claimed,
+                &mut active_counts,
+            )?;
+            claimed_indices.extend(val_claimed.iter().map(|&(i, _)| i));
+            let item_val = self.alloc(Node::Aggregate {
+                function: AggregateOp::ItemAt,
+                collection: full_collection,
+                value: Vec::new(),
+                expression: Some(val_expr),
+                arg: Some(item_id),
+            });
+            self.claim_count_internal_functions_unconnected(&claimed_indices);
+            return Some(Node::SequenceAggregate {
+                function: op,
+                sequence: SequenceExpr::Generate {
+                    from: None,
+                    to: count_all,
+                    item: item_id,
+                },
+                predicate: pred_cond,
+                expression: Some(item_val),
+                arg: None,
+            });
+        }
+
+        // Cross-document / non-self-correlated filtered variable aggregate.
+        let ctx = self.validate_json_count_context(idx, &row_source).ok()?;
+        let outer_ctx = match &ctx {
+            Some(CountContext::OtherSource(outer)) => Some(outer.clone()),
+            _ => None,
+        };
+        let collection = self.count_collection_path(&row_source, ctx.as_ref(), active_anchor)?;
+        let mut claimed_fns = Vec::new();
+        let mut pred_cond: Option<NodeId> = None;
+        for (pred_feed, exclude) in filters {
+            let mut active = BTreeSet::new();
+            let mut visited = 0usize;
+            let mut cond = self.lower_group_scalar_expr_bounded(
+                pred_feed,
+                &row_source,
+                outer_ctx.as_ref(),
+                None,
+                ScalarExpectation::Any,
+                None,
+                0,
+                &mut active,
+                &mut visited,
+                &mut claimed_fns,
+                &mut active_counts,
+            )?;
+            if exclude {
+                cond = self.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![cond],
+                });
+            }
+            pred_cond = Some(match pred_cond {
+                Some(prev) => self.alloc(Node::Call {
+                    function: "and".into(),
+                    args: vec![prev, cond],
+                }),
+                None => cond,
+            });
+        }
+        let mut val_active = BTreeSet::new();
+        let mut val_visited = 0usize;
+        let val_expr = self.lower_group_scalar_expr_bounded(
+            info.scalar_input,
+            &row_source,
+            outer_ctx.as_ref(),
+            None,
+            ScalarExpectation::Any,
+            None,
+            0,
+            &mut val_active,
+            &mut val_visited,
+            &mut claimed_fns,
+            &mut active_counts,
+        )?;
+        let count_all = self.alloc(Node::Aggregate {
+            function: AggregateOp::Count,
+            collection: collection.clone(),
+            value: Vec::new(),
+            expression: None,
+            arg: None,
+        });
+        let item_id = self.alloc(Node::SourceField {
+            path: Vec::new(),
+            frame: None,
+        });
+        let item_pred = pred_cond.map(|cond| {
+            self.alloc(Node::Aggregate {
+                function: AggregateOp::ItemAt,
+                collection: collection.clone(),
+                value: Vec::new(),
+                expression: Some(cond),
+                arg: Some(item_id),
+            })
+        });
+        let item_val = self.alloc(Node::Aggregate {
+            function: AggregateOp::ItemAt,
+            collection,
+            value: Vec::new(),
+            expression: Some(val_expr),
+            arg: Some(item_id),
+        });
+        self.claim_count_internal_functions(&claimed_fns);
+        Some(Node::SequenceAggregate {
+            function: op,
+            sequence: SequenceExpr::Generate {
+                from: None,
+                to: count_all,
+                item: item_id,
+            },
+            predicate: item_pred,
+            expression: Some(item_val),
+            arg: None,
+        })
+    }
+
+    /// Returns the underlying scalar input expression for a scalar output port
+    /// declared on a constructed JSON array variable or a terminal-item view
+    /// over a constructed JSON array variable.
+    pub(in crate::import) fn constructed_array_scalar_input(&self, feed: u32) -> Option<u32> {
+        let variable = self.intermediates.iter().copied().find(|component| {
+            component.format == ComponentFormat::Json
+                && component.is_variable
+                && !component.is_pass_through
+                && component.output_keys.contains(&feed)
+                && (component.schema.repeating || is_terminal_json_item(component))
+        })?;
+        // Never bypass lookup-variable lowering on direct physical-source
+        // terminal items (handled earlier by `lower_lookup_variable_scalar`).
+        let _ = variable;
+        let info = self.resolve_variable_scalar_info(feed)?;
+        Some(info.scalar_input)
+    }
+
+    /// Resolves a terminal-item JSON variable driving a repeating target loop
+    /// from a constructed JSON array variable chain (grouped, group-members,
+    /// filtered, or plain).
+    pub(in crate::import) fn resolve_constructed_array_iteration(
+        &self,
+        feed: u32,
+    ) -> Option<ConstructedArrayIteration> {
+        if declared_producer_count(feed, self) != 1 || self.has_source_node_functions(feed) {
+            return None;
+        }
+        let mut owners = self
+            .intermediates
+            .iter()
+            .copied()
+            .filter(|component| component.output_keys.contains(&feed));
+        let variable = owners.next()?;
+        if owners.next().is_some()
+            || !is_terminal_json_item(variable)
+            || variable.compute_when_key.is_some()
+            || variable.dynamic_json.is_some()
+            || !variable.unambiguous_declared_output(feed)
+        {
+            return None;
+        }
+        let output_path = variable.ports.get(&feed)?;
+        if !output_path.is_empty() {
+            return None;
+        }
+        let (_, upstream) = self.select_variable_group_input(variable, output_path, Some(feed))?;
+
+        // Case 1: Group members view (e.g. CurrentGroupDetails <- CurrentOrderGroups.rows).
+        if let Some(member_iter) = self.resolve_group_member_array_iteration(upstream) {
+            return Some(member_iter);
+        }
+
+        // Case 2: Grouped / filtered / plain constructed JSON array view.
+        match self.resolve_variable_driver(upstream)? {
+            VariableDriver::Grouped { group, filters, .. } => Some(ConstructedArrayIteration {
+                row_source: group.row_source,
+                group_by_key: Some(group.key_feed),
+                row_filters: group.row_filters,
+                group_filters: filters,
+                is_group_members: false,
+            }),
+            VariableDriver::Filtered {
+                row_source,
+                filters,
+                ..
+            } => Some(ConstructedArrayIteration {
+                row_source,
+                group_by_key: None,
+                row_filters: filters,
+                group_filters: Vec::new(),
+                is_group_members: false,
+            }),
+            VariableDriver::Plain(row_source) => Some(ConstructedArrayIteration {
+                row_source,
+                group_by_key: None,
+                row_filters: Vec::new(),
+                group_filters: Vec::new(),
+                is_group_members: false,
+            }),
+            VariableDriver::Outer(_) => None,
+        }
+    }
+
+    fn resolve_group_member_array_iteration(&self, feed: u32) -> Option<ConstructedArrayIteration> {
+        let mut owners = self
+            .intermediates
+            .iter()
+            .copied()
+            .filter(|component| component.output_keys.contains(&feed));
+        let parent_var = owners.next()?;
+        if owners.next().is_some()
+            || parent_var.format != ComponentFormat::Json
+            || !parent_var.is_variable
+            || parent_var.is_pass_through
+            || parent_var.compute_when_key.is_some()
+            || parent_var.dynamic_json.is_some()
+            || !parent_var.unambiguous_declared_output(feed)
+        {
+            return None;
+        }
+        let out_path = parent_var.ports.get(&feed)?;
+        if out_path.is_empty() {
+            return None;
+        }
+        let (_, root_driver) = self.select_variable_group_input(parent_var, &[], None)?;
+        let VariableDriver::Grouped { group, .. } = self.resolve_variable_driver(root_driver)?
+        else {
+            return None;
+        };
+        // Walk the member collection hops through grouped wrapper variables
+        // (e.g. CurrentOrderGroups.rows -> AssignedCustomerLines.rows ->
+        // ContainerLineGroups.rows -> DetailRows) without requiring the
+        // grouped wrapper's root `[]` to be ungrouped.
+        let mut cur = feed;
+        let mut member_source = None;
+        for _ in 0..MAX_SEQUENCE_HOPS {
+            if let Some(plain) = self.resolve_plain_source_group(cur) {
+                member_source = Some(plain);
+                break;
+            }
+            let mut cur_owners = self
+                .intermediates
+                .iter()
+                .copied()
+                .filter(|component| component.output_keys.contains(&cur));
+            let var = cur_owners.next()?;
+            if cur_owners.next().is_some()
+                || var.format != ComponentFormat::Json
+                || !var.is_variable
+                || var.is_pass_through
+                || var.compute_when_key.is_some()
+                || var.dynamic_json.is_some()
+                || !var.unambiguous_declared_output(cur)
+            {
+                return None;
+            }
+            let var_path = var.ports.get(&cur)?;
+            if var_path.is_empty() {
+                return None;
+            }
+            let (_, next) = self.select_variable_group_input(var, var_path, Some(cur))?;
+            cur = next;
+        }
+        if member_source.as_ref() != Some(&group.row_source) {
+            return None;
+        }
+        Some(ConstructedArrayIteration {
+            row_source: group.row_source,
+            group_by_key: Some(group.key_feed),
+            row_filters: group.row_filters,
+            group_filters: Vec::new(),
+            is_group_members: true,
+        })
+    }
+
+    /// Resolves a structural or scalar output port on a constructed JSON array
+    /// variable (or a terminal-item view over one) to its underlying repeating
+    /// physical source collection plus any `filter(true, P).on-true` gate pins
+    /// along its variable ancestry. Used by `kind=18` exception lowering.
+    pub(in crate::import) fn constructed_array_exception_source(
+        &self,
+        feed: u32,
+    ) -> Option<(SourcePath, Vec<u32>)> {
+        let variable = self.intermediates.iter().copied().find(|component| {
+            component.format == ComponentFormat::Json
+                && component.is_variable
+                && !component.is_pass_through
+                && component.compute_when_key.is_none()
+                && component.dynamic_json.is_none()
+                && component.output_keys.contains(&feed)
+                && (component.schema.repeating || is_terminal_json_item(component))
+        })?;
+        // Resolve the underlying row collection via `resolve_variable_scalar_info`
+        // (for scalar ports) or `resolve_outer_context_source` (for structural ports).
+        let row_source = if let Some(info) = self.resolve_variable_scalar_info(feed) {
+            match info.driver {
+                VariableDriver::Plain(path)
+                | VariableDriver::Outer(path)
+                | VariableDriver::Filtered {
+                    row_source: path, ..
+                } => path,
+                VariableDriver::Grouped { group, .. } => {
+                    let prov = self.collect_key_provenance(&group);
+                    if !self.is_group_invariant_for_exception(
+                        info.scalar_input,
+                        &group,
+                        &prov,
+                        0,
+                        &mut BTreeSet::new(),
+                    ) {
+                        return None;
+                    }
+                    group.row_source
+                }
+            }
+        } else {
+            let output_path = variable.ports.get(&feed)?;
+            if !output_path.is_empty() {
+                return None;
+            }
+            self.resolve_outer_context_source(feed)?
+        };
+        let source = *self.sources.get(row_source.source)?;
+        let repeating = split_at_innermost_repeating(&source.schema, &row_source.path).0;
+        if repeating.is_empty() {
+            return None;
+        }
+        // Collect any `filter(nodes, gate_pin)` assertion gate pins along the
+        // variable's root driver chain so exceptions verify upstream gates.
+        let mut gates = Vec::new();
+        if let Some((_, root_driver)) = self.select_variable_group_input(variable, &[], None) {
+            let mut cur = root_driver;
+            let mut seen = BTreeSet::new();
+            for _ in 0..MAX_SEQUENCE_HOPS {
+                if !seen.insert(cur) {
+                    break;
+                }
+                if let Some(&f_idx) = self.fn_by_output.get(&cur)
+                    && let Some(fc) = self.fn_components.get(f_idx)
+                    && is_filter(fc)
+                    && fc.output_pins.first().copied().flatten() == Some(cur)
+                    && let Some(nodes) = self.input_feed(f_idx, 0)
+                    && let Some(pred) = self.input_feed(f_idx, 1)
+                {
+                    if self.unwrap_true_guard_filter_predicate(pred).is_some() {
+                        gates.push(pred);
+                    }
+                    cur = nodes;
+                    continue;
+                }
+                // Cross one hop from `CurrentGroupDetails` into `CurrentOrderGroups`'s root.
+                if let Some(parent_var) = self
+                    .intermediates
+                    .iter()
+                    .copied()
+                    .find(|c| c.output_keys.contains(&cur) && is_terminal_json_item(c))
+                    && let Some((_, next)) = self.select_variable_group_input(parent_var, &[], None)
+                {
+                    cur = next;
+                    continue;
+                }
+                break;
+            }
+        }
+        Some((
+            SourcePath {
+                source: row_source.source,
+                path: repeating,
+            },
+            gates,
+        ))
+    }
+    fn is_group_invariant_for_exception(
+        &self,
+        feed: u32,
+        group: &GroupByOrigin,
+        prov: &KeyProvenance,
+        depth: usize,
+        active: &mut BTreeSet<u32>,
+    ) -> bool {
+        if depth > MAX_PREDICATE_DEPTH || !active.insert(feed) {
+            return false;
+        }
+        let ok = if self.is_group_invariant(feed, group, prov, None, depth, &mut BTreeSet::new()) {
+            true
+        } else if let Some(info) = self.resolve_variable_scalar_info(feed) {
+            match info.driver {
+                VariableDriver::Plain(ref p) | VariableDriver::Outer(ref p)
+                    if *p == group.row_source =>
+                {
+                    self.is_group_invariant_for_exception(
+                        info.scalar_input,
+                        group,
+                        prov,
+                        depth + 1,
+                        active,
+                    )
+                }
+                VariableDriver::Grouped {
+                    group: ref var_group,
+                    ..
+                } if var_group.group_by_idx == group.group_by_idx => self
+                    .is_group_invariant_for_exception(
+                        info.scalar_input,
+                        group,
+                        prov,
+                        depth + 1,
+                        active,
+                    ),
+                _ => false,
+            }
+        } else {
+            false
+        };
+        active.remove(&feed);
+        ok
+    }
+}
+
+pub(in crate::import) struct ConstructedArrayIteration {
+    pub(in crate::import) row_source: SourcePath,
+    pub(in crate::import) group_by_key: Option<u32>,
+    pub(in crate::import) row_filters: Vec<(u32, bool)>,
+    pub(in crate::import) group_filters: Vec<(u32, bool)>,
+    pub(in crate::import) is_group_members: bool,
 }
 
 fn is_terminal_json_item(variable: &SchemaComponent) -> bool {

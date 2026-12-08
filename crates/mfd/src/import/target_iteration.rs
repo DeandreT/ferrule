@@ -772,6 +772,19 @@ fn build_one_with_singular_feeds(
                 return;
             }
         }
+        if !iteration.projects_whole_group
+            && !has_inherited_filter
+            && let Some(constructed) = builder.resolve_constructed_array_iteration(iteration.feed)
+            && lower_constructed_array_iteration(
+                &target_path,
+                iteration.output,
+                constructed,
+                builder,
+                scopes,
+            )
+        {
+            return;
+        }
         if iteration.output == IterationOutput::Repeated
             && !iteration.projects_whole_group
             && edi_presence::try_lower(
@@ -1616,6 +1629,95 @@ fn project_connected_fields(
             scopes.add_binding(target, node, BindingOccurrence::Expression);
         }
     }
+}
+
+fn lower_constructed_array_iteration(
+    target_path: &[String],
+    output: IterationOutput,
+    constructed: super::aggregate::json_count::ConstructedArrayIteration,
+    builder: &mut GraphBuilder<'_>,
+    scopes: &mut ScopeBuilder,
+) -> bool {
+    let row_anchor = builder.context_path(&constructed.row_source);
+    let enclosing_anchor = scopes.enclosing_anchor(target_path);
+
+    if constructed.is_group_members {
+        let parent_has_grouping = (0..target_path.len())
+            .rev()
+            .find_map(|len| scopes.scope(&target_path[..len]))
+            .is_some_and(mapping::Scope::has_grouping);
+        if !parent_has_grouping || enclosing_anchor != row_anchor {
+            return false;
+        }
+        scopes.add_iteration(target_path, &row_anchor, IterationNodes::default(), output);
+        return true;
+    }
+
+    if !enclosing_anchor.is_empty() && !row_anchor.starts_with(&enclosing_anchor) {
+        return false;
+    }
+
+    let mut candidate = builder.clone();
+    let baseline_warnings = candidate.warnings.len();
+    candidate.note_framed_prefixes(&constructed.row_source);
+
+    let group_by = match constructed.group_by_key {
+        Some(key_feed) => {
+            let Some(node) = candidate.scalar_node_at_anchor(key_feed, &row_anchor) else {
+                return false;
+            };
+            Some(node)
+        }
+        None => None,
+    };
+
+    let lower_filters = |builder: &mut GraphBuilder<'_>,
+                         filters: &[(u32, bool)]|
+     -> Option<Option<mapping::NodeId>> {
+        let mut combined: Option<mapping::NodeId> = None;
+        for &(pred_feed, exclude) in filters {
+            let mut pred = builder.scalar_node_at_anchor(pred_feed, &row_anchor)?;
+            if exclude {
+                pred = builder.alloc(Node::Call {
+                    function: "not".into(),
+                    args: vec![pred],
+                });
+            }
+            let pred = super::json_variable::scalar_lowering::safe_bool_node(builder, pred);
+            combined = Some(match combined {
+                Some(prev) => builder.alloc(Node::Call {
+                    function: "and".into(),
+                    args: vec![prev, pred],
+                }),
+                None => pred,
+            });
+        }
+        Some(combined)
+    };
+
+    let Some(filter) = lower_filters(&mut candidate, &constructed.row_filters) else {
+        return false;
+    };
+    let Some(post_group_filter) = lower_filters(&mut candidate, &constructed.group_filters) else {
+        return false;
+    };
+    if candidate.warnings.len() != baseline_warnings {
+        return false;
+    }
+
+    *builder = candidate;
+    scopes.add_iteration(
+        target_path,
+        &row_anchor,
+        IterationNodes {
+            filter,
+            post_group_filter,
+            group_by,
+            ..IterationNodes::default()
+        },
+        output,
+    );
+    true
 }
 
 #[cfg(test)]

@@ -38,6 +38,7 @@ struct MaterializedIteration {
     filtered_item_guards: Vec<(usize, bool, u32)>,
 }
 
+#[derive(Clone)]
 pub(super) struct Recipe {
     name: String,
     throw_input: Option<u32>,
@@ -61,10 +62,43 @@ pub(super) fn read(component: &roxmltree::Node<'_, '_>) -> Recipe {
 
 pub(super) fn lower(recipes: Vec<Recipe>, builder: &mut GraphBuilder<'_>) -> Vec<FailureRule> {
     let mut lowered_gates = LoweredGates::new();
-    recipes
-        .into_iter()
-        .filter_map(|recipe| lower_one(recipe, builder, &mut lowered_gates))
-        .collect()
+    let mut results: Vec<Option<FailureRule>> = vec![None; recipes.len()];
+    let mut resolved = vec![false; recipes.len()];
+
+    // Fixed-point pass so an exception whose predicate reads a variable gated
+    // by a later-declared exception still sees that gate once lowered, while
+    // preserving original declaration order for both rules and diagnostics.
+    loop {
+        let mut progressed = false;
+        for index in 0..recipes.len() {
+            if resolved[index] {
+                continue;
+            }
+            let mut candidate = builder.clone();
+            let warnings_before = candidate.warnings.len();
+            if let Some(rule) =
+                lower_one(recipes[index].clone(), &mut candidate, &mut lowered_gates)
+                && candidate.warnings.len() == warnings_before
+            {
+                *builder = candidate;
+                results[index] = Some(rule);
+                resolved[index] = true;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    // Emit diagnostics in original declaration order for any recipe that still
+    // could not be lowered after all available gates were resolved.
+    for (index, recipe) in recipes.into_iter().enumerate() {
+        if !resolved[index] {
+            results[index] = lower_one(recipe, builder, &mut lowered_gates);
+        }
+    }
+    results.into_iter().flatten().collect()
 }
 
 fn lower_one(
@@ -721,53 +755,72 @@ fn collect_scalar_deps(
             continue;
         }
         if let Some((variable, _)) = find_terminal_item_scalar(builder, feed) {
-            let plan = resolve_terminal_item_plan(builder, variable, lowered_gates)?;
-            state.used_gates.extend(plan.gates);
-            pending.extend(plan.outer_guards);
-            match plan.kind {
-                TerminalItemKind::FirstItem => {}
-                TerminalItemKind::FirstMatching { predicate_feed, .. } => {
-                    collect_scalar_deps(
-                        &[predicate_feed],
-                        Some(&plan.source_collection),
-                        lowered_gates,
-                        builder,
-                        state,
-                        depth + 1,
-                    )?;
-                }
-                TerminalItemKind::FilteredItems { filters } => {
-                    if ignored_collection.is_some() {
-                        return Err(UNSUPPORTED_SEQUENCE_CONTROL);
+            if let Ok(plan) = resolve_terminal_item_plan(builder, variable, lowered_gates) {
+                state.used_gates.extend(plan.gates);
+                pending.extend(plan.outer_guards);
+                match plan.kind {
+                    TerminalItemKind::FirstItem => {}
+                    TerminalItemKind::FirstMatching { predicate_feed, .. } => {
+                        collect_scalar_deps(
+                            &[predicate_feed],
+                            Some(&plan.source_collection),
+                            lowered_gates,
+                            builder,
+                            state,
+                            depth + 1,
+                        )?;
                     }
-                    let key = (
-                        plan.source_collection.source,
-                        plan.source_collection.path.clone(),
-                    );
-                    if !filters.is_empty() {
-                        let new_ids: BTreeSet<(usize, bool)> =
-                            filters.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
-                        if let Some(existing) = state.filtered_collections.get(&key) {
-                            let existing_ids: BTreeSet<(usize, bool)> =
-                                existing.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
-                            if existing_ids != new_ids {
-                                return Err(
-                                    "has filter inputs spanning multiple incompatible filtered collections",
-                                );
+                    TerminalItemKind::FilteredItems { filters } => {
+                        if ignored_collection.is_some() {
+                            return Err(UNSUPPORTED_SEQUENCE_CONTROL);
+                        }
+                        let key = (
+                            plan.source_collection.source,
+                            plan.source_collection.path.clone(),
+                        );
+                        if !filters.is_empty() {
+                            let new_ids: BTreeSet<(usize, bool)> =
+                                filters.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
+                            if let Some(existing) = state.filtered_collections.get(&key) {
+                                let existing_ids: BTreeSet<(usize, bool)> =
+                                    existing.iter().map(|&(idx, inv, _)| (idx, inv)).collect();
+                                if existing_ids != new_ids {
+                                    return Err(
+                                        "has filter inputs spanning multiple incompatible filtered collections",
+                                    );
+                                }
+                            } else {
+                                state
+                                    .filtered_collections
+                                    .insert(key.clone(), filters.clone());
                             }
-                        } else {
-                            state
-                                .filtered_collections
-                                .insert(key.clone(), filters.clone());
+                        }
+                        state.repeated_deps.push(key);
+                        for &(_, _, pred_feed) in &filters {
+                            pending.push(pred_feed);
                         }
                     }
-                    state.repeated_deps.push(key);
-                    for &(_, _, pred_feed) in &filters {
-                        pending.push(pred_feed);
-                    }
                 }
+                continue;
+            } else if let Some((row_source, gates)) =
+                builder.constructed_array_exception_source(feed)
+            {
+                if is_per_item_dynamic_secondary_source(builder, row_source.source) {
+                    return Err(PER_ITEM_DYNAMIC_SECONDARY);
+                }
+                state.used_gates.extend(gates);
+                let is_ignored = ignored_collection.is_some_and(|ignored| {
+                    ignored.source == row_source.source && ignored.path == row_source.path
+                });
+                if !is_ignored {
+                    state
+                        .repeated_deps
+                        .push((row_source.source, row_source.path));
+                }
+                continue;
+            } else {
+                return Err(UNSUPPORTED_SEQUENCE_CONTROL);
             }
-            continue;
         }
         if let Some(source_path) = builder.source_abs_path(feed) {
             if is_per_item_dynamic_secondary_source(builder, source_path.source) {
@@ -791,6 +844,21 @@ fn collect_scalar_deps(
                 if !is_ignored {
                     state.repeated_deps.push((source_path.source, repeating));
                 }
+            }
+            continue;
+        }
+        if let Some((row_source, gates)) = builder.constructed_array_exception_source(feed) {
+            if is_per_item_dynamic_secondary_source(builder, row_source.source) {
+                return Err(PER_ITEM_DYNAMIC_SECONDARY);
+            }
+            state.used_gates.extend(gates);
+            let is_ignored = ignored_collection.is_some_and(|ignored| {
+                ignored.source == row_source.source && ignored.path == row_source.path
+            });
+            if !is_ignored {
+                state
+                    .repeated_deps
+                    .push((row_source.source, row_source.path));
             }
             continue;
         }

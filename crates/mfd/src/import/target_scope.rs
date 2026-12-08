@@ -292,6 +292,9 @@ fn build_target_scope_inner(
             }
             if let Some(source_path) = builder.iteration_source_path(&feed) {
                 builder.note_framed_prefixes(&source_path);
+            } else if let Some(constructed) = builder.resolve_constructed_array_iteration(feed_key)
+            {
+                builder.note_framed_prefixes(&constructed.row_source);
             }
         }
     }

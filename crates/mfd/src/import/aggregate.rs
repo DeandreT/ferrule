@@ -9,7 +9,7 @@ use super::schema::{ComponentFormat, schema_node_at};
 use super::source::SourcePath;
 
 pub(super) mod filtered_count;
-mod json_count;
+pub(super) mod json_count;
 
 // This short-lived route transfers the existing Node without a new heap box.
 #[allow(clippy::large_enum_variant)]
@@ -425,6 +425,18 @@ impl GraphBuilder<'_> {
             && (self.owns_filtered_count_index(idx)
                 || self.source_abs_path(sequence_feed).is_none())
             && let Some(node) = self.plain_structured_count(
+                idx,
+                active_anchor,
+                sequence_feed,
+                input_count,
+                arg_feed,
+            )
+        {
+            return Ok(AggregateRoute::Existing(Some(node)));
+        }
+        if op != AggregateOp::Count
+            && let Some(node) = self.filtered_variable_scalar_aggregate(
+                op,
                 idx,
                 active_anchor,
                 sequence_feed,

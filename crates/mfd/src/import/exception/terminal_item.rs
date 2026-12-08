@@ -538,7 +538,10 @@ pub(super) fn uses_extended_exception_lowering(
         if !visited.insert(feed) {
             continue;
         }
-        if lowered_gates.contains_key(&feed) || find_terminal_item_scalar(builder, feed).is_some() {
+        if lowered_gates.contains_key(&feed)
+            || find_terminal_item_scalar(builder, feed).is_some()
+            || builder.constructed_array_scalar_input(feed).is_some()
+        {
             return true;
         }
         if builder.source_abs_path(feed).is_some() {
@@ -650,61 +653,81 @@ impl<'a, 'b> ExceptionExprLowerer<'a, 'b> {
         }
 
         if let Some((variable, rel_path)) = find_terminal_item_scalar(self.builder, feed) {
-            let plan =
-                resolve_terminal_item_plan(self.builder, variable, self.lowered_gates).ok()?;
-            for gate_pin in &plan.gates {
-                let gate = self.lowered_gates.get(gate_pin)?;
-                if !anchor.starts_with(&gate.anchor) {
-                    return None;
+            if let Ok(plan) = resolve_terminal_item_plan(self.builder, variable, self.lowered_gates)
+            {
+                for gate_pin in &plan.gates {
+                    let gate = self.lowered_gates.get(gate_pin)?;
+                    if !anchor.starts_with(&gate.anchor) {
+                        return None;
+                    }
                 }
-            }
-            let mut node = match plan.kind {
-                TerminalItemKind::FirstItem => {
-                    self.builder.note_framed_prefixes(&plan.source_collection);
-                    let collection = self.builder.context_path(&plan.source_collection);
-                    let one = self.builder.alloc(Node::Const {
-                        value: Value::Int(1),
+                let mut node = match plan.kind {
+                    TerminalItemKind::FirstItem => {
+                        self.builder.note_framed_prefixes(&plan.source_collection);
+                        let collection = self.builder.context_path(&plan.source_collection);
+                        let one = self.builder.alloc(Node::Const {
+                            value: Value::Int(1),
+                        });
+                        self.builder.alloc(Node::Aggregate {
+                            function: AggregateOp::ItemAt,
+                            collection,
+                            value: rel_path,
+                            expression: None,
+                            arg: Some(one),
+                        })
+                    }
+                    TerminalItemKind::FirstMatching {
+                        inverted,
+                        predicate_feed,
+                    } => self.lower_first_matching(
+                        &plan.source_collection,
+                        inverted,
+                        predicate_feed,
+                        &rel_path,
+                        anchor,
+                        depth + 1,
+                    )?,
+                    TerminalItemKind::FilteredItems { .. } => {
+                        self.builder.note_framed_prefixes(&plan.source_collection);
+                        let mut field_path = plan.source_collection.clone();
+                        field_path.path.extend(rel_path);
+                        let value_path = self
+                            .builder
+                            .source_value_path(field_path.source, field_path.path);
+                        self.builder.source_field_at_anchor(&value_path, anchor)?
+                    }
+                };
+                for guard_feed in plan.outer_guards {
+                    let cond =
+                        self.lower_inner(guard_feed, anchor, inner_collection, false, depth + 1)?;
+                    let absent = self.builder.const_null();
+                    node = self.builder.alloc(Node::If {
+                        condition: cond,
+                        then: node,
+                        else_: absent,
                     });
-                    self.builder.alloc(Node::Aggregate {
-                        function: AggregateOp::ItemAt,
-                        collection,
-                        value: rel_path,
-                        expression: None,
-                        arg: Some(one),
-                    })
                 }
-                TerminalItemKind::FirstMatching {
-                    inverted,
-                    predicate_feed,
-                } => self.lower_first_matching(
-                    &plan.source_collection,
-                    inverted,
-                    predicate_feed,
-                    &rel_path,
-                    anchor,
-                    depth + 1,
-                )?,
-                TerminalItemKind::FilteredItems { .. } => {
-                    self.builder.note_framed_prefixes(&plan.source_collection);
-                    let mut field_path = plan.source_collection.clone();
-                    field_path.path.extend(rel_path);
-                    let value_path = self
-                        .builder
-                        .source_value_path(field_path.source, field_path.path);
-                    self.builder.source_field_at_anchor(&value_path, anchor)?
-                }
-            };
-            for guard_feed in plan.outer_guards {
-                let cond =
-                    self.lower_inner(guard_feed, anchor, inner_collection, false, depth + 1)?;
-                let absent = self.builder.const_null();
-                node = self.builder.alloc(Node::If {
-                    condition: cond,
-                    then: node,
-                    else_: absent,
-                });
+                return Some(node);
             }
-            return Some(node);
+            if let Some(scalar_input) = self.builder.constructed_array_scalar_input(feed) {
+                return self.lower_inner(
+                    scalar_input,
+                    anchor,
+                    inner_collection,
+                    strict_spine,
+                    depth + 1,
+                );
+            }
+            return None;
+        }
+        if let Some(scalar_input) = self.builder.constructed_array_scalar_input(feed) {
+            return self.lower_inner(
+                scalar_input,
+                anchor,
+                inner_collection,
+                strict_spine,
+                depth + 1,
+            );
         }
 
         if let Some(source_path) = self.builder.source_abs_path(feed) {

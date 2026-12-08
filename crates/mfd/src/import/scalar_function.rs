@@ -114,6 +114,16 @@ impl GraphBuilder<'_> {
             self.graph.nodes.insert(id, node);
             return id;
         }
+        if self.fn_components[idx].library == "core"
+            && self.fn_components[idx].kind == 4
+            && self.fn_components[idx].name == "if-else"
+            && let Some(node) = super::json_variable::scalar_lowering::lower_true_gated_if_else_node(
+                self, idx, None,
+            )
+        {
+            self.graph.nodes.insert(id, node);
+            return id;
+        }
         let fc = &self.fn_components[idx];
         let numeric_inputs = matches!(fc.name.as_str(), "add" | "subtract" | "multiply" | "divide");
 

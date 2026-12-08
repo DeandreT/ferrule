@@ -87,6 +87,17 @@ impl GraphBuilder<'_> {
             });
         }
 
+        if let Some(node) = super::json_variable::scalar_lowering::lower_lookup_variable_scalar(
+            self,
+            key,
+            Some(active_anchor),
+        ) {
+            return Some(node);
+        }
+        if let Some(scalar_input) = self.constructed_array_scalar_input(key) {
+            return self.anchored_scalar_node(scalar_input, active_anchor, target, active);
+        }
+
         if let Some(intermediate) = self.intermediate_feed(key) {
             if let Some(target) = target
                 && let Some(node) = self.scope_projected_binding_node(key, active_anchor, target)
@@ -94,6 +105,17 @@ impl GraphBuilder<'_> {
                 return Some(node);
             }
             if intermediate.suffix.is_empty() {
+                if super::json_variable::scalar_lowering::needs_direct_anchored_lowering(
+                    self,
+                    intermediate.feed,
+                ) {
+                    return self.anchored_scalar_node(
+                        intermediate.feed,
+                        active_anchor,
+                        target,
+                        active,
+                    );
+                }
                 // Preserve the ordinary cached expression for transparent
                 // scalar forwards (notably collection reductions).
                 return None;
@@ -111,8 +133,32 @@ impl GraphBuilder<'_> {
         {
             return Some(node);
         }
-        if is_filter(self.fn_components.get(index)?)
-            && let Some(node) = self.scalar_filter_lookup_at_anchor(index, key, &[], active_anchor)
+        if self.fn_components[index].kind == 4
+            && let Some(node) = super::json_variable::scalar_lowering::lower_true_gated_if_else(
+                self,
+                index,
+                Some(active_anchor),
+            )
+        {
+            return Some(node);
+        }
+        if is_filter(self.fn_components.get(index)?) {
+            if let Some(node) = self.scalar_filter_lookup_at_anchor(index, key, &[], active_anchor)
+            {
+                return Some(node);
+            }
+            if super::json_variable::scalar_lowering::needs_direct_anchored_lowering(self, key)
+                && let Some(node) = self.singleton_filter_at_anchor(index, key, &[], active_anchor)
+            {
+                return Some(node);
+            }
+        }
+        if is_sequence_window(self.fn_components.get(index)?)
+            && let Some(node) = super::json_variable::scalar_lowering::lower_single_first_scalar(
+                self,
+                index,
+                Some(active_anchor),
+            )
         {
             return Some(node);
         }
