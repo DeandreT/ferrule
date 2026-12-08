@@ -35,6 +35,7 @@ mod static_document_boundary;
 mod validate;
 mod x12_boundary;
 
+pub use ::validate::{FormatValidationRegistry, FormatValidator};
 pub use artifact::{
     ArtifactPath, ArtifactPathError, ArtifactPathErrorKind, ArtifactSet, ArtifactSetError,
     GeneratedFile,
@@ -69,7 +70,7 @@ pub use csv_x12_boundary::{
 pub use diagnostic::{Diagnostic, LowerError, ScopeFeature, UnsupportedNodeKind};
 pub use document_program::{
     DocumentLowerError, DocumentProgram, EndpointFilenamesProgram, FixedWidthDocumentPolicy,
-    PrimaryFilenamePlan, lower_document, lower_with_endpoint_filenames,
+    PrimaryFilenamePlan, lower_document, lower_document_with, lower_with_endpoint_filenames,
 };
 pub use embedded_schema::{
     EmbeddedSchemaError, MAX_EMBEDDED_JSON_SCHEMA_BYTES, MAX_EMBEDDED_XML_SCHEMA_BYTES,

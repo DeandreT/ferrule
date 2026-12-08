@@ -100,6 +100,15 @@ impl std::error::Error for DocumentLowerError {
 /// Retain a classified filename and apply the unchanged ordinary mapping gates.
 /// Unsupported filename expressions fail before lowering the mapping body.
 pub fn lower_document(document: &DocumentProject) -> Result<DocumentProgram, DocumentLowerError> {
+    lower_document_with(document, ::validate::FormatValidationRegistry::empty())
+}
+
+/// Like [`lower_document`], additionally running host-supplied format
+/// validators during lowering validation.
+pub fn lower_document_with(
+    document: &DocumentProject,
+    validators: ::validate::FormatValidationRegistry<'_>,
+) -> Result<DocumentProgram, DocumentLowerError> {
     let node = document.primary_source().filename;
     let primary_filename = match document
         .global_filename()
@@ -136,12 +145,12 @@ pub fn lower_document(document: &DocumentProject) -> Result<DocumentProgram, Doc
         Ok(PrimaryDocumentRoute {
             format: PrimaryDocumentFormat::Xml,
             ..
-        }) => crate::lower::lower_primary_xml_documents(project),
+        }) => crate::lower::lower_primary_xml_documents(project, validators),
         Ok(PrimaryDocumentRoute {
             format: PrimaryDocumentFormat::Json | PrimaryDocumentFormat::Edi(_),
             ..
-        }) => crate::lower::lower_primary_json_documents(document),
-        _ => crate::lower(project),
+        }) => crate::lower::lower_primary_json_documents(document, validators),
+        _ => crate::lower::lower_with_format_validators(project, validators),
     }
     .map_err(DocumentLowerError::Mapping)?;
     Ok(DocumentProgram {
