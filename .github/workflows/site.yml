@@ -29,16 +29,13 @@ jobs:
           toolchain: nightly-2026-12-01
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: jetli/trunk-action@v0.5.0
-        # The action renames from os.tmpdir() into ~/.cargo/bin; avoid crossing filesystems.
-        env:
-          TMPDIR: ${{ env.CARGO_HOME }}/bin
+      - uses: taiki-e/install-action@v2
         with:
-          version: v0.16.0
+          tool: trunk@0.21.14
       - name: build wasm demo
         run: trunk build --release --public-url ./
         working-directory: crates/web-demo
-      # trunk 0.16 has no --locked flag; refuse a build that rewrote the lockfile.
+      # Refuse a build that rewrote the lockfile.
       - name: require the committed lockfile
         run: git diff --exit-code -- Cargo.lock
       - name: assemble site
@@ -49,7 +46,7 @@ jobs:
           # older trunk versions render --public-url ./ as /./ (root-absolute);
           # normalize so the demo works from any subpath
           sed -i 's|"/\./|"./|g; s|'"'"'/\./|'"'"'./|g' _site/demo/index.html
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
 
