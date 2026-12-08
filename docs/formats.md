@@ -843,19 +843,22 @@ The browser's XML, JSON, CSV and XBRL selectors choose the syntax of
 host-supplied text; they do not replace an embedded executable contract. The
 browser refuses primary source or target FlexText, PDF extraction, Protocol
 Buffers, IDoc, SWIFT MT, XLSX worksheet layouts/settings, and EDI runtime
-policies. Declared SQLite reads, local XML file sets and unresolved EDI
-configuration also require native execution. This includes policies saved
-without a family discriminator: choosing JSON or CSV cannot silently discard
-their behavior. Open/save retains the metadata; admission does not strip or
-convert it.
+policies (including non-LF `x12_segment_line_ending` settings). Declared SQLite
+reads, local XML file sets, unresolved EDI configuration and connected endpoint
+filenames (`endpoint_filename`) also require native execution. This includes
+policies saved without a family discriminator: choosing JSON or CSV cannot
+silently discard their behavior. Open/save retains the metadata; admission does
+not strip or convert it.
 
 The public browser run admits both primary boundaries before input parsing,
 graph validation or evaluation, source before target. Direct source parsing and
 target serialization apply the same check to their own side for every selector.
 Within a side, existing JSON5 interchange and CSV repair dependency diagnostics
 take precedence, followed by fixed-width, FlexText, PDF, Protocol Buffers, IDoc,
-SWIFT MT, XLSX, EDI policies, SQLite reads, XML file sets and unresolved EDI
-configuration. The existing XBRL extra-source preflight remains first.
+SWIFT MT, XLSX, EDI policies (including non-LF `x12_segment_line_ending`),
+SQLite reads, XML file sets, unresolved EDI configuration and connected endpoint
+filenames (`endpoint_filename`). The existing XBRL extra-source preflight
+remains first.
 
 Identity-only XML/JSON flags, tabular/EDI family tags and saved filename suffixes
 remain overridable by manual selection. Original JSON Schema references,

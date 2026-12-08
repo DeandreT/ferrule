@@ -291,10 +291,12 @@ fn prepare_document(
     }
     refuse_xlsx_grid_regions(document.project())?;
     if let GenerateProfile::PrimaryMappedCsvDocument { rows_field } = profile {
-        let lowered = codegen::lower_document(document).map_err(|error| match error {
-            codegen::DocumentLowerError::Mapping(error) => lower_error(error),
-            filename => anyhow::Error::new(filename),
-        })?;
+        let lowered = codegen::lower_document_with(document, crate::format_validators()).map_err(
+            |error| match error {
+                codegen::DocumentLowerError::Mapping(error) => lower_error(error),
+                filename => anyhow::Error::new(filename),
+            },
+        )?;
         let policy = codegen::PrimaryMappedCsvDocumentPolicy::from_project(
             document.project(),
             rows_field.as_str(),
@@ -315,10 +317,13 @@ fn prepare_document(
         mapping::PrimaryDocumentFormat::FixedWidth => ProfilePolicy::PrimaryFixedWidthDocument,
         mapping::PrimaryDocumentFormat::Edi(_) => ProfilePolicy::PrimaryEdiDocument,
     };
-    let lowered = codegen::lower_document(document).map_err(|error| match error {
-        codegen::DocumentLowerError::Mapping(error) => lower_error(error),
-        filename => anyhow::Error::new(filename),
-    })?;
+    let lowered =
+        codegen::lower_document_with(document, crate::format_validators()).map_err(|error| {
+            match error {
+                codegen::DocumentLowerError::Mapping(error) => lower_error(error),
+                filename => anyhow::Error::new(filename),
+            }
+        })?;
     Ok(PreparedDesign {
         lowered: Lowered::Document(lowered),
         policy,
@@ -617,4 +622,90 @@ fn reject_existing_output(output_directory: &Path) -> Result<(), RouteRefusal> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use ir::{ScalarType, SchemaNode, Value};
+    use mapping::{
+        Binding, DocumentProject, EdiBoundaryKind, FormatOptions, Graph, Node, PrimarySourcePlan,
+        Project, Scope,
+    };
+
+    use super::{GenerateProfile, prepare_document};
+
+    #[test]
+    fn prepare_document_runs_host_format_validators() {
+        let project = Project {
+            execution_contract: None,
+            source: SchemaNode::group(
+                "Interchange",
+                vec![SchemaNode::scalar("Value", ScalarType::String)],
+            ),
+            target: SchemaNode::group(
+                "Interchange",
+                vec![SchemaNode::scalar("Value", ScalarType::String)],
+            ),
+            source_path: None,
+            target_path: None,
+            source_options: FormatOptions {
+                edi_kind: Some(EdiBoundaryKind::X12),
+                ..Default::default()
+            },
+            target_options: FormatOptions {
+                edi_kind: Some(EdiBoundaryKind::X12),
+                x12_interchange_version: Some("bad".into()),
+                ..Default::default()
+            },
+            extra_sources: Vec::new(),
+            extra_targets: Vec::new(),
+            failure_rules: Vec::new(),
+            user_functions: Default::default(),
+            graph: Graph {
+                nodes: BTreeMap::from([
+                    (
+                        1,
+                        Node::Const {
+                            value: Value::String("ok".into()),
+                        },
+                    ),
+                    (
+                        2,
+                        Node::Const {
+                            value: Value::String("input.x12".into()),
+                        },
+                    ),
+                ]),
+            },
+            root: Scope {
+                bindings: vec![Binding {
+                    target_field: "Value".into(),
+                    node: 1,
+                }],
+                ..Default::default()
+            },
+        };
+        let document = DocumentProject::new(project, PrimarySourcePlan::new(2));
+        assert!(
+            codegen::lower_document(&document).is_ok(),
+            "lowering without host validators does not inspect EDI target options"
+        );
+        for profile in [
+            GenerateProfile::PrimaryDocument,
+            GenerateProfile::PrimaryMappedCsvDocument {
+                rows_field: "Row".into(),
+            },
+        ] {
+            let error = match prepare_document(&document, &profile) {
+                Ok(_) => panic!("host format validators must reject invalid EDI boundary"),
+                Err(error) => error,
+            };
+            assert!(
+                error.to_string().contains("target EDI boundary"),
+                "unexpected error for {profile:?}: {error:#}"
+            );
+        }
+    }
 }

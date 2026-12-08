@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-08
+
+Patch release adding visual editor inspection and check workflows, restoring host format validation in primary-document code generation, and updating CI and documentation.
+
+### Added
+
+- **Visual editor workflows (`#1490`)**: open the bundled orders example from the start view, locate and connect source and target fields by name on the canvas, inspect captured preview rows with provenance and input/output row counts, compare two previews by key or row position, review output destinations before running, repair broken connections in one edit, and save mapping checks alongside a project.
+
+### Fixed
+
+- **Primary-document code generation validation (`#1549`)**: add `codegen::lower_document_with` and pass `cli::format_validators()` during `ferrule generate --primary-documents` preparation so primary-document code generation runs host format boundary validation; restore XML serializer binding in legacy codegen tests and update the locked `pin-project-lite` dependency to `0.2.19`.
+
+### Changed
+
+- **CI and Pages workflows (`#1548`, `#1549`)**: upgrade GitHub Actions artifact and Pages deployment actions (`actions/upload-artifact` v7.0.2, `actions/download-artifact` v8.0.2, and `actions/deploy-pages` v5.0.1) to Node 24 pinned releases, and retain all cached crates in Codegen CI.
+- **Documentation**: sync `docs/formats.md` browser execution limits with the browser runtime's refusals for non-LF `x12_segment_line_ending` settings and connected `endpoint_filename` declarations.
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release of Ferrule, an open-source graphical data mapper written in Rust.
@@ -32,4 +49,5 @@ Initial public release of Ferrule, an open-source graphical data mapper written 
 - **Compiled Rust and C# code generation**:
   - Standalone Rust crate (`codegen-runtime`) and package-free .NET 10 C# (`Ferrule.Runtime`) library generation for the supported portable mapping subset, including JSON, JSON5, XML, CSV, XLSX, X12, EDIFACT, and filename-driven document adapters.
 
+[0.1.1]: https://github.com/DeandreT/ferrule/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DeandreT/ferrule/releases/tag/v0.1.0
