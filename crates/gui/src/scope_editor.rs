@@ -37,7 +37,7 @@ use node_picker::node_label;
 use node_picker::{
     binding_node_ids, binding_node_ids_with_policy, node_picker_with_policy, picker_label,
 };
-pub(crate) use node_picker::{first_node_id, node_picker};
+pub(crate) use node_picker::{binding_replacement_choices, first_node_id, node_picker};
 pub(crate) use output_controls::{ScopeOutputProfile, output_profile};
 #[cfg(test)]
 use tree::MAX_SUBTREE_EXPANSION_GROUPS;
