@@ -268,7 +268,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("python3 -I scripts/ci/ignored-codegen-tests.py check --list", self.job)
         self.assertIn("python3 -I scripts/ci/ignored-codegen-tests.py run --list", self.job)
         self.assertIn("--shard ${{ matrix.shard }}", self.job)
-        self.assertIn("uses: actions/upload-artifact@v4", self.job)
+        self.assertIn(
+            "      - name: retain ignored compiled test logs\n"
+            "        if: always() && steps.ignored.outputs.evidence_dir != ''\n"
+            "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n",
+            self.job,
+        )
         self.assertIn("path: |", self.job)
         self.assertNotIn("path: ${{ steps.ignored.outputs.evidence_dir }}\n", self.job)
         for leaf in ("list.json", "failed.txt", "*/command.txt", "*/environment.json",
