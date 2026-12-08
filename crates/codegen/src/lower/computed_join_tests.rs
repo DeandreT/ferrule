@@ -178,11 +178,14 @@ fn route_diagnostics(project: &Project) -> Vec<(String, Vec<Diagnostic>)> {
         match format {
             "xml" => routes.push(refused(
                 "primary xml documents".into(),
-                lower_primary_xml_documents(&project),
+                lower_primary_xml_documents(&project, validate::FormatValidationRegistry::empty()),
             )),
             "json" => routes.push(refused(
                 "primary json documents".into(),
-                lower_primary_json_documents(&document),
+                lower_primary_json_documents(
+                    &document,
+                    validate::FormatValidationRegistry::empty(),
+                ),
             )),
             _ => {}
         }

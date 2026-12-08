@@ -22,9 +22,27 @@ pub fn lower(project: &Project) -> Result<Program, LowerError> {
     lower_with_validator(project, validate_program)
 }
 
+pub(crate) fn lower_with_format_validators(
+    project: &Project,
+    validators: validate::FormatValidationRegistry<'_>,
+) -> Result<Program, LowerError> {
+    lower_with_xml_request(
+        project,
+        validate_program,
+        OwnedJoinLowering::Closed,
+        None,
+        None,
+        &[],
+        validators,
+    )
+}
+
 /// Validate the original document-set contract while selecting an XML adapter
 /// for its individual members. Saved paths supply identity only on this route.
-pub(crate) fn lower_primary_xml_documents(project: &Project) -> Result<Program, LowerError> {
+pub(crate) fn lower_primary_xml_documents(
+    project: &Project,
+    validators: validate::FormatValidationRegistry<'_>,
+) -> Result<Program, LowerError> {
     let mut members = project.clone();
     members.source_options.local_xml_file_set = false;
     members.source_options.xml_document = true;
@@ -37,6 +55,7 @@ pub(crate) fn lower_primary_xml_documents(project: &Project) -> Result<Program, 
         Some(request),
         None,
         &[],
+        validators,
     )
 }
 
@@ -77,7 +96,15 @@ fn lower_with_policy(
     validator: impl Fn(&Program) -> Result<(), ProgramValidationError>,
     owned_joins: OwnedJoinLowering,
 ) -> Result<Program, LowerError> {
-    lower_with_xml_request(project, validator, owned_joins, None, None, &[])
+    lower_with_xml_request(
+        project,
+        validator,
+        owned_joins,
+        None,
+        None,
+        &[],
+        validate::FormatValidationRegistry::empty(),
+    )
 }
 
 pub(crate) fn lower_with_extra_roots(
@@ -91,11 +118,13 @@ pub(crate) fn lower_with_extra_roots(
         None,
         None,
         extra_roots,
+        validate::FormatValidationRegistry::empty(),
     )
 }
 
 pub(crate) fn lower_primary_json_documents(
     document: &mapping::DocumentProject,
+    validators: validate::FormatValidationRegistry<'_>,
 ) -> Result<Program, LowerError> {
     lower_with_xml_request(
         document.project(),
@@ -104,6 +133,7 @@ pub(crate) fn lower_primary_json_documents(
         None,
         Some(document),
         &[],
+        validators,
     )
 }
 
@@ -114,10 +144,11 @@ fn lower_with_xml_request(
     xml_request: Option<XmlRequest>,
     document: Option<&mapping::DocumentProject>,
     extra_roots: &[NodeId],
+    format_validators: validate::FormatValidationRegistry<'_>,
 ) -> Result<Program, LowerError> {
     let validation = document.map_or_else(
-        || validate::validate(project),
-        validate::validate_primary_document,
+        || validate::validate_with(project, format_validators),
+        |document| validate::validate_primary_document_with(document, format_validators),
     );
     if !validation.is_empty() {
         return Err(LowerError::new(

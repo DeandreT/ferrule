@@ -98,6 +98,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           shared-key: codegen-${{ matrix.suite }}-bounded-builds
+          cache-all-crates: "true"
           save-if: ${{ matrix.shard == 1 }}
       - name: clippy
         if: matrix.suite == 'mappings' && matrix.shard == 1
@@ -346,6 +347,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           shared-key: codegen-mappings-bounded-builds
+          cache-all-crates: "true"
           save-if: false
       # The large XML boundary tests measure their hosts with GNU time.
       - name: GNU time

@@ -1902,6 +1902,50 @@ fn owned_metadata_is_not_a_new_reachability_edge() {
     assert_eq!(runtime_bound_result.unwrap_err().diagnostics(), &expected);
 }
 
+#[test]
+fn lower_document_with_runs_host_format_validators() {
+    struct RejectPrimaryEdi;
+
+    impl crate::FormatValidator for RejectPrimaryEdi {
+        fn validate_primary_document(
+            &self,
+            _document: &mapping::DocumentProject,
+            issues: &mut Vec<::validate::ValidationIssue>,
+        ) {
+            issues.push(::validate::ValidationIssue::new(
+                "target EDI boundary",
+                "rejected by host validator",
+            ));
+        }
+    }
+
+    let mut project = supported_project();
+    project.source_options.edi_kind = Some(mapping::EdiBoundaryKind::X12);
+    project.target_options.edi_kind = Some(mapping::EdiBoundaryKind::X12);
+    project.graph.nodes.insert(
+        99,
+        Node::Const {
+            value: Value::String("input.x12".into()),
+        },
+    );
+    let document = mapping::DocumentProject::new(project, mapping::PrimarySourcePlan::new(99));
+    assert!(crate::lower_document(&document).is_ok());
+
+    static VALIDATORS: &[&dyn crate::FormatValidator] = &[&RejectPrimaryEdi];
+    let error =
+        crate::lower_document_with(&document, crate::FormatValidationRegistry::new(VALIDATORS))
+            .expect_err("host validator issue should reject lowering");
+    assert!(matches!(
+        error,
+        crate::DocumentLowerError::Mapping(ref lower_error)
+            if lower_error.diagnostics()
+                == [Diagnostic::Validation {
+                    location: "target EDI boundary".into(),
+                    message: "rejected by host validator".into(),
+                }]
+    ));
+}
+
 mod owned_collection;
 
 mod owned_join;

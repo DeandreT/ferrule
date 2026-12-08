@@ -200,7 +200,8 @@ fn primary_edi_invalid_plans_never_call_host() -> TestResult<()> {
             );
             assert!(host.calls.borrow().is_empty(), "{model} variant {variant}");
             assert!(
-                codegen::lower_document(&document).is_err() || document.primary_route().is_err()
+                codegen::lower_document_with(&document, cli::format_validators()).is_err()
+                    || document.primary_route().is_err()
             );
         }
     }
@@ -307,7 +308,7 @@ fn primary_edi_saved_extensions_and_layout_preflight() -> TestResult<()> {
             .is_err()
         );
         assert!(host.calls.borrow().is_empty());
-        assert!(codegen::lower_document(&document).is_err());
+        assert!(codegen::lower_document_with(&document, cli::format_validators()).is_err());
     }
     Ok(())
 }

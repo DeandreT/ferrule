@@ -1229,19 +1229,25 @@ fn basic_xml_serialize469_legacy_serializer_and_errors_are_unchanged() -> TestRe
         owned.err().map(|error| error.diagnostics().to_vec()),
         dynamic.err().map(|error| error.diagnostics().to_vec())
     );
+    let execution = engine::ExecutionContext::bare().with_xml_serializer(&cli::FormatXmlSerializer);
     let header = json!({"Header": {"id": "p", "Note": "primary"}});
     assert_eq!(
-        encode(&engine::run(&legacy, &decode(&header))?),
+        encode(&engine::run_with_context(
+            &legacy,
+            &decode(&header),
+            &execution
+        )?),
         json!({"Primary": "<Header id=\"p\">\n  <Note>primary</Note>\n</Header>"})
     );
     // Legacy outward fallback still repairs a missing primary element with
     // the root of the named endpoint whose name matches the path.
     let alias = decode(&json!({"id": "h", "Note": "alias root"}));
     assert_eq!(
-        encode(&engine::run_with_sources(
+        encode(&engine::run_with_sources_and_context(
             &legacy,
             &decode(&json!({})),
-            vec![("Header".into(), alias)]
+            vec![("Header".into(), alias)],
+            &execution
         )?),
         json!({"Primary": "<Header id=\"h\">\n  <Note>alias root</Note>\n</Header>"})
     );
