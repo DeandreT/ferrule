@@ -323,7 +323,8 @@ pub(super) fn build(
     // forcing enclosing-frame OptionalPresence.
     if is_deeper_repeating_conditional_iteration(
         iteration, path, &markers, &feeds, target, builder, scopes,
-    ) {
+    ) || super::edi_presence::is_edi_clone_presence_target(target, path, &feeds, builder)
+    {
         return None;
     }
     let plans = match plan(

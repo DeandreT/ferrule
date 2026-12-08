@@ -222,6 +222,103 @@ impl GraphBuilder<'_> {
         compatible_dependency_source(&dependencies, self.sources)
     }
 
+    /// Extended computed-iteration source resolver that also traces through
+    /// transparent intermediates, inline singleton scalar filters, and
+    /// `first-items(..., 1)` reductions (which reduce their innermost repeating
+    /// collection to its enclosing repeating ancestor).
+    pub(super) fn computed_scalar_iteration_source(&self, feed: u32) -> Option<SourcePath> {
+        if let Some(direct) = self.computed_iteration_source(feed) {
+            return Some(direct);
+        }
+        if self
+            .fn_by_output
+            .get(&feed)
+            .and_then(|index| self.fn_components.get(*index))
+            .is_some_and(|component| !is_plain_scalar_expression(component))
+        {
+            return None;
+        }
+        let mut dependencies = Vec::new();
+        self.collect_extended_scalar_dependencies(feed, &mut BTreeSet::new(), &mut dependencies)
+            .then(|| compatible_dependency_source(&dependencies, self.sources))
+            .flatten()
+    }
+
+    fn collect_extended_scalar_dependencies(
+        &self,
+        feed: u32,
+        active: &mut BTreeSet<u32>,
+        dependencies: &mut Vec<SourcePath>,
+    ) -> bool {
+        if let Some(source) = self.source_abs_path(feed) {
+            dependencies.push(source);
+            return true;
+        }
+        if !active.insert(feed) {
+            return false;
+        }
+        let supported = if let Some(intermediate) = self.intermediate_feed(feed) {
+            intermediate.control.is_none()
+                && if intermediate.suffix.is_empty() {
+                    self.collect_extended_scalar_dependencies(
+                        intermediate.feed,
+                        active,
+                        dependencies,
+                    )
+                } else if let Some(mut source) = self.source_abs_path(intermediate.feed) {
+                    source.path.extend(intermediate.suffix);
+                    dependencies.push(source);
+                    true
+                } else {
+                    false
+                }
+        } else if let Some(&index) = self.fn_by_output.get(&feed) {
+            let component = &self.fn_components[index];
+            if super::first_presence::is_single_first_window_component(self, index) {
+                // `first-items(repeating_scalar, 1)` reduces its innermost repeating
+                // collection to one scalar in the enclosing repeating ancestor.
+                let mut inner_deps = Vec::new();
+                let ok = self.input_feed(index, 0).is_some_and(|up| {
+                    self.collect_extended_scalar_dependencies(up, active, &mut inner_deps)
+                });
+                if ok {
+                    for dep in inner_deps {
+                        if let Some(source) = self.sources.get(dep.source) {
+                            let (inner_rep, _) =
+                                split_at_innermost_repeating(&source.schema, &dep.path);
+                            if inner_rep.len() > 1 {
+                                let (parent_rep, _) = split_at_innermost_repeating(
+                                    &source.schema,
+                                    &inner_rep[..inner_rep.len() - 1],
+                                );
+                                if !parent_rep.is_empty() {
+                                    dependencies.push(SourcePath {
+                                        source: dep.source,
+                                        path: parent_rep,
+                                    });
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                ok
+            } else if is_filter(component) || is_plain_scalar_expression(component) {
+                component.inputs.iter().flatten().all(|input| {
+                    self.edge_from.get(input).is_none_or(|upstream| {
+                        self.collect_extended_scalar_dependencies(*upstream, active, dependencies)
+                    })
+                })
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        active.remove(&feed);
+        supported
+    }
+
     pub(super) fn scalar_dependencies(&self, feed: u32) -> Option<Vec<SourcePath>> {
         let mut dependencies = Vec::new();
         self.collect_scalar_dependencies(feed, &mut BTreeSet::new(), &mut dependencies)

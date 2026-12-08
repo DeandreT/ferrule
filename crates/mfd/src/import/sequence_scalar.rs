@@ -284,6 +284,38 @@ impl GraphBuilder<'_> {
         !self.filter_predicate_is_boolean_in_collection(predicate, Some(&collection))
     }
 
+    pub(super) fn singleton_filter_at_anchor(
+        &mut self,
+        index: usize,
+        output: u32,
+        suffix: &[String],
+        anchor: &[String],
+    ) -> Option<NodeId> {
+        let position = self.fn_components[index]
+            .output_pins
+            .iter()
+            .position(|pin| *pin == Some(output))?;
+        if position > 1 {
+            return None;
+        }
+        let key = (output, suffix.to_vec());
+        if self.filter_nodes.get(&key) == Some(&None) {
+            self.refused_filter_projections.insert(key);
+            return None;
+        }
+        let previous = self.filter_nodes.insert(key.clone(), None);
+        let node = self.singleton_filter_node(index, position == 1, suffix, Some(anchor));
+        match previous {
+            Some(previous) => {
+                self.filter_nodes.insert(key, previous);
+            }
+            None => {
+                self.filter_nodes.remove(&key);
+            }
+        }
+        node
+    }
+
     fn singleton_filter_node(
         &mut self,
         index: usize,
@@ -292,7 +324,10 @@ impl GraphBuilder<'_> {
         anchor: Option<&[String]>,
     ) -> Option<NodeId> {
         let value_feed = self.input_feed(index, 0)?;
-        let predicate_feed = self.input_feed(index, 1)?;
+        let raw_predicate_feed = self.input_feed(index, 1)?;
+        let (predicate_feed, pred_inverted) =
+            super::json_variable::scalar_lowering::true_filter_gate(self, raw_predicate_feed)
+                .unwrap_or((raw_predicate_feed, false));
         let value = match (suffix.is_empty(), anchor) {
             (true, Some(anchor)) => self.scalar_node_at_anchor(value_feed, anchor)?,
             (true, None) => self.value_node(value_feed)?,
@@ -301,23 +336,97 @@ impl GraphBuilder<'_> {
             }
             (false, None) => self.projected_value_node(value_feed, suffix)?,
         };
-        let predicate = match anchor {
+        let mut predicate = match anchor {
             Some(anchor) => self.scalar_node_at_anchor(predicate_feed, anchor)?,
             None => self.value_node(predicate_feed)?,
         };
-        let available = Some(anchor.unwrap_or_default());
+        if pred_inverted {
+            predicate = self.alloc(Node::Call {
+                function: "not".into(),
+                args: vec![predicate],
+            });
+        }
+        let inferred_anchor = match anchor {
+            Some(anchor) => anchor.to_vec(),
+            None => self.infer_single_framed_anchor(&[value, predicate])?,
+        };
+        let available = Some(inferred_anchor.as_slice());
         if !self.filter_expression_supported(value, available, &mut BTreeSet::new())
             || !self.filter_expression_supported(predicate, available, &mut BTreeSet::new())
             || !self.filter_predicate_is_boolean(predicate)
         {
             return None;
         }
+        let condition = super::json_variable::scalar_lowering::safe_bool_node(self, predicate);
         let absent = self.const_null();
-        Some(self.alloc(Node::If {
-            condition: predicate,
+        let inner = self.alloc(Node::If {
+            condition,
             then: if inverted { absent } else { value },
             else_: if inverted { value } else { absent },
-        }))
+        });
+        let literal_present = matches!(
+            self.graph.nodes.get(&value),
+            Some(Node::Const { value: v })
+                if !matches!(v, ir::Value::Null | ir::Value::JsonNull(_))
+        );
+        if literal_present {
+            Some(inner)
+        } else {
+            let value_exists = self.alloc(Node::Call {
+                function: "exists".into(),
+                args: vec![value],
+            });
+            Some(self.alloc(Node::If {
+                condition: value_exists,
+                then: inner,
+                else_: absent,
+            }))
+        }
+    }
+
+    /// Collects every `SourceField` frame reachable from outer expressions
+    /// (excluding inner collection/sequence frames) and verifies they form a
+    /// single nested chain whose deepest frame is framed in `self.framed`.
+    fn infer_single_framed_anchor(&self, roots: &[NodeId]) -> Option<Vec<String>> {
+        let mut deepest: Vec<String> = Vec::new();
+        let mut pending = roots.to_vec();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if visited.len() >= 1024 || !visited.insert(id) {
+                continue;
+            }
+            match self.graph.nodes.get(&id) {
+                Some(Node::SourceField {
+                    frame: Some(frame), ..
+                }) => {
+                    if !self.framed.contains(frame) {
+                        return None;
+                    }
+                    if frame.starts_with(&deepest) {
+                        deepest = frame.clone();
+                    } else if !deepest.starts_with(frame) {
+                        return None;
+                    }
+                }
+                Some(Node::Lookup { matches, .. }) => pending.push(*matches),
+                Some(Node::CollectionFind { .. }) => {}
+                Some(Node::Aggregate { arg: Some(arg), .. }) => pending.push(*arg),
+                Some(Node::SequenceAggregate { sequence, arg, .. }) => {
+                    pending.extend(sequence.inputs());
+                    if let Some(arg) = arg {
+                        pending.push(*arg);
+                    }
+                }
+                Some(Node::Call { args, .. }) => pending.extend(args.iter().copied()),
+                Some(
+                    node @ (Node::If { .. }
+                    | Node::ValueMap { .. }
+                    | Node::RuntimeParameterDefault { .. }),
+                ) => pending.extend(node.dependencies()),
+                _ => {}
+            }
+        }
+        Some(deepest)
     }
 
     /// Unlike `sequence_source_path`, this is a value operation. Crossing a
@@ -574,6 +683,92 @@ impl GraphBuilder<'_> {
                     remaining,
                 )
             }),
+            Some(Node::Lookup { matches, .. }) => self.filter_expression_supported_inner(
+                *matches,
+                anchor,
+                position_owner,
+                active,
+                remaining,
+            ),
+            Some(Node::CollectionFind {
+                predicate, value, ..
+            }) => {
+                self.filter_expression_supported_inner(
+                    *predicate,
+                    None,
+                    position_owner,
+                    active,
+                    remaining,
+                ) && self.filter_expression_supported_inner(
+                    *value,
+                    None,
+                    position_owner,
+                    active,
+                    remaining,
+                )
+            }
+            Some(Node::Aggregate {
+                expression, arg, ..
+            }) => {
+                arg.is_none_or(|arg| {
+                    self.filter_expression_supported_inner(
+                        arg,
+                        anchor,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                }) && expression.is_none_or(|expr| {
+                    self.filter_expression_supported_inner(
+                        expr,
+                        None,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                })
+            }
+            Some(Node::SequenceAggregate {
+                sequence,
+                predicate,
+                expression,
+                arg,
+                ..
+            }) => {
+                sequence.inputs().into_iter().all(|input| {
+                    self.filter_expression_supported_inner(
+                        input,
+                        anchor,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                }) && arg.is_none_or(|arg| {
+                    self.filter_expression_supported_inner(
+                        arg,
+                        anchor,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                }) && predicate.is_none_or(|pred| {
+                    self.filter_expression_supported_inner(
+                        pred,
+                        None,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                }) && expression.is_none_or(|expr| {
+                    self.filter_expression_supported_inner(
+                        expr,
+                        None,
+                        position_owner,
+                        active,
+                        remaining,
+                    )
+                })
+            }
             _ => false,
         };
         active.remove(&id);

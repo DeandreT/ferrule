@@ -486,39 +486,236 @@ pub(super) fn build(
         if target.has_target_node_controls
             || markers.len() > MAX_BRANCHES
             || path.len() > MAX_DEPTH
-            || iterations.iter().any(|iteration| {
-                iteration.target_path.len() > path.len() && iteration.target_path.starts_with(&path)
-            })
             || target.input_branch_paths.iter().any(|(_, descendant)| {
                 descendant.len() > path.len() && descendant.starts_with(&path)
             })
-            || !plain_parents(&path, scopes)
         {
             warn_unproved(&path, builder);
             continue;
         }
-        let Some(plans) = plan(
-            &path, &markers, target, bindings, builder, scopes, declared, claimed,
-        ) else {
-            warn_unproved(&path, builder);
-            continue;
-        };
-        let Some((candidate_graph, candidate_scopes, candidate_claimed, candidate_declared)) =
-            lowering::prepare(
-                &path, plans, target, bindings, builder, scopes, claimed, declared,
+        let has_descendant_iterations = iterations.iter().any(|iteration| {
+            iteration.target_path.len() > path.len() && iteration.target_path.starts_with(&path)
+        });
+        if !has_descendant_iterations
+            && plain_parents(&path, scopes)
+            && let Some(plans) = plan(
+                &path, &markers, target, bindings, builder, scopes, declared, claimed,
             )
-        else {
-            builder.warnings.push(format!(
-                "declared target clones in `{}` could not preserve every scalar binding; occurrence lowering skipped",
-                path.join("/")
-            ));
+        {
+            let Some((candidate_graph, candidate_scopes, candidate_claimed, candidate_declared)) =
+                lowering::prepare(
+                    &path, plans, target, bindings, builder, scopes, claimed, declared,
+                )
+            else {
+                builder.warnings.push(format!(
+                    "declared target clones in `{}` could not preserve every scalar binding; occurrence lowering skipped",
+                    path.join("/")
+                ));
+                continue;
+            };
+            *builder = candidate_graph;
+            *scopes = candidate_scopes;
+            *claimed = candidate_claimed;
+            *declared = candidate_declared;
             continue;
-        };
-        *builder = candidate_graph;
-        *scopes = candidate_scopes;
-        *claimed = candidate_claimed;
-        *declared = candidate_declared;
+        }
+        if edi_enclosing_parents(&path, scopes)
+            && try_lower_edi_declared_clones(
+                &path, &markers, target, bindings, iterations, builder, scopes, claimed, declared,
+            )
+        {
+            continue;
+        }
+        warn_unproved(&path, builder);
     }
+}
+
+/// Enclosing-parent check for EDI declared clones: like `plain_parents`, but
+/// also admits a filtered enclosing `ScopeIteration::Source(_)` frame.
+fn edi_enclosing_parents(path: &[String], scopes: &ScopeBuilder) -> bool {
+    (0..path.len()).all(|length| {
+        scopes.scope(&path[..length]).is_none_or(|scope| {
+            matches!(
+                scope.iteration,
+                ScopeIteration::None
+                    | ScopeIteration::Source(_)
+                    | ScopeIteration::OptionalPresence { .. }
+            ) && scope.construction == ScopeConstruction::Constructed
+                && scope.iteration_output == IterationOutput::Repeated
+                && scope.output_path().is_none()
+                && scope.post_group_filter.is_none()
+                && !scope.has_grouping()
+                && !scope.has_sort()
+                && !scope.sort_descending
+                && scope.windows.is_empty()
+                && scope.dynamic_bindings.is_empty()
+                && scope.dynamic_children.is_empty()
+                && !scope.merge_dynamic_fields
+        })
+    })
+}
+
+/// Lowers uniterated declared EDI target clones (such as cloned X12 loops like
+/// `Loop0100`) whose connected clones each establish unconditional presence via
+/// at least one literal constant binding, whose scalar bindings stay strictly
+/// within the enclosing framed anchor, and whose descendant iterations (if any)
+/// are already recorded in `declared` for distribution by lineage.
+#[allow(clippy::too_many_arguments)]
+fn try_lower_edi_declared_clones(
+    path: &[String],
+    markers: &[u32],
+    target: &SchemaComponent,
+    bindings: &[(TargetLeaf, u32, u32)],
+    iterations: &[TargetIteration],
+    builder: &mut GraphBuilder<'_>,
+    scopes: &mut ScopeBuilder,
+    claimed: &mut BTreeSet<usize>,
+    declared: &mut DeclaredBranches,
+) -> bool {
+    if target.format != ComponentFormat::Edi
+        || target.has_target_node_controls
+        || iterations.iter().any(|it| it.target_path == path)
+    {
+        return false;
+    }
+    let descendant_iterations: Vec<&TargetIteration> = iterations
+        .iter()
+        .filter(|it| it.target_path.len() > path.len() && it.target_path.starts_with(path))
+        .collect();
+    if descendant_iterations
+        .iter()
+        .any(|it| !declared.layouts.contains_key(&it.target_path))
+    {
+        return false;
+    }
+    let enclosing_anchor = scopes.enclosing_anchor(path);
+    if enclosing_anchor.is_empty() {
+        return false;
+    }
+    if target.ports.iter().any(|(input, input_path)| {
+        input_path.starts_with(path)
+            && builder.edge_from.contains_key(input)
+            && target.ambiguous_input_affects(*input, path)
+    }) {
+        return false;
+    }
+    let mut owned = BTreeMap::<u32, Vec<usize>>::new();
+    for (index, (binding, _, input)) in bindings.iter().enumerate() {
+        let binding_path = binding.path();
+        if binding_path.len() <= path.len() || !binding_path.starts_with(path) {
+            continue;
+        }
+        if claimed.contains(&index) {
+            continue;
+        }
+        let Some(ancestors) = target.input_ancestors.get(input) else {
+            return false;
+        };
+        let mut owners = ancestors.iter().filter(|a| markers.contains(a));
+        let Some(&owner) = owners.next() else {
+            return false;
+        };
+        if owners.next().is_some()
+            || !target.unambiguous_declared_input(*input)
+            || target.ambiguous_branch_inputs.contains(input)
+            || controlled_input(target, *input, builder)
+        {
+            return false;
+        }
+        owned.entry(owner).or_default().push(index);
+    }
+
+    let mut candidate_graph = builder.clone();
+    let baseline_warnings = candidate_graph.warnings.len();
+    let mut segments = Vec::new();
+    let mut branch_records = Vec::new();
+    let mut newly_claimed = BTreeSet::new();
+
+    for &marker in markers {
+        let indices = owned.remove(&marker).unwrap_or_default();
+        let has_descendant_owner = descendant_iterations.iter().any(|it| {
+            declared
+                .layouts
+                .get(&it.target_path)
+                .is_some_and(|branches| {
+                    branches
+                        .iter()
+                        .any(|b| b.lineage.first().copied() == Some(marker))
+                })
+        });
+        if indices.is_empty() && !has_descendant_owner {
+            continue;
+        }
+        let Some(lineage) = branch_owners::lineage(target, marker) else {
+            return false;
+        };
+        let mut has_constant_presence = false;
+        let mut assigned = BTreeSet::new();
+        let mut branch_builder = ScopeBuilder::new(scopes.anchors.clone());
+        branch_builder.ensure_scope(path);
+        let mut origins = BindingOrigins::new();
+        for &index in &indices {
+            let (binding, feed, input) = &bindings[index];
+            let binding_path = binding.path();
+            if !assigned.insert(binding_path.clone()) {
+                return false;
+            }
+            if literal_constant_value(*feed, &candidate_graph)
+                .is_some_and(|val| !matches!(val, ir::Value::Null))
+            {
+                has_constant_presence = true;
+            }
+            let Some(node) =
+                candidate_graph.binding_node_at_anchor(*feed, &binding_path, &enclosing_anchor)
+            else {
+                return false;
+            };
+            if !super::edi_presence::valid_extended_enclosing_scalar_graph(
+                node,
+                &enclosing_anchor,
+                &candidate_graph,
+            ) {
+                return false;
+            }
+            origins
+                .entry((binding_path, node))
+                .or_default()
+                .insert(index);
+            branch_builder.add_binding(
+                binding.clone(),
+                node,
+                BindingOccurrence::authored(target, *input),
+            );
+            newly_claimed.insert(index);
+        }
+        if !has_constant_presence {
+            return false;
+        }
+        let Some(mut segment) = take_scope(&mut branch_builder.root, path) else {
+            return false;
+        };
+        segment.target_field.clear();
+        segment.iteration_output = IterationOutput::Repeated;
+        segments.push(segment);
+        branch_records.push(DeclaredBranch {
+            lineage,
+            anchors: branch_builder.anchors,
+            bindings: origins,
+        });
+    }
+
+    if segments.len() < 2 || candidate_graph.warnings.len() != baseline_warnings {
+        return false;
+    }
+    let mut seg_iter = segments.into_iter();
+    let Some(first) = seg_iter.next() else {
+        return false;
+    };
+    *builder = candidate_graph;
+    scopes.add_concatenated(path, first, seg_iter.collect(), IterationOutput::Repeated);
+    declared.record(path, branch_records);
+    claimed.extend(newly_claimed);
+    true
 }
 
 fn warn_unproved(path: &[String], builder: &mut GraphBuilder<'_>) {

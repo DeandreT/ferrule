@@ -635,6 +635,16 @@ fn partition_groups(
 }
 
 pub(super) fn lineage(target: &SchemaComponent, marker: u32) -> Option<Vec<u32>> {
+    if target.input_keys.contains(&marker) {
+        let markers = target
+            .input_ancestors
+            .get(&marker)?
+            .iter()
+            .filter(|ancestor| !target.input_keys.contains(ancestor))
+            .copied()
+            .collect::<Vec<_>>();
+        return (!markers.is_empty()).then_some(markers);
+    }
     let mut selected = None;
     for ancestors in target.input_ancestors.values() {
         let markers = ancestors

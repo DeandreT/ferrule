@@ -8,6 +8,7 @@ use super::schema::{ComponentFormat, SchemaComponent, schema_node_at};
 use super::source::SourcePath;
 
 mod current_item;
+pub(super) mod scalar_lowering;
 mod validated_item;
 pub(super) use current_item::prove_terminal_items;
 
