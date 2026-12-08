@@ -1,0 +1,365 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag label for archive naming (defaults to v<Cargo.toml version>)
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Build, package, and smoke-test without publishing a GitHub Release
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive_ext: tar.gz
+            bin_ext: ""
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive_ext: zip
+            bin_ext: ".exe"
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            archive_ext: tar.gz
+            bin_ext: ""
+    steps:
+      - name: Preserve LF line endings on Windows checkout
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE_EXT: ${{ matrix.archive_ext }}
+        run: |
+          set -euo pipefail
+          workspace_version=$(awk -F'"' '/^\[workspace\.package\]/{s=1;next} /^\[/{s=0} s && /^version *=/{print $2; exit}' Cargo.toml)
+          if [[ -z "$workspace_version" ]]; then
+            echo "Could not read [workspace.package] version from Cargo.toml" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+            if [[ "$tag" != "v${workspace_version}" ]]; then
+              echo "Tag ${tag} does not match Cargo.toml workspace version v${workspace_version}" >&2
+              exit 1
+            fi
+          else
+            if [[ "$INPUT_DRY_RUN" != "true" ]]; then
+              echo "workflow_dispatch runs in dry-run mode only; push a v* tag to create a draft GitHub Release" >&2
+              exit 1
+            fi
+            tag="${INPUT_TAG:-v${workspace_version}}"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag label: ${tag}" >&2
+            exit 1
+          fi
+          archive_name="ferrule-${tag}-${TARGET}"
+          archive_file="${archive_name}.${ARCHIVE_EXT}"
+          {
+            echo "version=${workspace_version}"
+            echo "tag=${tag}"
+            echo "archive_name=${archive_name}"
+            echo "archive_file=${archive_file}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-01
+
+      - name: Setup job-local mold linker
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -B scripts/ci/setup-mold.py
+          mold --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.target }}
+
+      - name: Build release binaries
+        shell: bash
+        run: >-
+          cargo build --release --locked
+          --target ${{ matrix.target }}
+          -p cli -p gui
+
+      - name: Stage release archive contents
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          bin_dir="target/${TARGET}/release"
+          stage_dir="${RUNNER_TEMP}/stage/${ARCHIVE_NAME}"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          for bin in ferrule ferrule-gui ferrule-pdf-worker; do
+            src="${bin_dir}/${bin}${BIN_EXT}"
+            if [[ ! -f "$src" ]]; then
+              echo "Expected binary not found: ${src}" >&2
+              exit 1
+            fi
+            cp "$src" "${stage_dir}/${bin}${BIN_EXT}"
+          done
+          cp LICENSE README.md CHANGELOG.md "$stage_dir/"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            mkdir -p "${stage_dir}/packaging/linux"
+            cp packaging/linux/* "${stage_dir}/packaging/linux/"
+          fi
+          ls -la "$stage_dir"
+
+      - name: Package tar.gz archive
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
+        env:
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+          ARCHIVE_FILE: ${{ steps.meta.outputs.archive_file }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/dist"
+          tar -czf "${RUNNER_TEMP}/dist/${ARCHIVE_FILE}" -C "${RUNNER_TEMP}/stage" "${ARCHIVE_NAME}"
+          ls -lh "${RUNNER_TEMP}/dist/${ARCHIVE_FILE}"
+
+      - name: Package zip archive
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        env:
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+          ARCHIVE_FILE: ${{ steps.meta.outputs.archive_file }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $distDir = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          $stageDir = Join-Path (Join-Path $env:RUNNER_TEMP 'stage') $env:ARCHIVE_NAME
+          $archivePath = Join-Path $distDir $env:ARCHIVE_FILE
+          if (Test-Path $archivePath) { Remove-Item -Force $archivePath }
+          Compress-Archive -Path $stageDir -DestinationPath $archivePath -Force
+          Get-Item $archivePath | Format-List Name, Length
+
+      - name: Extract tar.gz archive for smoke test
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
+        env:
+          ARCHIVE_FILE: ${{ steps.meta.outputs.archive_file }}
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP}/smoke-extract"
+          mkdir -p "${RUNNER_TEMP}/smoke-extract"
+          tar -xzf "${RUNNER_TEMP}/dist/${ARCHIVE_FILE}" -C "${RUNNER_TEMP}/smoke-extract"
+
+      - name: Extract zip archive for smoke test
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        env:
+          ARCHIVE_FILE: ${{ steps.meta.outputs.archive_file }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $extractDir = Join-Path $env:RUNNER_TEMP 'smoke-extract'
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          $archivePath = Join-Path (Join-Path $env:RUNNER_TEMP 'dist') $env:ARCHIVE_FILE
+          Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
+
+      - name: Smoke test packaged CLI
+        shell: bash
+        env:
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+          WORKSPACE_VERSION: ${{ steps.meta.outputs.version }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+        run: |
+          set -euo pipefail
+          pkg_dir="${RUNNER_TEMP}/smoke-extract/${ARCHIVE_NAME}"
+          for required in \
+            "ferrule${BIN_EXT}" \
+            "ferrule-gui${BIN_EXT}" \
+            "ferrule-pdf-worker${BIN_EXT}" \
+            "LICENSE" \
+            "README.md" \
+            "CHANGELOG.md"; do
+            if [[ ! -s "${pkg_dir}/${required}" ]]; then
+              echo "Missing or empty packaged file: ${pkg_dir}/${required}" >&2
+              exit 1
+            fi
+          done
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            for required in \
+              "packaging/linux/io.github.DeandreT.Ferrule.desktop" \
+              "packaging/linux/io.github.DeandreT.Ferrule.metainfo.xml" \
+              "packaging/linux/io.github.DeandreT.Ferrule.svg" \
+              "packaging/linux/README.md"; do
+              if [[ ! -s "${pkg_dir}/${required}" ]]; then
+                echo "Missing or empty Linux packaging file: ${pkg_dir}/${required}" >&2
+                exit 1
+              fi
+            done
+          fi
+          ferrule_bin="${pkg_dir}/ferrule${BIN_EXT}"
+          version_out=$("$ferrule_bin" --version | tr -d '\r')
+          echo "Packaged version output: ${version_out}"
+          if [[ "$version_out" != "ferrule ${WORKSPACE_VERSION}" ]]; then
+            echo "Expected 'ferrule ${WORKSPACE_VERSION}', got '${version_out}'" >&2
+            exit 1
+          fi
+          out_dir="${RUNNER_TEMP}/smoke-out"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          "$ferrule_bin" run \
+            --project crates/cli/tests/fixtures/orders/project.json \
+            --input crates/cli/tests/fixtures/orders/Orders.xml \
+            --output "${out_dir}/order-lines.csv"
+          diff -u crates/cli/tests/fixtures/orders/expected_order_lines.csv "${out_dir}/order-lines.csv"
+          echo "Packaged orders fixture smoke check passed."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist/${{ steps.meta.outputs.archive_file }}
+          if-no-files-found: error
+          retention-days: 7
+
+  checksums:
+    name: checksums
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/ferrule-*)
+          if (( ${#archives[@]} != 3 )); then
+            echo "Expected 3 release archives, found ${#archives[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          (
+            cd dist
+            LC_ALL=C sha256sum -- ferrule-* > SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish draft release
+    needs: [build, checksums]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify release checksums
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum --check SHA256SUMS.txt
+          )
+
+      - name: Extract release notes
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          tag, output_path = sys.argv[1], pathlib.Path(sys.argv[2])
+          version = tag.removeprefix("v")
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          header = re.compile(rf"^## \[{re.escape(version)}\](?:\s+-\s+.*)?$", re.M)
+          match = header.search(changelog)
+          if match:
+              rest = changelog[match.end():].lstrip("\n")
+              stop = re.search(r"^(?:## \[|\[[^\]]+\]:\s+https?://)", rest, re.M)
+              body = rest[:stop.start()].strip() if stop else rest.strip()
+          else:
+              body = f"Release {tag}. See CHANGELOG.md for details."
+          if not body:
+              body = f"Release {tag}. See CHANGELOG.md for details."
+          output_path.write_text(body + "\n", encoding="utf-8")
+          PY
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(dist/ferrule-* dist/SHA256SUMS.txt)
+          if (( ${#assets[@]} != 4 )); then
+            echo "Expected 3 archives plus SHA256SUMS.txt, found ${#assets[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --verify-tag \
+            --title "Ferrule ${GITHUB_REF_NAME}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "${assets[@]}"
