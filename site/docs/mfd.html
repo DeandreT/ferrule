@@ -49,7 +49,14 @@
           <li><a href="https://github.com/DeandreT/ferrule/blob/main/docs/mapping-pipelines.md#importing-a-connected-mfd-design">Connected stages</a>:
             use <code>--pipeline</code> when one XML target feeds a later stage.</li>
           <li><a href="https://github.com/DeandreT/ferrule/blob/main/docs/mfd-interop.md#filename-driven-documents">Filename-driven documents</a>:
-            a connected filename is not a static preview path.</li>
+            a connected <code>FileInstance</code> filename is not a static preview path;
+            primary and named endpoints can carry lowered filename expressions
+            (including conditional gates) evaluated by the interpreter and
+            generated Rust and C# code.</li>
+          <li><a href="https://github.com/DeandreT/ferrule/blob/main/docs/mfd-interop.md#import">Built-in functions and expressions</a>:
+            common core string, numeric, date, conditional, aggregate, and
+            full-string regex (<code>match_pattern</code>) functions round-trip
+            across import and export.</li>
         </ul>
 
         <h2>Check before exporting</h2>

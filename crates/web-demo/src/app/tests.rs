@@ -222,7 +222,32 @@ fn project_boundaries_select_xbrl_without_leaking_previous_xbrl_state() {
     );
 
     project.target_options.xml_document = false;
+    project.target_options.xml_schema_hints = Some(ir::XmlSchemaHints {
+        no_namespace_location: Some("schema.xsd".into()),
+        locations: Vec::new(),
+        derivation: None,
+    });
+    assert_eq!(
+        boundary_format(&project, DataSide::Target, DataFormat::Json),
+        DataFormat::Xml
+    );
+
+    project.target_options.xml_schema_hints = None;
     project.target_options.tabular_kind = Some(TabularBoundaryKind::Csv);
+    assert_eq!(
+        boundary_format(&project, DataSide::Target, DataFormat::Xml),
+        DataFormat::Csv
+    );
+
+    project.target_options.tabular_kind = None;
+    project.target_options.csv_utf8_bom = true;
+    assert_eq!(
+        boundary_format(&project, DataSide::Target, DataFormat::Xml),
+        DataFormat::Csv
+    );
+
+    project.target_options.csv_utf8_bom = false;
+    project.target_options.csv_preserve_empty_strings = true;
     assert_eq!(
         boundary_format(&project, DataSide::Target, DataFormat::Xml),
         DataFormat::Csv

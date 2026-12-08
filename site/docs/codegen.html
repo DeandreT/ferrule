@@ -54,8 +54,8 @@
         <p>
           The result is a standalone, package-free .NET 10 library. Runtime
           sources are vendored into the generated artifact tree, and named
-          inputs, outputs, and bounded host parameters use typed boundary
-          methods.
+          inputs, outputs, connected endpoint filenames, and bounded host
+          parameters use typed boundary methods.
         </p>
 
         <h2>Rust</h2>
@@ -67,8 +67,8 @@
         <p>
           Rust generation currently links the local <code>codegen-runtime</code> crate by
           path. The generated crate exposes primary-output entry points plus
-          output-set and named-source variants. Its execution context can
-          borrow a validated <code>RuntimeParameters</code> set.
+          output-set, named-source, and endpoint-filename variants. Its
+          execution context can borrow a validated <code>RuntimeParameters</code> set.
         </p>
 
         <h2>JSON application boundary</h2>

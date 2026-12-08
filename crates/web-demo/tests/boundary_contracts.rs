@@ -259,6 +259,18 @@ fn valid_native_source_layouts_load_without_stripping_their_contracts() {
         sqlite,
         web_demo::runtime::UnsupportedContractFamily::SqliteRead,
     ));
+    let mut filename_project = project();
+    filename_project.graph.nodes.insert(
+        1,
+        Node::Const {
+            value: Value::String("in.json".into()),
+        },
+    );
+    filename_project.source_options.endpoint_filename = Some(1);
+    sources.push((
+        filename_project,
+        web_demo::runtime::UnsupportedContractFamily::EndpointFilename,
+    ));
     for (project, family) in sources {
         assert!(
             engine::validate(&project).is_empty(),
@@ -277,6 +289,29 @@ fn valid_native_source_layouts_load_without_stripping_their_contracts() {
             Err(refusal(DataSide::Source, family))
         );
     }
+
+    let mut x12_crlf = project();
+    x12_crlf.target_options.edi_kind = Some(mapping::EdiBoundaryKind::X12);
+    x12_crlf.target_options.x12_segment_line_ending = mapping::X12SegmentLineEnding::CrLf;
+    assert!(
+        engine::validate(&x12_crlf).is_empty(),
+        "{:?}",
+        engine::validate(&x12_crlf)
+    );
+    let saved = web_demo::project_document::to_json(&x12_crlf).unwrap();
+    let restored = web_demo::project_document::parse_and_validate(&saved).unwrap();
+    assert_eq!(restored.target_options, x12_crlf.target_options);
+    assert_eq!(
+        web_demo::project_document::to_json(&restored).unwrap(),
+        saved
+    );
+    assert_eq!(
+        run(&restored, JSON, DataFormat::Json, DataFormat::Json),
+        Err(refusal(
+            DataSide::Target,
+            web_demo::runtime::UnsupportedContractFamily::Edi
+        ))
+    );
 }
 
 #[test]

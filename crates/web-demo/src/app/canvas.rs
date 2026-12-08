@@ -78,6 +78,56 @@ fn sequence_pin_label(sequence: &mapping::SequenceExpr, index: usize) -> String 
     .to_string()
 }
 
+fn input_pin_label(node: &Node, index: usize) -> String {
+    match node {
+        Node::Aggregate { .. } | Node::JoinAggregate { .. } => {
+            ["expr", "arg"][index.min(1)].to_string()
+        }
+        Node::OwnedAggregate(aggregate) => {
+            if aggregate.expression().is_some() && index == 0 {
+                "expr".to_string()
+            } else {
+                "arg".to_string()
+            }
+        }
+        Node::OwnedJoinAggregate(aggregate) => {
+            if aggregate.expression.is_some() && index == 0 {
+                "expr".to_string()
+            } else {
+                "arg".to_string()
+            }
+        }
+        Node::If { .. } => ["cond", "then", "else"][index.min(2)].to_string(),
+        Node::Raise { .. } => "message (optional)".to_string(),
+        Node::Lookup { .. } | Node::OwnedLookup(_) => "matches".to_string(),
+        Node::CollectionFind { .. } | Node::OwnedCollectionFind(_) => {
+            ["predicate", "value"][index.min(1)].to_string()
+        }
+        Node::DynamicSourceField { .. } | Node::OwnedDynamicSourceField(_) => "key".to_string(),
+        Node::InvocationCounter { .. } => ["start", "step", "restart"][index.min(2)].to_string(),
+        Node::RuntimeParameterDefault { .. } => "default".to_string(),
+        Node::ValueMap { .. } => "input".to_string(),
+        Node::SequenceExists { sequence, .. } => sequence_pin_label(sequence, index),
+        Node::SequenceItemAt { sequence, .. } => {
+            if index == sequence.inputs().len() {
+                "index".to_string()
+            } else {
+                sequence_pin_label(sequence, index)
+            }
+        }
+        Node::SequenceAggregate { sequence, .. } => {
+            let base = sequence.inputs().len();
+            match index.checked_sub(base) {
+                None => sequence_pin_label(sequence, index),
+                Some(0) => "predicate".to_string(),
+                Some(1) => "expr".to_string(),
+                Some(_) => "arg".to_string(),
+            }
+        }
+        _ => format!("arg {index}"),
+    }
+}
+
 /// The wired inputs a graph node has (pin order).
 fn node_inputs(node: &Node) -> Vec<Option<NodeId>> {
     match node {
@@ -674,24 +724,10 @@ impl SnarlViewer<CanvasNode> for DemoViewer<'_> {
                 .get(pin.id.input)
                 .map(|(label, _)| label.clone())
                 .unwrap_or_default(),
-            CanvasNode::Graph(id) => match self.graph.nodes.get(id) {
-                Some(Node::Aggregate { .. } | Node::JoinAggregate { .. }) => {
-                    ["expr", "arg"][pin.id.input.min(1)].to_string()
-                }
-                Some(Node::If { .. }) => ["cond", "then", "else"][pin.id.input.min(2)].to_string(),
-                Some(Node::Raise { .. }) => "message (optional)".to_string(),
-                Some(Node::SequenceExists { sequence, .. }) => {
-                    sequence_pin_label(sequence, pin.id.input)
-                }
-                Some(Node::SequenceItemAt { sequence, .. }) => {
-                    if pin.id.input == sequence.inputs().len() {
-                        "index".to_string()
-                    } else {
-                        sequence_pin_label(sequence, pin.id.input)
-                    }
-                }
-                _ => format!("arg {}", pin.id.input),
-            },
+            CanvasNode::Graph(id) => self.graph.nodes.get(id).map_or_else(
+                || format!("arg {}", pin.id.input),
+                |n| input_pin_label(n, pin.id.input),
+            ),
         };
         ui.label(label);
         PinInfo::circle()

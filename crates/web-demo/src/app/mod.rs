@@ -625,11 +625,18 @@ fn boundary_format(project: &Project, side: DataSide, current: DataFormat) -> Da
     };
     if options.xbrl.is_some() {
         DataFormat::Xbrl
-    } else if options.xml_document {
+    } else if options.xml_document
+        || options.wsdl.is_some()
+        || options.xml_schema_hints.is_some()
+        || options.xml_scalar_output.is_some()
+    {
         DataFormat::Xml
     } else if options.json_document || options.json5 || options.json_lines {
         DataFormat::Json
-    } else if options.tabular_kind == Some(TabularBoundaryKind::Csv) {
+    } else if options.tabular_kind == Some(TabularBoundaryKind::Csv)
+        || options.csv_preserve_empty_strings
+        || options.csv_utf8_bom
+    {
         DataFormat::Csv
     } else if current == DataFormat::Xbrl {
         DataFormat::Xml
