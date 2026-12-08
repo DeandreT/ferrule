@@ -20,6 +20,11 @@
   <url type="bugtracker">https://github.com/DeandreT/ferrule/issues</url>
   <url type="vcs-browser">https://github.com/DeandreT/ferrule</url>
   <releases>
+    <release version="0.1.1" date="2026-12-08">
+      <description>
+        <p>Adds bundled example onboarding, preview row inspection and comparison, destination review, one-edit connection repair, and saved mapping checks in the visual editor, plus primary-document host validator wiring and CI/documentation updates.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-08">
       <description>
         <p>Initial release of Ferrule.</p>
