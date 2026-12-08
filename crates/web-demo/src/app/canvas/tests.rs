@@ -194,3 +194,129 @@ fn mixed_browser_target_bindings_keep_gaps_and_duplicate_source_wires() {
 fn empty_browser_target_bindings_keep_the_graph_and_zero_target_inputs() {
     check_both_layouts(&[], &[]);
 }
+
+#[test]
+fn recent_owned_sequence_and_match_pattern_nodes_render_and_label_pins_cleanly() {
+    let mut project = super::super::sample::demo_project();
+    let owned_collection = mapping::OwnedSourceRef {
+        owner: mapping::SourceOwner::Primary,
+        path: vec!["Order".into()],
+    };
+    project.graph = Graph::default();
+    project.graph.nodes.insert(
+        0,
+        Node::Const {
+            value: Value::String("A-1".into()),
+        },
+    );
+    project.graph.nodes.insert(
+        1,
+        Node::Const {
+            value: Value::String(r"[A-Z]-\d".into()),
+        },
+    );
+    project.graph.nodes.insert(
+        2,
+        Node::Call {
+            function: "match_pattern".into(),
+            args: vec![0, 1],
+        },
+    );
+    project.graph.nodes.insert(
+        3,
+        Node::OwnedLookup(mapping::OwnedLookup {
+            collection: owned_collection.clone(),
+            key: vec!["Id".into()],
+            matches: 0,
+            value: vec!["Id".into()],
+        }),
+    );
+    project.graph.nodes.insert(
+        4,
+        Node::CollectionFind {
+            collection: vec!["Order".into()],
+            predicate: 2,
+            value: 0,
+        },
+    );
+    project.graph.nodes.insert(
+        5,
+        Node::OwnedCollectionFind(mapping::OwnedCollectionFind {
+            collection: owned_collection.clone(),
+            predicate: 2,
+            value: 0,
+        }),
+    );
+    project.graph.nodes.insert(
+        6,
+        Node::SequenceAggregate {
+            function: mapping::AggregateOp::Join,
+            sequence: mapping::SequenceExpr::Tokenize {
+                input: 0,
+                delimiter: 1,
+                item: 90,
+            },
+            predicate: Some(2),
+            expression: Some(0),
+            arg: Some(1),
+        },
+    );
+    project.graph.nodes.insert(
+        7,
+        Node::OwnedAggregate(mapping::OwnedAggregate {
+            function: mapping::AggregateOp::Join,
+            collection: owned_collection.clone(),
+            value: mapping::OwnedAggregateValue::Path(vec!["Id".into()]),
+            arg: Some(1),
+        }),
+    );
+    project.graph.nodes.insert(
+        8,
+        Node::OwnedAggregate(mapping::OwnedAggregate {
+            function: mapping::AggregateOp::Join,
+            collection: owned_collection,
+            value: mapping::OwnedAggregateValue::Expression(0),
+            arg: Some(1),
+        }),
+    );
+
+    let bindings = vec![
+        ("matched".into(), 2),
+        ("lookup".into(), 3),
+        ("found".into(), 4),
+        ("owned_found".into(), 5),
+        ("seq_join".into(), 6),
+        ("owned_path_join".into(), 7),
+        ("owned_expr_join".into(), 8),
+    ];
+    let snarl = build_snarl(&project, &bindings, false);
+    assert_eq!(snarl.node_ids().count(), project.graph.nodes.len() + 1);
+
+    assert_eq!(node_title(&project.graph.nodes[&2]), "match_pattern");
+    assert_eq!(
+        node_title(&project.graph.nodes[&3]),
+        "owned lookup Primary [\"Order\"]; read-only"
+    );
+    assert_eq!(node_title(&project.graph.nodes[&4]), "find · Order");
+    assert_eq!(
+        node_title(&project.graph.nodes[&5]),
+        "owned find Primary [\"Order\"]; read-only"
+    );
+    assert_eq!(node_title(&project.graph.nodes[&6]), "join · tokenize");
+
+    assert_eq!(input_pin_label(&project.graph.nodes[&2], 0), "arg 0");
+    assert_eq!(input_pin_label(&project.graph.nodes[&2], 1), "arg 1");
+    assert_eq!(input_pin_label(&project.graph.nodes[&3], 0), "matches");
+    assert_eq!(input_pin_label(&project.graph.nodes[&4], 0), "predicate");
+    assert_eq!(input_pin_label(&project.graph.nodes[&4], 1), "value");
+    assert_eq!(input_pin_label(&project.graph.nodes[&5], 0), "predicate");
+    assert_eq!(input_pin_label(&project.graph.nodes[&5], 1), "value");
+    assert_eq!(input_pin_label(&project.graph.nodes[&6], 0), "input");
+    assert_eq!(input_pin_label(&project.graph.nodes[&6], 1), "delimiter");
+    assert_eq!(input_pin_label(&project.graph.nodes[&6], 2), "predicate");
+    assert_eq!(input_pin_label(&project.graph.nodes[&6], 3), "expr");
+    assert_eq!(input_pin_label(&project.graph.nodes[&6], 4), "arg");
+    assert_eq!(input_pin_label(&project.graph.nodes[&7], 0), "arg");
+    assert_eq!(input_pin_label(&project.graph.nodes[&8], 0), "expr");
+    assert_eq!(input_pin_label(&project.graph.nodes[&8], 1), "arg");
+}

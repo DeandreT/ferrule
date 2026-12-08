@@ -26,7 +26,7 @@ change to the homepage markup or styles. They do not cover the generated
 | --- | --- |
 | Press Tab once on a freshly loaded page. | "Skip to content" appears in the top-left corner with a visible focus ring. |
 | Press Enter on "Skip to content", then Tab. | Focus moves to "try it in your browser", the first link in the main content. |
-| Tab through the whole page. | Order: Skip to content, ferrule, docs, features, interop, get started, live demo, GitHub, try it in your browser, read the docs, source on GitHub, live demo (card link), the import code block, the get-started code block, footer GitHub link. Nothing is skipped and nothing receives focus twice. |
+| Tab through the whole page. | Order: Skip to content, ferrule, docs, features, interop, get started, live demo, GitHub, try it in your browser, read the docs, source on GitHub, live demo (card link), the import code block, GitHub Releases (get-started link), the get-started code block, footer GitHub link. Nothing is skipped and nothing receives focus twice. |
 | Shift+Tab back from the footer to the top. | The same elements in reverse order. |
 | Watch every focused element. | Each shows a 2px copper (`--copper-hi`) outline offset from the element, clearly separate from the ghost-button borders. |
 | Shift+Tab or Tab into an element that has to scroll into view. | The focused element and its outline end up below the sticky header, not underneath it. Wait for smooth scrolling to finish before judging. |

@@ -24,7 +24,7 @@
         <div class="chapter">Chapter 4</div>
         <h1>Supported formats</h1>
         <p class="lead">
-          Format adapters translate external documents into `ir::Instance` and
+          Format adapters translate external documents into <code>ir::Instance</code> and
           write target instances back out. Extension dispatch covers common
           cases; embedded format options carry dialects, layouts, and schemas.
         </p>
@@ -122,6 +122,19 @@
 
         <p>Detailed contracts, including the JSON Schema keyword profile and the XSD subset, are maintained in the <a href="https://github.com/DeandreT/ferrule/blob/main/docs/formats.md">supported formats guide</a>.</p>
         <!-- END GENERATED formats -->
+
+        <h2>Browser playground</h2>
+        <p>
+          The <a href="../demo/">WebAssembly playground</a> executes XML,
+          JSON (including JSON5 and JSON Lines), CSV, and XBRL entirely in memory.
+          Saved projects that declare native-only contracts (fixed-width, FlexText,
+          PDF extraction, Protocol Buffers, IDoc, SWIFT MT, XLSX, EDI runtime
+          policies including CRLF X12 segment endings, SQLite reads, local XML
+          file sets, unresolved EDI configuration, or connected endpoint
+          filenames) open and download without stripping metadata, and refuse
+          browser execution with a side-specific diagnostic. See
+          <a href="https://github.com/DeandreT/ferrule/blob/main/docs/formats.md#browser-execution-limits">browser execution limits</a>.
+        </p>
 
         <nav class="page-nav" aria-label="Page navigation">
           <a href="architecture.html"><- Architecture</a>

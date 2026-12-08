@@ -35,7 +35,9 @@
         <p>ferrule pins Rust <code>nightly-2026-12-01</code> in <code>rust-toolchain.toml</code>. Install
           <a href="https://rustup.rs">rustup</a>; it installs the pinned toolchain on
           the first <code>cargo</code> command in the checkout without changing your
-          global default. The pin includes rustfmt, clippy and the wasm32 target.</p>
+          global default. The pin includes rustfmt, clippy and the wasm32 target.
+          Tagged release archives are published on
+          <a href="https://github.com/DeandreT/ferrule/releases">GitHub Releases</a>.</p>
         <p>Builds use Rust's parallel frontend, automatically sized to the logical
           CPU threads available to each compiler process. Cargo build jobs and
           test concurrency remain separate controls. See
@@ -148,7 +150,7 @@ cargo run -p cli -- import-db --db warehouse.db --table orders</code></pre>
 
         <div class="callout warn">
           <strong>Use JSON diagnostics in automation.</strong>
-          `--diagnostics json` emits versioned JSON Lines on stderr for
+          <code>--diagnostics json</code> emits versioned JSON Lines on stderr for
           validation, runtime, interop, and CLI usage failures.
         </div>
 

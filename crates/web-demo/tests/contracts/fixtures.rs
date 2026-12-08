@@ -308,6 +308,7 @@ pub fn cases() -> Vec<(&'static str, Family, FormatOptions)> {
             })
         ),
         case!(x12_interchange_version, Edi, Some("00501".into())),
+        case!(x12_segment_line_ending, Edi, X12SegmentLineEnding::CrLf),
         case!(sqlite_read, SqliteRead, Some(sqlite_read())),
         case!(local_xml_file_set, LocalXmlFileSet, true),
         case!(
@@ -323,5 +324,6 @@ pub fn cases() -> Vec<(&'static str, Family, FormatOptions)> {
                 ..Default::default()
             },
         ),
+        case!(endpoint_filename, EndpointFilename, Some(0)),
     ]
 }

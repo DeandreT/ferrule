@@ -1103,4 +1103,54 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn match_pattern_builtin_runs_in_browser_runtime() {
+        let mut project = scalar_project(false);
+        project.target = SchemaNode::group(
+            "Target",
+            vec![SchemaNode::scalar("matched", ScalarType::Bool)],
+        );
+        project.graph.nodes.insert(
+            2,
+            Node::Const {
+                value: Value::String(r"[A-Z]+-\d+".into()),
+            },
+        );
+        project.graph.nodes.insert(
+            3,
+            Node::Call {
+                function: "match_pattern".into(),
+                args: vec![0, 2],
+            },
+        );
+        project.root.bindings = vec![Binding {
+            target_field: "matched".into(),
+            node: 3,
+        }];
+
+        let matched = run(
+            &project,
+            r#"{"name":"AB-12","age":1}"#,
+            DataFormat::Json,
+            DataFormat::Json,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&matched).unwrap(),
+            serde_json::json!({"matched": true})
+        );
+
+        let partial = run(
+            &project,
+            r#"{"name":"AB-12-extra","age":1}"#,
+            DataFormat::Json,
+            DataFormat::Json,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&partial).unwrap(),
+            serde_json::json!({"matched": false})
+        );
+    }
 }
