@@ -12,7 +12,7 @@ on:
         type: string
         default: ''
       dry_run:
-        description: Build, package, and smoke-test without publishing a GitHub Release
+        description: Build, package, and smoke-test without signing or publishing a GitHub Release
         required: false
         type: boolean
         default: true
@@ -33,6 +33,8 @@ jobs:
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +57,7 @@ jobs:
         shell: bash
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -82,7 +84,7 @@ jobs:
             fi
           else
             if [[ "$INPUT_DRY_RUN" != "true" ]]; then
-              echo "workflow_dispatch runs in dry-run mode only; push a v* tag to create a draft GitHub Release" >&2
+              echo "workflow_dispatch runs in dry-run mode only; push a v* tag to sign, verify, and publish a GitHub Release" >&2
               exit 1
             fi
             tag="${INPUT_TAG:-v${workspace_version}}"
@@ -100,7 +102,7 @@ jobs:
             echo "archive_file=${archive_file}"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: nightly-2026-12-01
 
@@ -112,7 +114,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: mold --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-${{ matrix.target }}
 
@@ -264,6 +266,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -275,7 +279,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          archives=(dist/ferrule-*)
+          archives=(dist/ferrule-*.tar.gz dist/ferrule-*.zip)
           if (( ${#archives[@]} != 3 )); then
             echo "Expected 3 release archives, found ${#archives[@]}" >&2
             ls -la dist
@@ -295,16 +299,223 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: publish draft release
+  sign:
+    name: sign and attest
     needs: [build, checksums]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Guard against already-published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}")
+          if [[ "$status" == "200" ]]; then
+            echo "A published GitHub Release already exists for ${GITHUB_REF_NAME}; aborting before signing." >&2
+            exit 1
+          fi
+          if [[ "$status" != "404" ]]; then
+            echo "Unexpected HTTP ${status} checking existing release for ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify release files and checksums before signing
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          all_files=(dist/*)
+          archives=(dist/ferrule-*.tar.gz dist/ferrule-*.zip)
+          if (( ${#all_files[@]} != 4 || ${#archives[@]} != 3 )) || [[ ! -f dist/SHA256SUMS.txt ]]; then
+            echo "Expected 3 archives plus SHA256SUMS.txt in dist/, found ${#all_files[@]} files" >&2
+            ls -la dist
+            exit 1
+          fi
+          (
+            cd dist
+            sha256sum --check SHA256SUMS.txt
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/ferrule-*.tar.gz
+            dist/ferrule-*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Sign release files with keyless Cosign
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cosign version
+          files=(dist/ferrule-*.tar.gz dist/ferrule-*.zip dist/SHA256SUMS.txt)
+          if (( ${#files[@]} != 4 )); then
+            echo "Expected 4 release files to sign, found ${#files[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "Signing ${f}"
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "${f}" >/dev/null
+          done
+          bundles=(dist/*.sigstore.json)
+          if (( ${#bundles[@]} != 4 )); then
+            echo "Expected 4 .sigstore.json bundles, found ${#bundles[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            if [[ ! -s "${f}.sigstore.json" ]]; then
+              echo "Missing or empty signature bundle: ${f}.sigstore.json" >&2
+              exit 1
+            fi
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signatures
+          path: dist/*.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: verify signatures and attestations
+    needs: [build, checksums, sign]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify complete asset set and checksums
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          all_files=(dist/*)
+          archives=(dist/ferrule-*.tar.gz dist/ferrule-*.zip)
+          bundles=(dist/*.sigstore.json)
+          if (( ${#all_files[@]} != 8 || ${#archives[@]} != 3 || ${#bundles[@]} != 4 )) || [[ ! -f dist/SHA256SUMS.txt ]]; then
+            echo "Expected 8 release files (3 archives, SHA256SUMS.txt, 4 .sigstore.json), found ${#all_files[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          for f in "${archives[@]}" dist/SHA256SUMS.txt; do
+            if [[ ! -s "${f}.sigstore.json" ]]; then
+              echo "Missing or empty signature bundle: ${f}.sigstore.json" >&2
+              exit 1
+            fi
+          done
+          (
+            cd dist
+            sha256sum --check SHA256SUMS.txt
+          )
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Verify Cosign signature bundles
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/ferrule-*.tar.gz dist/ferrule-*.zip dist/SHA256SUMS.txt)
+          if (( ${#files[@]} != 4 )); then
+            echo "Expected 4 files to verify with Cosign, found ${#files[@]}" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "Verifying Cosign bundle for ${f}"
+            cosign verify-blob \
+              --bundle "${f}.sigstore.json" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-identity "https://github.com/DeandreT/ferrule/.github/workflows/release.yml@refs/tags/${GITHUB_REF_NAME}" \
+              "${f}"
+          done
+
+      - name: Verify GitHub Artifact Attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/ferrule-*.tar.gz dist/ferrule-*.zip dist/SHA256SUMS.txt)
+          if (( ${#files[@]} != 4 )); then
+            echo "Expected 4 files to verify with gh attestation, found ${#files[@]}" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "Verifying GitHub attestation for ${f}"
+            verified=false
+            for attempt in 1 2 3 4 5 6; do
+              if gh attestation verify "${f}" \
+                --repo DeandreT/ferrule \
+                --signer-workflow "DeandreT/ferrule/.github/workflows/release.yml" \
+                --source-ref "refs/tags/${GITHUB_REF_NAME}" \
+                --deny-self-hosted-runners; then
+                verified=true
+                break
+              fi
+              if (( attempt < 6 )); then
+                echo "Attestation lookup attempt ${attempt}/6 failed for ${f}; retrying in 10s..." >&2
+                sleep 10
+              fi
+            done
+            if [[ "$verified" != "true" ]]; then
+              echo "Failed to verify GitHub attestation for ${f} after 6 attempts" >&2
+              exit 1
+            fi
+          done
+
+  publish:
+    name: publish release
+    needs: [build, checksums, sign, verify]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - name: Guard against existing draft or published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | \
+            jq -s --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | length')
+          if (( existing > 0 )); then
+            echo "A draft or published GitHub Release already exists for ${GITHUB_REF_NAME}; refusing to mutate it." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -314,9 +525,24 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Verify release checksums
+      - name: Verify complete asset set and checksums before publishing
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          all_files=(dist/*)
+          archives=(dist/ferrule-*.tar.gz dist/ferrule-*.zip)
+          bundles=(dist/*.sigstore.json)
+          if (( ${#all_files[@]} != 8 || ${#archives[@]} != 3 || ${#bundles[@]} != 4 )) || [[ ! -f dist/SHA256SUMS.txt ]]; then
+            echo "Expected 8 release files (3 archives, SHA256SUMS.txt, 4 .sigstore.json), found ${#all_files[@]}" >&2
+            ls -la dist
+            exit 1
+          fi
+          for f in "${archives[@]}" dist/SHA256SUMS.txt; do
+            if [[ ! -s "${f}.sigstore.json" ]]; then
+              echo "Missing or empty signature bundle: ${f}.sigstore.json" >&2
+              exit 1
+            fi
+          done
           (
             cd dist
             sha256sum --check SHA256SUMS.txt
@@ -343,25 +569,77 @@ jobs:
               body = f"Release {tag}. See CHANGELOG.md for details."
           if not body:
               body = f"Release {tag}. See CHANGELOG.md for details."
-          output_path.write_text(body + "\n", encoding="utf-8")
+
+          verification = f"""## Verification
+
+          Every release archive and `SHA256SUMS.txt` is signed with keyless Cosign (`.sigstore.json`) and attested with GitHub Artifact Attestations.
+
+          1. Verify GitHub build provenance with the [GitHub CLI](https://cli.github.com/):
+
+          ```sh
+          gh attestation verify <FILE> \\
+            --repo DeandreT/ferrule \\
+            --signer-workflow "DeandreT/ferrule/.github/workflows/release.yml" \\
+            --source-ref "refs/tags/{tag}" \\
+            --deny-self-hosted-runners
+          ```
+
+          2. Verify the Cosign signature bundle (Cosign v3; add `--new-bundle-format` on Cosign v2):
+
+          ```sh
+          cosign verify-blob \\
+            --bundle <FILE>.sigstore.json \\
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \\
+            --certificate-identity "https://github.com/DeandreT/ferrule/.github/workflows/release.yml@refs/tags/{tag}" \\
+            <FILE>
+          ```
+
+          3. Verify archive checksums:
+
+          ```sh
+          sha256sum -c SHA256SUMS.txt --ignore-missing
+          ```
+
+          See [SECURITY.md](https://github.com/DeandreT/ferrule/blob/{tag}/SECURITY.md) for full verification details and vulnerability reporting."""
+
+          output_path.write_text(f"{body}\n\n{verification}\n", encoding="utf-8")
           PY
           cat "$RUNNER_TEMP/release-notes.md"
 
-      - name: Create draft GitHub Release
+      - name: Create and atomically publish GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(dist/ferrule-* dist/SHA256SUMS.txt)
-          if (( ${#assets[@]} != 4 )); then
-            echo "Expected 3 archives plus SHA256SUMS.txt, found ${#assets[@]}" >&2
+          assets=(
+            dist/ferrule-*.tar.gz
+            dist/ferrule-*.zip
+            dist/SHA256SUMS.txt
+            dist/ferrule-*.tar.gz.sigstore.json
+            dist/ferrule-*.zip.sigstore.json
+            dist/SHA256SUMS.txt.sigstore.json
+          )
+          if (( ${#assets[@]} != 8 )); then
+            echo "Expected 8 release assets (3 archives, SHA256SUMS.txt, 4 .sigstore.json), found ${#assets[@]}" >&2
             ls -la dist
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             --draft \
             --verify-tag \
             --title "Ferrule ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             "${assets[@]}"
+          asset_count=$(gh release view "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets | length')
+          if [[ "$asset_count" != "8" ]]; then
+            echo "Expected 8 uploaded assets on draft release ${GITHUB_REF_NAME}, found ${asset_count}; leaving release as draft." >&2
+            exit 1
+          fi
+          gh release edit "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false

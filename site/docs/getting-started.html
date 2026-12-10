@@ -38,6 +38,28 @@
           global default. The pin includes rustfmt, clippy and the wasm32 target.
           Tagged release archives are published on
           <a href="https://github.com/DeandreT/ferrule/releases">GitHub Releases</a>.</p>
+        <h3>Verify a release archive</h3>
+        <p>Signed releases include <code>SHA256SUMS.txt</code>, keyless Cosign
+          <code>.sigstore.json</code> bundles, and GitHub Artifact Attestations.
+          Verify a downloaded archive or checksums file before unpacking (see
+          <a href="https://github.com/DeandreT/ferrule/blob/main/SECURITY.md">SECURITY.md</a>
+          for Cosign v2/v3 notes and signing identity details):</p>
+        <pre><code># GitHub Artifact Attestations
+gh attestation verify &lt;FILE&gt; \
+  --repo DeandreT/ferrule \
+  --signer-workflow "DeandreT/ferrule/.github/workflows/release.yml" \
+  --source-ref "refs/tags/&lt;TAG&gt;" \
+  --deny-self-hosted-runners
+
+# Cosign signature bundle (Cosign v3; add --new-bundle-format on v2)
+cosign verify-blob \
+  --bundle &lt;FILE&gt;.sigstore.json \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-identity "https://github.com/DeandreT/ferrule/.github/workflows/release.yml@refs/tags/&lt;TAG&gt;" \
+  &lt;FILE&gt;
+
+# SHA-256 checksum
+sha256sum -c SHA256SUMS.txt --ignore-missing</code></pre>
         <p>Builds use Rust's parallel frontend, automatically sized to the logical
           CPU threads available to each compiler process. Cargo build jobs and
           test concurrency remain separate controls. See
