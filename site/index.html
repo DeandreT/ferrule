@@ -193,14 +193,24 @@ cargo run -p cli -- run --project project.json --input orders.xml --output summa
     <div class="wrap">
       <h2>Get started</h2>
       <p>Install from source with <code>rustup</code> (pinned in
-      <code>rust-toolchain.toml</code>) or download release archives from
-      <a href="https://github.com/DeandreT/ferrule/releases">GitHub Releases</a>.</p>
-      <pre tabindex="0" role="region" aria-label="Clone and run ferrule"><code><span class="c"># clone &amp; run the GUI</span>
+      <code>rust-toolchain.toml</code>) or download signed release archives from
+      <a href="https://github.com/DeandreT/ferrule/releases">GitHub Releases</a>.
+      Verify downloaded archives with <code>gh attestation verify</code>, Cosign
+      <code>.sigstore.json</code> bundles, and <code>SHA256SUMS.txt</code> (see
+      <a href="https://github.com/DeandreT/ferrule/blob/main/SECURITY.md">SECURITY.md</a>).</p>
+      <pre tabindex="0" role="region" aria-label="Clone and run ferrule"><code><span class="c"># verify a downloaded release archive</span>
+gh attestation verify &lt;FILE&gt; \
+    --repo DeandreT/ferrule \
+    --signer-workflow "DeandreT/ferrule/.github/workflows/release.yml" \
+    --source-ref "refs/tags/&lt;TAG&gt;" \
+    --deny-self-hosted-runners
+
+<span class="c"># or clone &amp; run the GUI from source</span>
 git clone https://github.com/DeandreT/ferrule
 cd ferrule
 cargo run -p gui
 
-<span class="c"># or run a mapping headlessly (formats picked by extension)</span>
+<span class="c"># run a mapping headlessly (formats picked by extension)</span>
 cargo run -p cli -- run \
     --project crates/cli/tests/fixtures/orders/project.json \
     --input crates/cli/tests/fixtures/orders/Orders.xml \

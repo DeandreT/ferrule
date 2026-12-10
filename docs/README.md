@@ -43,5 +43,6 @@
 - To update a published format or workspace table, edit its
   [shared reference source](reference/README.md). For compatibility claims,
   use the [conformance inventory](../conformance/README.md).
-- Maintainers: [CI runner operations](ovh-ci.md),
-  [Linux desktop packaging](linux-packaging.md), and [Pages deployment](pages-deployment.md).
+- Maintainers: [releasing Ferrule](releasing.md), [CI runner operations](ovh-ci.md),
+  [Linux desktop packaging](linux-packaging.md), [Pages deployment](pages-deployment.md),
+  and [security & release verification](../SECURITY.md).

@@ -10,6 +10,21 @@ Prebuilt archives (`ferrule`, `ferrule-gui`, and `ferrule-pdf-worker`) for
 Linux, Windows, and macOS are available on
 [GitHub Releases](https://github.com/DeandreT/ferrule/releases).
 
+Signed releases ship `SHA256SUMS.txt`, keyless Cosign `.sigstore.json` bundles,
+and GitHub Artifact Attestations. Verify a downloaded archive `<FILE>` for tag
+`<TAG>` with the GitHub CLI or Cosign (plus `sha256sum -c SHA256SUMS.txt --ignore-missing`):
+
+```sh
+gh attestation verify <FILE> \
+  --repo DeandreT/ferrule \
+  --signer-workflow "DeandreT/ferrule/.github/workflows/release.yml" \
+  --source-ref "refs/tags/<TAG>" \
+  --deny-self-hosted-runners
+```
+
+See [SECURITY.md](SECURITY.md) for Cosign verification commands, OIDC signing
+identity details, and vulnerability reporting.
+
 ## Quick start
 
 From the repository root, with [rustup](https://rustup.rs/) installed:

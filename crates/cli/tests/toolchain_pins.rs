@@ -19,11 +19,24 @@ fn rust_channel() -> anyhow::Result<String> {
     Ok(channel.trim_matches('"').to_owned())
 }
 
-const WORKFLOWS: [&str; 3] = [
+const WORKFLOWS: [&str; 4] = [
     ".github/workflows/ci.yml",
     ".github/workflows/codegen.yml",
+    ".github/workflows/release.yml",
     ".github/workflows/site.yml",
 ];
+
+fn is_valid_rust_toolchain_uses(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("- uses: dtolnay/rust-toolchain@") else {
+        return false;
+    };
+    let reference = rest.split('#').next().unwrap_or("").trim();
+    reference == "master"
+        || (reference.len() == 40
+            && reference
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+}
 
 #[test]
 fn rust_channel_is_an_explicit_dated_nightly() -> anyhow::Result<()> {
@@ -80,7 +93,10 @@ fn workflows_install_the_pinned_rust_toolchain() -> anyhow::Result<()> {
             .collect();
         assert!(!steps.is_empty(), "{path} installs no Rust toolchain");
         for (index, line) in steps {
-            assert_eq!(*line, "- uses: dtolnay/rust-toolchain@master", "{path}");
+            assert!(
+                is_valid_rust_toolchain_uses(line),
+                "{path}: expected dtolnay/rust-toolchain@master or @<40-hex-sha>, got {line}"
+            );
             let toolchain = lines[index + 1..]
                 .iter()
                 .take_while(|line| !line.starts_with("- "))

@@ -5,7 +5,7 @@ generated Rust and C# consumers, and the browser demo.
 
 | Toolchain | Baseline | Pinned in |
 | --- | --- | --- |
-| Rust | `nightly-2026-12-01`, with rustfmt, clippy and `wasm32-unknown-unknown` | `rust-toolchain.toml`; the `dtolnay/rust-toolchain` steps in `ci.yml`, `codegen.yml` and `site.yml` |
+| Rust | `nightly-2026-12-01`, with rustfmt, clippy and `wasm32-unknown-unknown` | `rust-toolchain.toml`; the `dtolnay/rust-toolchain` steps in `ci.yml`, `codegen.yml`, `release.yml` and `site.yml` |
 | .NET SDK | 10.0.112, rolling forward to the latest 10.0.1xx patch; projects target `net10.0` | `global.json`; `actions/setup-dotnet` reads it in `codegen.yml` |
 | trunk | 0.16.0, with the wasm-bindgen version locked in `Cargo.lock` | `site.yml` |
 | cargo-nextest | 0.9.150 or newer | `.config/nextest.toml`; test workflows |
@@ -102,8 +102,8 @@ compete for CPU and memory.
 
 Bump a baseline in an ordinary pull request that changes every pinned file
 together. For Rust, choose an exact `nightly-YYYY-MM-DD`, not the moving
-`nightly` channel. Update `rust-toolchain.toml`, all five toolchain selectors in
-`ci.yml`, `codegen.yml` and `site.yml`, and the documented date together. Confirm
+`nightly` channel. Update `rust-toolchain.toml`, all six toolchain selectors in
+`ci.yml`, `codegen.yml`, `release.yml` and `site.yml`, and the documented date together. Confirm
 that rustfmt, clippy and `wasm32-unknown-unknown` are available for that date and
 that the frontend flag and inherited linker defaults remain supported. Check
 both a nested Cargo build inside the checkout and one launched outside it.
