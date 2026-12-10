@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-10
+
+Patch release introducing cryptographically signed and provenance-attested release artifacts, durable verification and release documentation, and workspace/site workflow polish.
+
+### Added
+
+- **Signed and verified release pipeline (`#1553`)**: pin all release workflow actions to 40-character Node 24 or composite commit SHAs, generate GitHub Artifact Attestations (SLSA build provenance) and keyless Cosign `.sigstore.json` bundles for all three OS archives and `SHA256SUMS.txt` (8 total assets), gate automatic atomic publication behind in-workflow Cosign and `gh attestation verify` checks, extend `toolchain_pins` coverage to `.github/workflows/release.yml`, and publish `SECURITY.md`, `docs/releasing.md`, and verification commands in `README.md`, `docs/README.md`, `site/index.html`, and `site/docs/getting-started.html`.
+
+### Changed
+
+- **Workspace versioning and Pages workflow (`#1551`)**: inherit the workspace package version in `crates/editor-ui/Cargo.toml` and upgrade `.github/workflows/site.yml` off Node 20 actions (`taiki-e/install-action@v2` with pinned `trunk@0.21.14` and SHA-pinned `actions/upload-pages-artifact` v5.0.0).
+
 ## [0.1.1] - 2026-12-08
 
 Patch release adding visual editor inspection and check workflows, restoring host format validation in primary-document code generation, and updating CI and documentation.
@@ -49,5 +61,6 @@ Initial public release of Ferrule, an open-source graphical data mapper written 
 - **Compiled Rust and C# code generation**:
   - Standalone Rust crate (`codegen-runtime`) and package-free .NET 10 C# (`Ferrule.Runtime`) library generation for the supported portable mapping subset, including JSON, JSON5, XML, CSV, XLSX, X12, EDIFACT, and filename-driven document adapters.
 
+[0.1.2]: https://github.com/DeandreT/ferrule/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/DeandreT/ferrule/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DeandreT/ferrule/releases/tag/v0.1.0

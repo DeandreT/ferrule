@@ -20,6 +20,11 @@
   <url type="bugtracker">https://github.com/DeandreT/ferrule/issues</url>
   <url type="vcs-browser">https://github.com/DeandreT/ferrule</url>
   <releases>
+    <release version="0.1.2" date="2026-12-10">
+      <description>
+        <p>Adds permanent cryptographic release signing and verification using GitHub Artifact Attestations and keyless Cosign bundles, durable security and release verification documentation, workspace version inheritance for editor-ui, and Node 24 Pages deployment actions.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-08">
       <description>
         <p>Adds bundled example onboarding, preview row inspection and comparison, destination review, one-edit connection repair, and saved mapping checks in the visual editor, plus primary-document host validator wiring and CI/documentation updates.</p>
