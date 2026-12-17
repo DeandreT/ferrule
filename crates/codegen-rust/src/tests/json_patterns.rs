@@ -24,7 +24,10 @@ fn pattern_program() -> Program {
         xml_boundary: None,
         source: SchemaNode::group(
             "Source",
-            vec![patterned_string("Code", &[&["^[A-Z]+$"], &["^😀$"]])],
+            vec![patterned_string(
+                "Code",
+                &[&["^[A-Z]+$"], &[r"^[\uD83D\uDE00-\uD83D\uDE4F]$"]],
+            )],
         ),
         extra_sources: Vec::new(),
         target: SchemaNode::group("Target", vec![patterned_string("Code", &[&["^OK$"]])]),
@@ -91,16 +94,41 @@ fn main() {
         generated_patterns::execute_json(r#"{"Code":"OK"}"#).as_deref(),
         Ok("{\n  \"Code\": \"OK\"\n}\n"),
     );
-    assert!(matches!(
-        generated_patterns::execute_json(r#"{"Code":"lower"}"#),
-        Err(JsonBoundaryError::InvalidInput { message })
-            if message.contains("pattern constraints"),
-    ));
-    assert!(matches!(
-        generated_patterns::execute_json(r#"{"Code":"OTHER"}"#),
-        Err(JsonBoundaryError::InvalidOutput { message })
-            if message.contains("pattern constraints"),
-    ));
+    assert_eq!(
+        generated_patterns::execute_json(r#"{"Code":"OK\r\n"}"#).as_deref(),
+        Ok("{\n  \"Code\": \"OK\\r\\n\"\n}\n"),
+    );
+    // These fail at input; values inside the supplementary range reach output.
+    for input in [
+        r#"{"Code":"lower"}"#,
+        r#"{"Code":"OK\r\n\r\n"}"#,
+        r#"{"Code":"\uD83D\uDE50"}"#,
+    ] {
+        let result = generated_patterns::execute_json(input);
+        assert!(
+            matches!(
+                &result,
+                Err(JsonBoundaryError::InvalidInput { message })
+                    if message.contains("pattern constraints"),
+            ),
+            "{input}: {result:?}"
+        );
+    }
+    for input in [
+        r#"{"Code":"OTHER"}"#,
+        r#"{"Code":"\uD83D\uDE00"}"#,
+        r#"{"Code":"\uD83D\uDE4F"}"#,
+    ] {
+        let result = generated_patterns::execute_json(input);
+        assert!(
+            matches!(
+                &result,
+                Err(JsonBoundaryError::InvalidOutput { message })
+                    if message.contains("pattern constraints"),
+            ),
+            "{input}: {result:?}"
+        );
+    }
 }
 "##;
     if let Err(error) = fs::write(output.path().join("src/main.rs"), harness) {

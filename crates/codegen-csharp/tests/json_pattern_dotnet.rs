@@ -11,7 +11,8 @@ use ir::{JsonPatternConstraints, ScalarType, SchemaNode};
 #[test]
 fn emitted_package_enforces_source_and_normalized_target_patterns()
 -> Result<(), Box<dyn std::error::Error>> {
-    let source_patterns = JsonPatternConstraints::new([["^A"]])?;
+    let source_patterns =
+        JsonPatternConstraints::new([["^A"], [r"^[\uD83D\uDE00-\uD83D\uDE4F]$"]])?;
     let target_patterns = JsonPatternConstraints::new([["Z$"]])?;
     let source = SchemaNode::scalar("Source", ScalarType::String)
         .with_json_patterns(source_patterns)
@@ -170,36 +171,7 @@ fn write_harness(root: &Path, program: &str) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-const PATTERN_HARNESS: &str = r#"using Ferrule.Generated;
-using Ferrule.Runtime;
-
-if (GeneratedMapping.ExecuteJson("\"ABZ\"") != "\"ABZ\"\n")
-{
-    throw new Exception("matching source and target should execute");
-}
-
-try
-{
-    _ = GeneratedMapping.ExecuteJson("\"BBZ\"");
-    throw new Exception("source pattern mismatch should fail");
-}
-catch (FerruleRuntimeException error)
-    when (error.Error == FerruleRuntimeError.JsonBoundary)
-{
-}
-
-try
-{
-    _ = GeneratedMapping.ExecuteJson("\"AX\"");
-    throw new Exception("normalized target pattern mismatch should fail");
-}
-catch (FerruleRuntimeException error)
-    when (error.Error == FerruleRuntimeError.JsonBoundary)
-{
-}
-
-Console.WriteLine("generated JSON patterns passed");
-"#;
+const PATTERN_HARNESS: &str = include_str!("json_patterns/Host.cs");
 
 const FLOAT_STRING_HARNESS: &str = r#"using Ferrule.Generated;
 using Ferrule.Runtime;
