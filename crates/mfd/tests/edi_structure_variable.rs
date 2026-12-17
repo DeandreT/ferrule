@@ -92,6 +92,49 @@ fn selected_edi_variable_forwards_complete_values_without_physical_endpoints() {
 }
 
 #[test]
+fn skipped_edi_variable_reports_one_specific_configuration_reason() {
+    let directory = test_support::TempDir::new("edi-variable-config-reason").unwrap();
+    let fixture = fixture();
+    let original = std::fs::read_to_string(&fixture).unwrap();
+    for schema in ["source.schema.json", "target.schema.json"] {
+        std::fs::copy(fixture.with_file_name(schema), directory.join(schema)).unwrap();
+    }
+    directory.write("broken.Config", "<private-marker").unwrap();
+
+    let original_attrs = r#"kind="EDIX12" config="Envelope.Config""#;
+    assert_eq!(original.matches(original_attrs).count(), 1);
+    for (attrs, reason) in [
+        (r#"kind="EDIX12""#, "no configuration declared"),
+        (
+            r#"kind="EDIX12" config="absent.Config""#,
+            "configuration reference could not be resolved",
+        ),
+        (
+            r#"kind="EDIX12" config="broken.Config""#,
+            "resolved configuration could not compile",
+        ),
+        (
+            r#"kind="unknown" config="broken.Config""#,
+            "unsupported EDI dialect",
+        ),
+    ] {
+        let path = directory.join("mapping.mfd");
+        std::fs::write(&path, original.replace(original_attrs, attrs)).unwrap();
+        let imported = mfd::import(&path).unwrap();
+        let warnings: Vec<_> = imported
+            .warnings
+            .iter()
+            .filter(|warning| warning.starts_with("EDI variable "))
+            .map(String::as_str)
+            .collect();
+        let expected = format!(
+            "EDI variable `segment` requires a complete compiled configuration; skipped ({reason})"
+        );
+        assert_eq!(warnings, [expected.as_str()]);
+    }
+}
+
+#[test]
 fn invalid_edi_variable_selectors_retain_explicit_refusals() {
     let original = std::fs::read_to_string(fixture()).unwrap();
     let cases=[

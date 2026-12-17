@@ -246,13 +246,15 @@ pub(super) fn read_with_provenance(
     } else {
         false
     };
-    let compiled = if (runtime_boundary || is_variable)
-        && matches!(
-            kind,
-            "EDIX12" | "EDIFACT" | "EDIHL7" | "EDITRADACOMS" | "EDIFIXED" | "SWIFTMT"
-        ) {
+    let supported_dialect = matches!(
+        kind,
+        "EDIX12" | "EDIFACT" | "EDIHL7" | "EDITRADACOMS" | "EDIFIXED" | "SWIFTMT"
+    );
+    let mut config_resolved = false;
+    let compiled = if (runtime_boundary || is_variable) && supported_dialect {
         config.and_then(|declared| {
             match config_source::resolve(mfd_path, resources, declared).and_then(|resolved| {
+                config_resolved = true;
                 if let Some(package) = resolved.package()
                     && matches!(kind, "EDIFIXED" | "SWIFTMT")
                 {
@@ -366,8 +368,17 @@ pub(super) fn read_with_provenance(
     };
     let has_compiled_schema = compiled.is_some();
     if is_variable && !has_compiled_schema {
+        let reason = if config.is_none() {
+            "no configuration declared"
+        } else if !supported_dialect {
+            "unsupported EDI dialect"
+        } else if !config_resolved {
+            "configuration reference could not be resolved"
+        } else {
+            "resolved configuration could not compile"
+        };
         warnings.push(format!(
-            "EDI variable `{name}` requires a complete compiled configuration; skipped"
+            "EDI variable `{name}` requires a complete compiled configuration; skipped ({reason})"
         ));
         return None;
     }
@@ -499,12 +510,7 @@ pub(super) fn read_with_provenance(
              with element positions, scalar types, fixed qualifiers, and cardinalities is supplied"
         ));
     }
-    if runtime_boundary
-        && !matches!(
-            kind,
-            "EDIX12" | "EDIFACT" | "EDIHL7" | "EDITRADACOMS" | "EDIFIXED" | "SWIFTMT"
-        )
-    {
+    if runtime_boundary && !supported_dialect {
         warnings.push(format!(
             "EDI component `{name}` uses runtime dialect `{kind}`; its mapping graph was imported, \
              but ferrule currently executes only EDIX12, EDIFACT, EDIHL7, EDITRADACOMS, EDIFIXED, and SWIFTMT instances"
