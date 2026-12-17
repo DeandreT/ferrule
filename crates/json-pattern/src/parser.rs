@@ -179,6 +179,18 @@ impl Parser<'_> {
                     false,
                 ))
             }
+            // ECMA-262's digit atom is ASCII regardless of the host's Unicode tables.
+            '\\' if self.peek() == Some('d') => {
+                self.next();
+                let digits = CharacterClass {
+                    negated: false,
+                    ranges: vec![('0', '9')],
+                };
+                Ok((
+                    self.node(Expression::Class(Arc::new(digits)), offset)?,
+                    false,
+                ))
+            }
             '\\' => Ok((
                 self.parse_escape(offset)
                     .and_then(|literal| self.node(Expression::Literal(literal), offset))?,

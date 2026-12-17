@@ -534,8 +534,9 @@ The portable syntax includes unanchored matching, `^` and `$`, dot,
 positive and complemented scalar classes and ranges, alternation,
 capturing or noncapturing groups, `*`, `+`, `?`, bounded or open counted
 repetition, lazy quantifier suffixes, and explicit character/Unicode
-escapes. Backreferences, lookaround, named groups, inline flags, Unicode
-properties, shorthand classes such as `\d`, octal/control escapes, and
+escapes. Outside a character class, `\d` matches the ASCII digits `0`–`9`.
+Backreferences, lookaround, named groups, inline flags, Unicode properties,
+other shorthand escapes (and shorthand inside `[...]`), octal/control escapes, and
 class-set operators reject rather than acquire backend-specific semantics.
 
 Distinct per-selector `patternProperties` value schemas, open or typed

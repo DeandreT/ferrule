@@ -133,6 +133,22 @@ fn approved_escapes_decode_exactly() {
 }
 
 #[test]
+fn schema_digit_atom_is_ascii_and_uses_the_existing_repetition_language() {
+    let id = compiled(r"^\d{14}$");
+    for (value, expected) in [
+        ("00123456789012", true),
+        ("0012345678901", false),
+        ("001234567890123", false),
+        ("0012345678901９", false),
+        ("0012345678901٩", false),
+    ] {
+        assert_eq!(id.is_match(value), Ok(expected));
+    }
+    assert!(matches(r"^\\d$", r"\d"));
+    assert!(!matches(r"^\\d$", "5"));
+}
+
+#[test]
 fn unsupported_constructs_are_rejected() {
     let invalid = [
         r"\1",
@@ -145,7 +161,7 @@ fn unsupported_constructs_are_rejected() {
         r"(?i:a)",
         r"\p{Letter}",
         r"\P{Letter}",
-        r"\d",
+        r"[\d]",
         r"\D",
         r"\s",
         r"\S",

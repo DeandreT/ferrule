@@ -383,6 +383,9 @@ internal sealed class FerruleJsonPattern
                 '$' => Count(new EndExpression()),
                 '(' => ParseGroup(depth),
                 '[' => ParseClass(),
+                '\\' when Take('d') => Count(
+                    new CharacterExpression(new CharacterSet([new ScalarRange('0', '9')], false))
+                ),
                 '\\' => Count(new CharacterExpression(CharacterSet.Single(ParseEscape()))),
                 '*' or '+' or '?' or '{' => throw Invalid("quantifier has no preceding atom"),
                 ')' or '|' or ']' or '}' => throw Invalid($"unexpected '{Display(current)}'"),

@@ -1911,6 +1911,22 @@ internal static partial class Program
 
     private static void JsonPatternBoundaries()
     {
+        var digitId = JsonPatternSchema(
+            "{\"kind\":\"scalar\",\"ty\":\"string\"}",
+            [
+                [@"^\d{14}$"],
+            ]
+        );
+        Equal(
+            Text("00123456789012"),
+            ((FerruleScalar)FerruleJson.Parse(digitId, "\"00123456789012\"")).Value
+        );
+        Error(FerruleRuntimeError.JsonBoundary, () =>
+            FerruleJson.Parse(digitId, "\"0012345678901９\"")
+        );
+        Error(FerruleRuntimeError.JsonBoundary, () =>
+            FerruleJson.Serialize(digitId, Scalar(Text("0012345678901٩")))
+        );
         var dnf = JsonPatternSchema(
             "{\"kind\":\"scalar\",\"ty\":\"string\"}",
             [
@@ -2060,7 +2076,7 @@ internal static partial class Program
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"\",\"A\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"\"],[\"A\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[7]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
-                "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"\\\\d\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
+                "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"[\\\\d]\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"[a-b-c]\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"[[]\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"string\"}}",
                 "{\"name\":\"Value\",\"json_patterns\":{\"any_of\":[[\"A\"]]},\"kind\":{\"kind\":\"scalar\",\"ty\":\"int\"}}",

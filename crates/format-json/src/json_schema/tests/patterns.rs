@@ -99,10 +99,23 @@ fn canonical_tautological_dnf_roundtrips_without_narrowing() {
 }
 
 #[test]
+fn ascii_digit_pattern_preserves_source_on_json_schema_roundtrip() {
+    let schema = import_str(r#"{"type":"string","pattern":"^\\d{14}$"}"#);
+    assert_eq!(patterns(&schema), &[vec![r"^\d{14}$".to_string()]]);
+    assert_eq!(import_str(&export(&schema)), schema);
+    let value = from_str(r#""00123456789012""#, &schema).unwrap();
+    assert_eq!(
+        to_string(&schema, &value).unwrap().trim(),
+        r#""00123456789012""#
+    );
+    assert!(from_str(r#""0012345678901９""#, &schema).is_err());
+}
+
+#[test]
 fn malformed_or_nonportable_patterns_reject_even_when_the_type_ignores_them() {
     for pattern in [
         r#""[""#,
-        r#""\\d+""#,
+        r#""[\\d]+""#,
         r#""(?=x)""#,
         r#""(?<name>x)""#,
         r#""\\1""#,
