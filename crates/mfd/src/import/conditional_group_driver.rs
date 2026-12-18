@@ -65,7 +65,7 @@ impl Operand {
                 otherwise,
             } => {
                 let (guarded, inner) =
-                    super::scalar_function::unwrap_nullable_guard(&builder.graph, node, 1);
+                    crate::import::scalar_function::unwrap_nullable_guard(&builder.graph, node, 1);
                 let Some(Node::If {
                     condition: actual_condition,
                     then: actual_then,
@@ -81,7 +81,7 @@ impl Operand {
             }
             Self::Equal(left, right) => {
                 let (guarded, inner) =
-                    super::scalar_function::unwrap_nullable_guard(&builder.graph, node, 2);
+                    crate::import::scalar_function::unwrap_nullable_guard(&builder.graph, node, 2);
                 matches!(
                     builder.graph.nodes.get(&inner),
                     Some(Node::Call { function, args }) if function == "equal"

@@ -286,7 +286,7 @@ impl KeyExpr {
             ),
             Self::Equal(left, right) => {
                 let (guarded, inner) =
-                    super::scalar_function::unwrap_nullable_guard(graph, node, 2);
+                    crate::import::scalar_function::unwrap_nullable_guard(graph, node, 2);
                 matches!(
                     graph.nodes.get(&inner),
                     Some(Node::Call { function, args })
@@ -299,7 +299,7 @@ impl KeyExpr {
             }
             Self::If(condition, then, otherwise) => {
                 let (guarded, inner) =
-                    super::scalar_function::unwrap_nullable_guard(graph, node, 1);
+                    crate::import::scalar_function::unwrap_nullable_guard(graph, node, 1);
                 matches!(
                     graph.nodes.get(&inner),
                     Some(Node::If {
