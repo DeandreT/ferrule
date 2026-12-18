@@ -165,20 +165,20 @@ fn try_lower_extended_presence(
                 raw_pred_feed,
             )
             .unwrap_or((raw_pred_feed, false));
-        let Some(mut pred) = candidate.scalar_node_at_anchor(pred_feed, enclosing_anchor) else {
+        let Some(pred) = candidate.scalar_node_at_anchor(pred_feed, enclosing_anchor) else {
             return false;
         };
-        if pred_inv != (branch == 1) {
-            pred = candidate.alloc(Node::Call {
-                function: "not".into(),
-                args: vec![pred],
-            });
-        }
         if !valid_extended_enclosing_scalar_graph(pred, enclosing_anchor, &candidate) {
             return false;
         }
-        let safe_pred =
+        let mut safe_pred =
             crate::import::json_variable::scalar_lowering::safe_bool_node(&mut candidate, pred);
+        if pred_inv != (branch == 1) {
+            safe_pred = candidate.alloc(Node::Call {
+                function: "not".into(),
+                args: vec![safe_pred],
+            });
+        }
         if literal_constant_value(nodes_feed, &candidate)
             .is_some_and(|val| !matches!(val, Value::Null))
         {

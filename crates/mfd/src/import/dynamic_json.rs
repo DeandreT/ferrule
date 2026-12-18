@@ -519,6 +519,9 @@ impl DynamicObjectTarget {
                 .ok_or_else(|| {
                     "nested computed property filter predicate is not representable".to_string()
                 })?;
+            if super::scalar_function::is_nullable_guarded_node(&builder.graph, filter) {
+                filter = super::json_variable::scalar_lowering::safe_bool_node(builder, filter);
+            }
             if control.filter_inverted {
                 filter = builder.alloc(mapping::Node::Call {
                     function: "not".into(),

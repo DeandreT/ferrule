@@ -117,14 +117,14 @@ pub(in crate::import) fn lower_true_gated_if_else_node(
     let cond_feed = builder.input_feed(idx, 0)?;
     let (pred_feed, inverted) = true_filter_gate(builder, cond_feed)?;
     let then_feed = builder.input_feed(idx, 1)?;
-    let mut pred = lower_expr_at(builder, pred_feed, active_anchor)?;
+    let pred = lower_expr_at(builder, pred_feed, active_anchor)?;
+    let mut condition = safe_bool_node(builder, pred);
     if inverted {
-        pred = builder.alloc(Node::Call {
+        condition = builder.alloc(Node::Call {
             function: "not".into(),
-            args: vec![pred],
+            args: vec![condition],
         });
     }
-    let condition = safe_bool_node(builder, pred);
     let then = lower_expr_at(builder, then_feed, active_anchor)?;
     let absent = builder.const_null();
     Some(Node::If {
@@ -404,7 +404,15 @@ pub(in crate::import) fn lower_lookup_variable_scalar(
                 if inserted {
                     builder.framed.remove(&full_collection);
                 }
-                let mut predicate = pred?;
+                let pred = pred?;
+                let mut predicate = if crate::import::scalar_function::is_nullable_guarded_node(
+                    &builder.graph,
+                    pred,
+                ) {
+                    safe_bool_node(builder, pred)
+                } else {
+                    pred
+                };
                 if inverted {
                     predicate = builder.alloc(Node::Call {
                         function: "not".into(),
@@ -422,14 +430,14 @@ pub(in crate::import) fn lower_lookup_variable_scalar(
     };
 
     for (gate_pred, inverted) in gates {
-        let mut g = lower_expr_at(builder, gate_pred, active_anchor)?;
+        let g = lower_expr_at(builder, gate_pred, active_anchor)?;
+        let mut condition = safe_bool_node(builder, g);
         if inverted {
-            g = builder.alloc(Node::Call {
+            condition = builder.alloc(Node::Call {
                 function: "not".into(),
-                args: vec![g],
+                args: vec![condition],
             });
         }
-        let condition = safe_bool_node(builder, g);
         let absent = builder.const_null();
         node = builder.alloc(Node::If {
             condition,

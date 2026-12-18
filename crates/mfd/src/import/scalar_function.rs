@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use ir::{ScalarType, Value};
 use mapping::{AggregateOp, Node, NodeId, RuntimeValue};
 
@@ -7,7 +9,7 @@ use super::function::{
 };
 use super::graph::GraphBuilder;
 use super::iteration::split_at_innermost_repeating;
-use super::schema::{JsonDynamicPort, split_json_dynamic_port};
+use super::schema::{ComponentFormat, JsonDynamicPort, schema_node_at, split_json_dynamic_port};
 use super::source::SourcePath;
 
 impl GraphBuilder<'_> {
@@ -276,7 +278,7 @@ impl GraphBuilder<'_> {
                     usize::from(!matches!(function.as_str(), "create_guid" | "random")),
                     |last| last + 1,
                 );
-                let args = (0..arity)
+                let args: Vec<NodeId> = (0..arity)
                     .map(|i| {
                         input_ids.get(i).copied().flatten().unwrap_or_else(|| {
                             if function == "format_number" && i == 2 {
@@ -289,7 +291,13 @@ impl GraphBuilder<'_> {
                         })
                     })
                     .collect();
-                Node::Call { function, args }
+                if is_null_propagating_boolean_call(&function) {
+                    let nullable = self.nullable_args(&args);
+                    let call = Node::Call { function, args };
+                    self.wrap_nullable_guards(&nullable, call)
+                } else {
+                    Node::Call { function, args }
+                }
             }
         };
         self.graph.nodes.insert(id, node);
@@ -316,17 +324,314 @@ impl GraphBuilder<'_> {
         for condition in (2..paired_len).step_by(2).rev() {
             let then = input_or_null(self, condition + 1);
             let condition = input_or_null(self, condition);
-            otherwise = self.alloc(Node::If {
+            let then = self.strip_proved_null_guards(condition, then);
+            let branch = self.guard_if_condition(condition, then, otherwise);
+            otherwise = self.alloc(branch);
+        }
+        let condition = input_or_null(self, 0);
+        let then = input_or_null(self, 1);
+        // Avoid duplicating an `if exists(x) { ... } else { null }` guard when
+        // reimporting an exported guarded expression or hand-guarded MFD.
+        if inputs.len() == 3
+            && let Some(guarded) = self.exists_argument(condition)
+            && matches!(
+                self.graph.nodes.get(&otherwise),
+                Some(Node::Const { value: Value::Null })
+            )
+            && self.null_guard_chain_covers(then, guarded, 0)
+            && let Some(existing) = self.graph.nodes.get(&then).cloned()
+        {
+            return existing;
+        }
+        let then = self.strip_proved_null_guards(condition, then);
+        self.guard_if_condition(condition, then, otherwise)
+    }
+
+    fn strip_proved_null_guards(&self, condition: NodeId, mut then: NodeId) -> NodeId {
+        let mut proved = BTreeSet::new();
+        self.collect_proved_present_nodes(condition, 0, &mut proved);
+        if proved.is_empty() {
+            return then;
+        }
+        let mut depth = 0;
+        while depth < 16 {
+            let Some(Node::If {
+                condition: guard_condition,
+                then: inner,
+                else_,
+            }) = self.graph.nodes.get(&then)
+            else {
+                break;
+            };
+            if !matches!(
+                self.graph.nodes.get(else_),
+                Some(Node::Const { value: Value::Null })
+            ) {
+                break;
+            }
+            let Some(guarded) = self.exists_argument(*guard_condition) else {
+                break;
+            };
+            if !proved.contains(&guarded) {
+                break;
+            }
+            then = *inner;
+            depth += 1;
+        }
+        then
+    }
+
+    fn collect_proved_present_nodes(
+        &self,
+        id: NodeId,
+        depth: usize,
+        proved: &mut BTreeSet<NodeId>,
+    ) {
+        if depth >= 32 {
+            return;
+        }
+        match self.graph.nodes.get(&id) {
+            Some(Node::Call { function, args }) if function == "exists" && args.len() == 1 => {
+                proved.insert(args[0]);
+            }
+            Some(Node::Call { function, args }) if function == "and" => {
+                for &arg in args {
+                    self.collect_proved_present_nodes(arg, depth + 1, proved);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn exists_argument(&self, id: NodeId) -> Option<NodeId> {
+        match self.graph.nodes.get(&id) {
+            Some(Node::Call { function, args }) if function == "exists" && args.len() == 1 => {
+                Some(args[0])
+            }
+            _ => None,
+        }
+    }
+
+    fn null_guard_chain_covers(&self, id: NodeId, target: NodeId, depth: usize) -> bool {
+        if depth >= 8 {
+            return false;
+        }
+        let Some(Node::If {
+            condition,
+            then,
+            else_,
+        }) = self.graph.nodes.get(&id)
+        else {
+            return false;
+        };
+        if !matches!(
+            self.graph.nodes.get(else_),
+            Some(Node::Const { value: Value::Null })
+        ) {
+            return false;
+        }
+        let Some(guarded) = self.exists_argument(*condition) else {
+            return false;
+        };
+        if guarded == target {
+            return true;
+        }
+        matches!(
+            self.graph.nodes.get(&guarded),
+            Some(Node::SourceField { .. } | Node::Const { .. })
+        ) && self.null_guard_chain_covers(*then, target, depth + 1)
+    }
+
+    fn guard_if_condition(&mut self, condition: NodeId, then: NodeId, else_: NodeId) -> Node {
+        let conditional = Node::If {
+            condition,
+            then,
+            else_,
+        };
+        // Direct source-field conditions retain strict NotABool behavior for
+        // existing strict-conditional proofs and constructed-variable fixtures.
+        if self.is_guaranteed_present(condition)
+            || matches!(
+                self.graph.nodes.get(&condition),
+                Some(Node::SourceField { .. })
+            )
+        {
+            return conditional;
+        }
+        self.wrap_nullable_guards(&[condition], conditional)
+    }
+
+    fn nullable_args(&self, args: &[NodeId]) -> Vec<NodeId> {
+        let mut nullable = Vec::new();
+        for &arg in args {
+            if !self.is_guaranteed_present(arg) && !nullable.contains(&arg) {
+                nullable.push(arg);
+            }
+        }
+        nullable
+    }
+
+    fn wrap_nullable_guards(&mut self, nullable: &[NodeId], mut node: Node) -> Node {
+        for &arg in nullable.iter().rev() {
+            let inner = self.alloc(node);
+            let present = self.alloc(Node::Call {
+                function: "exists".to_string(),
+                args: vec![arg],
+            });
+            let absent = self.const_null();
+            node = Node::If {
+                condition: present,
+                then: inner,
+                else_: absent,
+            };
+        }
+        node
+    }
+
+    pub(super) fn is_guaranteed_present(&self, id: NodeId) -> bool {
+        let mut visiting = BTreeSet::new();
+        let mut memo = BTreeMap::new();
+        self.is_guaranteed_present_inner(id, 0, &mut visiting, &mut memo)
+    }
+
+    fn is_guaranteed_present_inner(
+        &self,
+        id: NodeId,
+        depth: usize,
+        visiting: &mut BTreeSet<NodeId>,
+        memo: &mut BTreeMap<NodeId, bool>,
+    ) -> bool {
+        if let Some(&cached) = memo.get(&id) {
+            return cached;
+        }
+        if depth >= 512 || !visiting.insert(id) {
+            return false;
+        }
+        let present = match self.graph.nodes.get(&id) {
+            Some(Node::Const { value }) => !matches!(value, Value::Null | Value::JsonNull(_)),
+            Some(
+                Node::Position { .. }
+                | Node::GeneratedPosition { .. }
+                | Node::JoinPosition { .. }
+                | Node::RuntimeValue { .. }
+                | Node::SequenceExists { .. }
+                | Node::SourceDocumentPath
+                | Node::Aggregate {
+                    function: AggregateOp::Count,
+                    ..
+                }
+                | Node::SequenceAggregate {
+                    function: AggregateOp::Count,
+                    ..
+                }
+                | Node::JoinAggregate {
+                    function: AggregateOp::Count,
+                    ..
+                },
+            ) => true,
+            Some(Node::Call { function, .. }) => matches!(
+                function.as_str(),
+                "exists"
+                    | "is_empty"
+                    | "is_xml_nil"
+                    | "is_json_null"
+                    | "equal"
+                    | "not_equal"
+                    | "less_than"
+                    | "greater_than"
+                    | "less_or_equal"
+                    | "greater_or_equal"
+                    | "and"
+                    | "or"
+                    | "not"
+            ),
+            Some(Node::If {
                 condition,
                 then,
-                else_: otherwise,
-            });
+                else_,
+            }) => {
+                if self.is_guaranteed_present_inner(*then, depth + 1, visiting, memo)
+                    && self.is_guaranteed_present_inner(*else_, depth + 1, visiting, memo)
+                {
+                    true
+                } else {
+                    matches!(
+                        self.graph.nodes.get(condition),
+                        Some(Node::Call { function, args })
+                            if function == "exists" && args.as_slice() == [*then]
+                    ) && self.is_guaranteed_present_inner(*else_, depth + 1, visiting, memo)
+                }
+            }
+            Some(Node::SourceField { path, frame }) => {
+                self.source_field_guaranteed_present(path, frame.as_deref())
+            }
+            _ => false,
+        };
+        visiting.remove(&id);
+        memo.insert(id, present);
+        present
+    }
+
+    fn source_field_guaranteed_present(&self, path: &[String], frame: Option<&[String]>) -> bool {
+        let frame_slice = frame.unwrap_or_default();
+        let first = frame_slice.first().or_else(|| path.first());
+        let named_source = first.and_then(|head| {
+            self.source_names
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(index, name)| (name == head).then_some(index))
+        });
+        let (source_index, frame_abs, rel_path) = match named_source {
+            Some(index) if !frame_slice.is_empty() => (index, &frame_slice[1..], path),
+            Some(index) => (index, frame_slice, path.get(1..).unwrap_or_default()),
+            None => (0, frame_slice, path),
+        };
+        if rel_path.is_empty() {
+            return false;
         }
-        Node::If {
-            condition: input_or_null(self, 0),
-            then: input_or_null(self, 1),
-            else_: otherwise,
+        let Some(source) = self.sources.get(source_index) else {
+            return false;
+        };
+        if !matches!(source.format, ComponentFormat::Xml | ComponentFormat::Json) {
+            return false;
         }
+        let Some(mut current) = schema_node_at(&source.schema, frame_abs) else {
+            return false;
+        };
+        for segment in rel_path {
+            if !current.alternatives().is_empty() || current.json_tuple.is_some() {
+                return false;
+            }
+            let Some(child) = current.child(segment) else {
+                return false;
+            };
+            if child.repeating
+                || child.text
+                || child.nillable
+                || child.nullable
+                || child.container_nullable
+                || child.json_any
+                || child.xml_wildcard_namespace.is_some()
+            {
+                return false;
+            }
+            match source.format {
+                ComponentFormat::Xml => {
+                    if child.xml_optional || (child.attribute && !child.xml_attribute_required) {
+                        return false;
+                    }
+                }
+                ComponentFormat::Json => {
+                    if !super::presence::json_property_required(current, segment) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+            current = child;
+        }
+        true
     }
 
     fn source_collection_exists_node(&mut self, idx: usize) -> Option<Node> {
@@ -640,4 +945,63 @@ impl GraphBuilder<'_> {
             .filter(|value| !matches!(value, Value::Float(value) if !value.is_finite()))?;
         Some(self.alloc(Node::Const { value }))
     }
+}
+
+fn is_null_propagating_boolean_call(function: &str) -> bool {
+    matches!(
+        function,
+        "equal"
+            | "not_equal"
+            | "less_than"
+            | "greater_than"
+            | "less_or_equal"
+            | "greater_or_equal"
+            | "and"
+            | "or"
+            | "not"
+    )
+}
+
+pub(super) fn is_nullable_guarded_node(graph: &mapping::Graph, id: NodeId) -> bool {
+    matches!(
+        graph.nodes.get(&id),
+        Some(Node::If { else_, .. })
+            if matches!(graph.nodes.get(else_), Some(Node::Const { value: Value::Null }))
+    )
+}
+
+/// Peels up to `max_guards` nested `If(exists(arg), inner, Null)` wrappers
+/// emitted by [`GraphBuilder::wrap_nullable_guards`], returning the guarded
+/// operand node IDs alongside the unwrapped inner node ID.
+pub(super) fn unwrap_nullable_guard(
+    graph: &mapping::Graph,
+    mut node: NodeId,
+    max_guards: usize,
+) -> (Vec<NodeId>, NodeId) {
+    let mut guarded = Vec::new();
+    while guarded.len() < max_guards {
+        let Some(Node::If {
+            condition,
+            then,
+            else_,
+        }) = graph.nodes.get(&node)
+        else {
+            break;
+        };
+        if !matches!(
+            graph.nodes.get(else_),
+            Some(Node::Const { value: Value::Null })
+        ) {
+            break;
+        }
+        let Some(Node::Call { function, args }) = graph.nodes.get(condition) else {
+            break;
+        };
+        if function != "exists" || args.len() != 1 {
+            break;
+        }
+        guarded.push(args[0]);
+        node = *then;
+    }
+    (guarded, node)
 }

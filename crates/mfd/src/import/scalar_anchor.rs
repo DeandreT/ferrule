@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ir::SchemaKind;
+use ir::{SchemaKind, Value};
 use mapping::{Node, NodeId};
 
 use super::function::{
@@ -198,14 +198,6 @@ impl GraphBuilder<'_> {
             return Some(self.alloc(node));
         }
         let inputs = self.fn_components.get(index)?.inputs.clone();
-        let filter_branch = is_filter(&self.fn_components[index]).then(|| {
-            self.fn_components[index]
-                .output_pins
-                .get(1)
-                .copied()
-                .flatten()
-                == Some(key)
-        });
         let input_feeds = inputs
             .iter()
             .map(|input| input.and_then(|input| self.edge_from.get(&input)).copied())
@@ -235,35 +227,26 @@ impl GraphBuilder<'_> {
                     args: remapped,
                 })
             }
-            Node::If {
-                condition,
-                then,
-                else_,
-            } => {
-                // A synthetic filter conditional has predicate=input 1 and
-                // value=input 0, unlike an ordinary if-else component.
-                let remapped = match filter_branch {
-                    Some(false) => [
-                        remap_or_original(1, condition),
-                        remap_or_original(0, then),
-                        else_,
-                    ],
-                    Some(true) => [
-                        remap_or_original(1, condition),
-                        then,
-                        remap_or_original(0, else_),
-                    ],
-                    None => [
-                        remap_or_original(0, condition),
-                        remap_or_original(1, then),
-                        remap_or_original(2, else_),
-                    ],
-                };
-                (remapped != [condition, then, else_]).then(|| Node::If {
-                    condition: remapped[0],
-                    then: remapped[1],
-                    else_: remapped[2],
-                })
+            Node::If { .. } => {
+                let mut replacements = BTreeMap::new();
+                let mut stop_nodes = BTreeSet::new();
+                for feed in input_feeds.iter().flatten().copied() {
+                    let Some(original_input) = self.value_node(feed) else {
+                        continue;
+                    };
+                    if let Some(remapped) = self
+                        .anchored_scalar_node(feed, active_anchor, target, active)
+                        .filter(|remapped| *remapped != original_input)
+                    {
+                        replacements.insert(original_input, remapped);
+                    } else {
+                        stop_nodes.insert(original_input);
+                    }
+                }
+                if replacements.is_empty() {
+                    return None;
+                }
+                return self.remap_if_subtree(original_id, &replacements, &stop_nodes, 0);
             }
             Node::ValueMap {
                 input,
@@ -304,5 +287,76 @@ impl GraphBuilder<'_> {
             }
         }?;
         Some(self.alloc(node))
+    }
+
+    fn remap_if_subtree(
+        &mut self,
+        id: NodeId,
+        replacements: &BTreeMap<NodeId, NodeId>,
+        stop_nodes: &BTreeSet<NodeId>,
+        depth: usize,
+    ) -> Option<NodeId> {
+        if let Some(&remapped) = replacements.get(&id) {
+            return Some(remapped);
+        }
+        if stop_nodes.contains(&id) || depth >= 16 {
+            return None;
+        }
+        let node = self.graph.nodes.get(&id)?.clone();
+        match node {
+            Node::If {
+                condition,
+                then,
+                else_,
+            } => {
+                // Drop a synthetic null-propagation guard once anchor remapping
+                // proves the guarded operand is present in the receiving frame.
+                if let Some(guarded) = self.exists_argument(condition)
+                    && matches!(
+                        self.graph.nodes.get(&else_),
+                        Some(Node::Const { value: Value::Null })
+                    )
+                    && let Some(&remapped_guarded) = replacements.get(&guarded)
+                    && self.is_guaranteed_present(remapped_guarded)
+                {
+                    let t = self.remap_if_subtree(then, replacements, stop_nodes, depth + 1);
+                    return Some(t.unwrap_or(then));
+                }
+                let c = self.remap_if_subtree(condition, replacements, stop_nodes, depth + 1);
+                let t = self.remap_if_subtree(then, replacements, stop_nodes, depth + 1);
+                let e = self.remap_if_subtree(else_, replacements, stop_nodes, depth + 1);
+                if c.is_none() && t.is_none() && e.is_none() {
+                    return None;
+                }
+                Some(self.alloc(Node::If {
+                    condition: c.unwrap_or(condition),
+                    then: t.unwrap_or(then),
+                    else_: e.unwrap_or(else_),
+                }))
+            }
+            Node::Call { function, args } => {
+                let mut changed = false;
+                let remapped = args
+                    .iter()
+                    .map(|&arg| {
+                        if let Some(next) =
+                            self.remap_if_subtree(arg, replacements, stop_nodes, depth + 1)
+                        {
+                            changed = true;
+                            next
+                        } else {
+                            arg
+                        }
+                    })
+                    .collect();
+                changed.then(|| {
+                    self.alloc(Node::Call {
+                        function,
+                        args: remapped,
+                    })
+                })
+            }
+            _ => None,
+        }
     }
 }
