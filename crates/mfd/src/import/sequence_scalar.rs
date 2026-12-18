@@ -835,8 +835,21 @@ impl GraphBuilder<'_> {
                 })
             }
             Some(Node::If { then, else_, .. }) => {
-                self.filter_predicate_is_boolean_in_collection(*then, position_owner)
-                    && self.filter_predicate_is_boolean_in_collection(*else_, position_owner)
+                let then_bool =
+                    self.filter_predicate_is_boolean_in_collection(*then, position_owner);
+                let else_bool =
+                    self.filter_predicate_is_boolean_in_collection(*else_, position_owner);
+                let is_const_null = |id: NodeId| {
+                    matches!(
+                        self.graph.nodes.get(&id),
+                        Some(Node::Const {
+                            value: ir::Value::Null
+                        })
+                    )
+                };
+                (then_bool && else_bool)
+                    || (then_bool && is_const_null(*else_))
+                    || (else_bool && is_const_null(*then))
             }
             Some(Node::ValueMap { table, default, .. }) => {
                 table
@@ -958,6 +971,9 @@ impl GraphBuilder<'_> {
             let mut predicate = self.value_node_in_collection(predicate_feed, &collection)?;
             if !self.filter_predicate_is_boolean_in_collection(predicate, Some(&collection)) {
                 return None;
+            }
+            if super::scalar_function::is_nullable_guarded_node(&self.graph, predicate) {
+                predicate = super::json_variable::scalar_lowering::safe_bool_node(self, predicate);
             }
             if inverted {
                 predicate = self.alloc(Node::Call {

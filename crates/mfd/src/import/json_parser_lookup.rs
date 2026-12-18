@@ -270,39 +270,48 @@ impl KeyExpr {
     // node kind alone is insufficient: cached/fallback fields and constants
     // must retain their exact owner, suffix, value and authored branch order.
     fn matches(&self, graph: &mapping::Graph, node: NodeId, frame: &[String]) -> bool {
-        match (self, graph.nodes.get(&node)) {
-            (
-                Self::Field(expected),
+        match self {
+            Self::Field(expected) => matches!(
+                graph.nodes.get(&node),
                 Some(Node::SourceField {
                     path,
                     frame: Some(owner),
-                }),
-            ) => owner == frame && path == expected,
-            (
-                Self::String(expected),
+                }) if owner == frame && path == expected
+            ),
+            Self::String(expected) => matches!(
+                graph.nodes.get(&node),
                 Some(Node::Const {
                     value: Value::String(value),
-                }),
-            ) => value == expected,
-            (Self::Equal(left, right), Some(Node::Call { function, args })) => {
-                function == "equal"
-                    && args.len() == 2
-                    && left.matches(graph, args[0], frame)
-                    && right.matches(graph, args[1], frame)
+                }) if value == expected
+            ),
+            Self::Equal(left, right) => {
+                let (guarded, inner) =
+                    super::scalar_function::unwrap_nullable_guard(graph, node, 2);
+                matches!(
+                    graph.nodes.get(&inner),
+                    Some(Node::Call { function, args })
+                        if function == "equal"
+                            && args.len() == 2
+                            && guarded.iter().all(|g| *g == args[0] || *g == args[1])
+                            && left.matches(graph, args[0], frame)
+                            && right.matches(graph, args[1], frame)
+                )
             }
-            (
-                Self::If(condition, then, otherwise),
-                Some(Node::If {
-                    condition: actual_condition,
-                    then: actual_then,
-                    else_: actual_else,
-                }),
-            ) => {
-                condition.matches(graph, *actual_condition, frame)
-                    && then.matches(graph, *actual_then, frame)
-                    && otherwise.matches(graph, *actual_else, frame)
+            Self::If(condition, then, otherwise) => {
+                let (guarded, inner) =
+                    super::scalar_function::unwrap_nullable_guard(graph, node, 1);
+                matches!(
+                    graph.nodes.get(&inner),
+                    Some(Node::If {
+                        condition: actual_condition,
+                        then: actual_then,
+                        else_: actual_else,
+                    }) if guarded.iter().all(|g| g == actual_condition)
+                        && condition.matches(graph, *actual_condition, frame)
+                        && then.matches(graph, *actual_then, frame)
+                        && otherwise.matches(graph, *actual_else, frame)
+                )
             }
-            _ => false,
         }
     }
 }

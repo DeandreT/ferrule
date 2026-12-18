@@ -64,25 +64,33 @@ impl Operand {
                 then,
                 otherwise,
             } => {
+                let (guarded, inner) =
+                    super::scalar_function::unwrap_nullable_guard(&builder.graph, node, 1);
                 let Some(Node::If {
                     condition: actual_condition,
                     then: actual_then,
                     else_: actual_otherwise,
-                }) = lowered
+                }) = builder.graph.nodes.get(&inner)
                 else {
                     return false;
                 };
-                condition.matches_lowered(*actual_condition, builder)
+                guarded.iter().all(|g| g == actual_condition)
+                    && condition.matches_lowered(*actual_condition, builder)
                     && branch_matches(then.as_deref(), *actual_then, builder)
                     && branch_matches(otherwise.as_deref(), *actual_otherwise, builder)
             }
-            Self::Equal(left, right) => matches!(
-                lowered,
-                Some(Node::Call { function, args }) if function == "equal"
-                    && matches!(args.as_slice(), [actual_left, actual_right]
-                        if left.matches_lowered(*actual_left, builder)
-                            && right.matches_lowered(*actual_right, builder))
-            ),
+            Self::Equal(left, right) => {
+                let (guarded, inner) =
+                    super::scalar_function::unwrap_nullable_guard(&builder.graph, node, 2);
+                matches!(
+                    builder.graph.nodes.get(&inner),
+                    Some(Node::Call { function, args }) if function == "equal"
+                        && matches!(args.as_slice(), [actual_left, actual_right]
+                            if guarded.iter().all(|g| g == actual_left || g == actual_right)
+                                && left.matches_lowered(*actual_left, builder)
+                                && right.matches_lowered(*actual_right, builder))
+                )
+            }
             Self::Empty(input) => matches!(
                 lowered,
                 Some(Node::Call { function, args }) if function == "is_empty"

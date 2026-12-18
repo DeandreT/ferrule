@@ -809,7 +809,9 @@ fn build_one_with_singular_feeds(
     let mut missing_filter_predicate =
         feed.has_filter && feed.filter_expr.is_none() && feed.udf_filters.is_empty();
     let mut existing_filter = feed.filter_expr.and_then(|key| {
-        let node = builder.scalar_node_at_anchor(key, &iteration_anchor);
+        let node = builder
+            .scalar_node_at_anchor(key, &iteration_anchor)
+            .map(|node| coerce_nullable_filter_predicate(builder, node));
         missing_filter_predicate |= node.is_none();
         node
     });
@@ -822,12 +824,13 @@ fn build_one_with_singular_feeds(
         }));
     }
     for (predicate, inverted) in inherited_filters {
-        let Some(mut predicate) =
+        let Some(predicate) =
             predicate.and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor))
         else {
             missing_filter_predicate = true;
             continue;
         };
+        let mut predicate = coerce_nullable_filter_predicate(builder, predicate);
         if inverted {
             predicate = builder.alloc(Node::Call {
                 function: "not".into(),
@@ -1028,13 +1031,15 @@ fn build_one_with_singular_feeds(
         .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor));
     let start_group = feed
         .group_starting_with
-        .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor));
+        .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor))
+        .map(|node| coerce_nullable_filter_predicate(builder, node));
     let adjacent_group = feed
         .group_adjacent_by
         .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor));
     let end_group = feed
         .group_ending_with
-        .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor));
+        .and_then(|key| builder.scalar_node_at_anchor(key, &iteration_anchor))
+        .map(|node| coerce_nullable_filter_predicate(builder, node));
     if feed.has_start_grouping && start_group.is_none() {
         builder.warnings.push(format!(
             "group-starting-with feeding `{}` has a missing or unsupported predicate; iteration skipped",
@@ -1676,14 +1681,14 @@ fn lower_constructed_array_iteration(
      -> Option<Option<mapping::NodeId>> {
         let mut combined: Option<mapping::NodeId> = None;
         for &(pred_feed, exclude) in filters {
-            let mut pred = builder.scalar_node_at_anchor(pred_feed, &row_anchor)?;
+            let pred = builder.scalar_node_at_anchor(pred_feed, &row_anchor)?;
+            let mut pred = super::json_variable::scalar_lowering::safe_bool_node(builder, pred);
             if exclude {
                 pred = builder.alloc(Node::Call {
                     function: "not".into(),
                     args: vec![pred],
                 });
             }
-            let pred = super::json_variable::scalar_lowering::safe_bool_node(builder, pred);
             combined = Some(match combined {
                 Some(prev) => builder.alloc(Node::Call {
                     function: "and".into(),
@@ -1718,6 +1723,17 @@ fn lower_constructed_array_iteration(
         output,
     );
     true
+}
+
+fn coerce_nullable_filter_predicate(
+    builder: &mut GraphBuilder<'_>,
+    pred: mapping::NodeId,
+) -> mapping::NodeId {
+    if super::scalar_function::is_nullable_guarded_node(&builder.graph, pred) {
+        super::json_variable::scalar_lowering::safe_bool_node(builder, pred)
+    } else {
+        pred
+    }
 }
 
 #[cfg(test)]
