@@ -1,15 +1,32 @@
 use ir::Value;
 
+pub(crate) fn sum(values: &[Value]) -> Option<f64> {
+    fold(values, ExactDecimal::add)?.to_f64()
+}
+
+pub(crate) fn difference(values: &[Value]) -> Option<f64> {
+    fold(values, ExactDecimal::subtract)?.to_f64()
+}
+
 pub(crate) fn product(values: &[Value]) -> Option<f64> {
+    fold(values, ExactDecimal::multiply)?.to_f64()
+}
+
+pub(crate) fn quotient(left: &Value, right: &Value) -> Option<f64> {
+    let left = ExactDecimal::from_value(left)?;
+    let right = ExactDecimal::from_value(right)?;
+    left.divide_exact(right)?.to_f64()
+}
+
+fn fold(
+    values: &[Value],
+    op: impl Fn(ExactDecimal, ExactDecimal) -> Option<ExactDecimal>,
+) -> Option<ExactDecimal> {
     let mut values = values.iter();
     let first = ExactDecimal::from_value(values.next()?)?;
-    let product = values.try_fold(first, |product, value| {
-        product.multiply(ExactDecimal::from_value(value)?)
-    })?;
-    let value = format!("{}e{}", product.coefficient, product.exponent)
-        .parse::<f64>()
-        .ok()?;
-    value.is_finite().then_some(value)
+    values.try_fold(first, |acc, value| {
+        op(acc, ExactDecimal::from_value(value)?)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +36,13 @@ struct ExactDecimal {
 }
 
 impl ExactDecimal {
+    fn to_f64(self) -> Option<f64> {
+        let value = format!("{}e{}", self.coefficient, self.exponent)
+            .parse::<f64>()
+            .ok()?;
+        value.is_finite().then_some(value)
+    }
+
     fn from_value(value: &Value) -> Option<Self> {
         let lexical = match value {
             Value::Int(value) => value.to_string(),
@@ -79,6 +103,58 @@ impl ExactDecimal {
         )
     }
 
+    fn add(self, other: Self) -> Option<Self> {
+        self.combine(other, false)
+    }
+
+    fn subtract(self, other: Self) -> Option<Self> {
+        self.combine(other, true)
+    }
+
+    fn combine(self, other: Self, subtract: bool) -> Option<Self> {
+        if other.coefficient == 0 {
+            return Some(self);
+        }
+        if self.coefficient == 0 {
+            let coefficient = if subtract {
+                other.coefficient.checked_neg()?
+            } else {
+                other.coefficient
+            };
+            return Some(Self {
+                coefficient,
+                exponent: other.exponent,
+            });
+        }
+        let (left, right, exponent) = if self.exponent >= other.exponent {
+            let shift = u32::try_from(i64::from(self.exponent) - i64::from(other.exponent)).ok()?;
+            (
+                scale_ten(self.coefficient, shift)?,
+                other.coefficient,
+                other.exponent,
+            )
+        } else {
+            let shift = u32::try_from(i64::from(other.exponent) - i64::from(self.exponent)).ok()?;
+            (
+                self.coefficient,
+                scale_ten(other.coefficient, shift)?,
+                self.exponent,
+            )
+        };
+        let coefficient = if subtract {
+            left.checked_sub(right)?
+        } else {
+            left.checked_add(right)?
+        };
+        Some(
+            Self {
+                coefficient,
+                exponent,
+            }
+            .normalized(),
+        )
+    }
+
     fn multiply(self, other: Self) -> Option<Self> {
         Some(
             Self {
@@ -89,11 +165,100 @@ impl ExactDecimal {
         )
     }
 
+    fn divide_exact(self, other: Self) -> Option<Self> {
+        // Let IEEE-754 division handle zero dividend (preserving -0.0) and zero divisor.
+        if self.coefficient == 0 || other.coefficient == 0 {
+            return None;
+        }
+        let negative = (self.coefficient < 0) ^ (other.coefficient < 0);
+        let left_mag = self.coefficient.unsigned_abs();
+        let right_mag = other.coefficient.unsigned_abs();
+        let common = gcd_u128(left_mag, right_mag);
+        let mut numerator = left_mag / common;
+        let mut denominator = right_mag / common;
+
+        let twos = denominator.trailing_zeros();
+        denominator >>= twos;
+        let mut fives = 0_u32;
+        while denominator.is_multiple_of(5) {
+            denominator /= 5;
+            fives += 1;
+        }
+        if denominator != 1 {
+            return None;
+        }
+
+        let (scale, factor, extra) = if twos >= fives {
+            (twos, 5_u128, twos - fives)
+        } else {
+            (fives, 2_u128, fives - twos)
+        };
+        let limit = if negative {
+            1_u128 << 127
+        } else {
+            (1_u128 << 127) - 1
+        };
+        for _ in 0..extra {
+            if numerator > limit / factor {
+                return None;
+            }
+            numerator *= factor;
+        }
+        if numerator > limit {
+            return None;
+        }
+        let coefficient = if negative {
+            if numerator == (1_u128 << 127) {
+                i128::MIN
+            } else {
+                -(numerator as i128)
+            }
+        } else {
+            numerator as i128
+        };
+        let exponent = self
+            .exponent
+            .checked_sub(other.exponent)?
+            .checked_sub(i32::try_from(scale).ok()?)?;
+        Some(
+            Self {
+                coefficient,
+                exponent,
+            }
+            .normalized(),
+        )
+    }
+
     fn normalized(mut self) -> Self {
-        while self.coefficient != 0 && self.coefficient % 10 == 0 {
+        if self.coefficient == 0 {
+            return Self {
+                coefficient: 0,
+                exponent: 0,
+            };
+        }
+        while self.coefficient % 10 == 0 {
             self.coefficient /= 10;
             self.exponent += 1;
         }
         self
     }
+}
+
+fn scale_ten(value: i128, shift: u32) -> Option<i128> {
+    if shift == 0 {
+        return Some(value);
+    }
+    if shift > 38 {
+        return None;
+    }
+    value.checked_mul(10_i128.pow(shift))
+}
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
 }

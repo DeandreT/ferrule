@@ -54,8 +54,8 @@ pub(super) fn call_builtin(
         BuiltinId::PadStringLeft => pad_string(args, "pad_string_left", true),
         BuiltinId::PadStringRight => pad_string(args, "pad_string_right", false),
         BuiltinId::FormatGuidString => guid::format_guid_string(args),
-        BuiltinId::Add => numeric(args, "add", i64::checked_add, |a, b| a + b),
-        BuiltinId::Subtract => numeric(args, "subtract", i64::checked_sub, |a, b| a - b),
+        BuiltinId::Add => add(args),
+        BuiltinId::Subtract => subtract(args),
         BuiltinId::Multiply => multiply(args),
         BuiltinId::SqliteMultiply => sqlite_multiply(args),
         BuiltinId::Divide => divide(args),
@@ -665,12 +665,84 @@ fn numeric(
     Ok(Value::Int(result))
 }
 
+fn add(args: &[Value]) -> Result<Value, FunctionError> {
+    if has_decimal(args) {
+        return decimal_fold(args, "add", ir::Decimal96::add_rounded);
+    }
+    let binary = numeric(args, "add", i64::checked_add, |a, b| a + b)?;
+    let Value::Float(binary) = binary else {
+        return Ok(binary);
+    };
+    Ok(Value::Float(decimal::sum(args).unwrap_or(binary)))
+}
+
+fn subtract(args: &[Value]) -> Result<Value, FunctionError> {
+    if has_decimal(args) {
+        return decimal_fold(args, "subtract", ir::Decimal96::subtract_rounded);
+    }
+    let binary = numeric(args, "subtract", i64::checked_sub, |a, b| a - b)?;
+    let Value::Float(binary) = binary else {
+        return Ok(binary);
+    };
+    Ok(Value::Float(decimal::difference(args).unwrap_or(binary)))
+}
+
 fn multiply(args: &[Value]) -> Result<Value, FunctionError> {
+    if has_decimal(args) {
+        return decimal_fold(args, "multiply", ir::Decimal96::multiply_rounded);
+    }
     let binary = numeric(args, "multiply", i64::checked_mul, |a, b| a * b)?;
     let Value::Float(binary) = binary else {
         return Ok(binary);
     };
     Ok(Value::Float(decimal::product(args).unwrap_or(binary)))
+}
+
+fn has_decimal(args: &[Value]) -> bool {
+    args.iter().any(|value| matches!(value, Value::Decimal(_)))
+}
+
+fn decimal_operand(value: &Value, function: &'static str) -> Result<ir::Decimal96, FunctionError> {
+    match value {
+        Value::Decimal(value) => Ok(**value),
+        Value::Int(value) => Ok(ir::Decimal96::from_i64(*value)),
+        other => Err(FunctionError::TypeMismatch {
+            function,
+            got: other.type_name(),
+        }),
+    }
+}
+
+fn decimal_error(function: &'static str, source: ir::DecimalError) -> FunctionError {
+    match source {
+        ir::DecimalError::DivideByZero => FunctionError::DivideByZero,
+        source => FunctionError::DecimalConversion { function, source },
+    }
+}
+
+fn decimal_fold(
+    args: &[Value],
+    name: &'static str,
+    op: impl Fn(ir::Decimal96, ir::Decimal96) -> Result<ir::Decimal96, ir::DecimalError>,
+) -> Result<Value, FunctionError> {
+    let Some((first, rest)) = args.split_first().filter(|(_, rest)| !rest.is_empty()) else {
+        return Err(FunctionError::ArityMismatch {
+            function: name,
+            expected: 2,
+            got: args.len(),
+        });
+    };
+    let mut operands = Vec::with_capacity(args.len());
+    operands.push(decimal_operand(first, name)?);
+    for value in rest {
+        operands.push(decimal_operand(value, name)?);
+    }
+    let mut operands = operands.into_iter();
+    let mut result = operands.next().expect("decimal operands were prevalidated");
+    for operand in operands {
+        result = op(result, operand).map_err(|source| decimal_error(name, source))?;
+    }
+    Ok(Value::decimal(result))
 }
 
 fn sqlite_multiply(args: &[Value]) -> Result<Value, FunctionError> {
@@ -750,23 +822,29 @@ mod growable_arithmetic_tests {
 }
 
 fn divide(args: &[Value]) -> Result<Value, FunctionError> {
-    let (a, b) = match args {
-        [a, b] => (
-            numeric_operand(a, "divide")?.as_f64(),
-            numeric_operand(b, "divide")?.as_f64(),
-        ),
-        _ => {
-            return Err(FunctionError::ArityMismatch {
-                function: "divide",
-                expected: 2,
-                got: args.len(),
-            });
-        }
+    let [left, right] = args else {
+        return Err(FunctionError::ArityMismatch {
+            function: "divide",
+            expected: 2,
+            got: args.len(),
+        });
     };
+    if matches!(left, Value::Decimal(_)) || matches!(right, Value::Decimal(_)) {
+        let left = decimal_operand(left, "divide")?;
+        let right = decimal_operand(right, "divide")?;
+        return left
+            .divide_rounded(right)
+            .map(Value::decimal)
+            .map_err(|source| decimal_error("divide", source));
+    }
+    let a = numeric_operand(left, "divide")?.as_f64();
+    let b = numeric_operand(right, "divide")?.as_f64();
     if b == 0.0 {
         return Err(FunctionError::DivideByZero);
     }
-    Ok(Value::Float(a / b))
+    Ok(Value::Float(
+        decimal::quotient(left, right).unwrap_or(a / b),
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1293,6 +1371,10 @@ fn substitute_missing_with_xml_nil(args: &[Value]) -> Result<Value, FunctionErro
 
 fn value_ordering(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
     match (a, b) {
+        (Value::Decimal(a), Value::Decimal(b)) => Some(a.cmp(b)),
+        (Value::Decimal(a), Value::Int(b)) => Some(a.as_ref().cmp(&ir::Decimal96::from_i64(*b))),
+        (Value::Int(a), Value::Decimal(b)) => Some(ir::Decimal96::from_i64(*a).cmp(b.as_ref())),
+        (Value::Decimal(_), _) | (_, Value::Decimal(_)) => None,
         (Value::Int(a), Value::Int(b)) => a.partial_cmp(b),
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
         (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b),
@@ -1313,17 +1395,17 @@ fn comparison(
     matches: impl Fn(std::cmp::Ordering) -> bool,
 ) -> Result<Value, FunctionError> {
     match args {
-        [Value::Decimal(_), _] | [_, Value::Decimal(_)] => Err(FunctionError::TypeMismatch {
-            function: name,
-            got: "decimal",
-        }),
         [Value::Null | Value::JsonNull(_) | Value::XmlNil(_), _]
         | [_, Value::Null | Value::JsonNull(_) | Value::XmlNil(_)] => Ok(Value::Bool(false)),
         [a, b] => match value_ordering(a, b) {
             Some(ordering) => Ok(Value::Bool(matches(ordering))),
             None => Err(FunctionError::TypeMismatch {
                 function: name,
-                got: b.type_name(),
+                got: if matches!(a, Value::Decimal(_)) {
+                    a.type_name()
+                } else {
+                    b.type_name()
+                },
             }),
         },
         _ => Err(FunctionError::ArityMismatch {
