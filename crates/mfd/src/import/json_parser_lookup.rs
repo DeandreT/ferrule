@@ -312,6 +312,7 @@ impl KeyExpr {
                         && otherwise.matches(graph, *actual_else, frame)
                 )
             }
+            Self::Filter(_, _) => false,
         }
     }
 }
