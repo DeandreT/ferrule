@@ -712,13 +712,13 @@ fn refused_conditional_presence_keeps_the_ordinary_repair_draft() {
                 (1, constant(Value::String("second".into()))),
                 (2, constant(Value::String("third".into()))),
                 (8, field("Label", rows)),
-                (19, field("Note", rows)),
+                (25, field("Note", rows)),
             ],
             batch_root(concatenated(
-                segment(vec![bind("Type", 0), bind("Note", 19)]),
+                segment(vec![bind("Type", 0), bind("Note", 25)]),
                 vec![
                     segment(vec![bind("Type", 1), bind("Label", 8)]),
-                    segment(vec![bind("Type", 2), bind("Note", 19)]),
+                    segment(vec![bind("Type", 2), bind("Note", 25)]),
                 ],
             )),
         );

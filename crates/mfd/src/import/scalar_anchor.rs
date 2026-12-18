@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ir::SchemaKind;
+use ir::{SchemaKind, Value};
 use mapping::{Node, NodeId};
 
 use super::function::{
@@ -309,6 +309,19 @@ impl GraphBuilder<'_> {
                 then,
                 else_,
             } => {
+                // Drop a synthetic null-propagation guard once anchor remapping
+                // proves the guarded operand is present in the receiving frame.
+                if let Some(guarded) = self.exists_argument(condition)
+                    && matches!(
+                        self.graph.nodes.get(&else_),
+                        Some(Node::Const { value: Value::Null })
+                    )
+                    && let Some(&remapped_guarded) = replacements.get(&guarded)
+                    && self.is_guaranteed_present(remapped_guarded)
+                {
+                    let t = self.remap_if_subtree(then, replacements, stop_nodes, depth + 1);
+                    return Some(t.unwrap_or(then));
+                }
                 let c = self.remap_if_subtree(condition, replacements, stop_nodes, depth + 1);
                 let t = self.remap_if_subtree(then, replacements, stop_nodes, depth + 1);
                 let e = self.remap_if_subtree(else_, replacements, stop_nodes, depth + 1);

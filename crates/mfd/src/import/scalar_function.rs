@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use ir::{ScalarType, Value};
 use mapping::{AggregateOp, Node, NodeId, RuntimeValue};
 
@@ -322,6 +324,7 @@ impl GraphBuilder<'_> {
         for condition in (2..paired_len).step_by(2).rev() {
             let then = input_or_null(self, condition + 1);
             let condition = input_or_null(self, condition);
+            let then = self.strip_proved_null_guards(condition, then);
             let branch = self.guard_if_condition(condition, then, otherwise);
             otherwise = self.alloc(branch);
         }
@@ -340,10 +343,67 @@ impl GraphBuilder<'_> {
         {
             return existing;
         }
+        let then = self.strip_proved_null_guards(condition, then);
         self.guard_if_condition(condition, then, otherwise)
     }
 
-    fn exists_argument(&self, id: NodeId) -> Option<NodeId> {
+    fn strip_proved_null_guards(&self, condition: NodeId, mut then: NodeId) -> NodeId {
+        let mut proved = BTreeSet::new();
+        self.collect_proved_present_nodes(condition, 0, &mut proved);
+        if proved.is_empty() {
+            return then;
+        }
+        let mut depth = 0;
+        while depth < 16 {
+            let Some(Node::If {
+                condition: guard_condition,
+                then: inner,
+                else_,
+            }) = self.graph.nodes.get(&then)
+            else {
+                break;
+            };
+            if !matches!(
+                self.graph.nodes.get(else_),
+                Some(Node::Const { value: Value::Null })
+            ) {
+                break;
+            }
+            let Some(guarded) = self.exists_argument(*guard_condition) else {
+                break;
+            };
+            if !proved.contains(&guarded) {
+                break;
+            }
+            then = *inner;
+            depth += 1;
+        }
+        then
+    }
+
+    fn collect_proved_present_nodes(
+        &self,
+        id: NodeId,
+        depth: usize,
+        proved: &mut BTreeSet<NodeId>,
+    ) {
+        if depth >= 32 {
+            return;
+        }
+        match self.graph.nodes.get(&id) {
+            Some(Node::Call { function, args }) if function == "exists" && args.len() == 1 => {
+                proved.insert(args[0]);
+            }
+            Some(Node::Call { function, args }) if function == "and" => {
+                for &arg in args {
+                    self.collect_proved_present_nodes(arg, depth + 1, proved);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn exists_argument(&self, id: NodeId) -> Option<NodeId> {
         match self.graph.nodes.get(&id) {
             Some(Node::Call { function, args }) if function == "exists" && args.len() == 1 => {
                 Some(args[0])
@@ -428,15 +488,26 @@ impl GraphBuilder<'_> {
         node
     }
 
-    fn is_guaranteed_present(&self, id: NodeId) -> bool {
-        self.is_guaranteed_present_inner(id, 0)
+    pub(super) fn is_guaranteed_present(&self, id: NodeId) -> bool {
+        let mut visiting = BTreeSet::new();
+        let mut memo = BTreeMap::new();
+        self.is_guaranteed_present_inner(id, 0, &mut visiting, &mut memo)
     }
 
-    fn is_guaranteed_present_inner(&self, id: NodeId, depth: usize) -> bool {
-        if depth >= 16 {
+    fn is_guaranteed_present_inner(
+        &self,
+        id: NodeId,
+        depth: usize,
+        visiting: &mut BTreeSet<NodeId>,
+        memo: &mut BTreeMap<NodeId, bool>,
+    ) -> bool {
+        if let Some(&cached) = memo.get(&id) {
+            return cached;
+        }
+        if depth >= 512 || !visiting.insert(id) {
             return false;
         }
-        match self.graph.nodes.get(&id) {
+        let present = match self.graph.nodes.get(&id) {
             Some(Node::Const { value }) => !matches!(value, Value::Null | Value::JsonNull(_)),
             Some(
                 Node::Position { .. }
@@ -479,22 +550,26 @@ impl GraphBuilder<'_> {
                 then,
                 else_,
             }) => {
-                if self.is_guaranteed_present_inner(*then, depth + 1)
-                    && self.is_guaranteed_present_inner(*else_, depth + 1)
+                if self.is_guaranteed_present_inner(*then, depth + 1, visiting, memo)
+                    && self.is_guaranteed_present_inner(*else_, depth + 1, visiting, memo)
                 {
-                    return true;
+                    true
+                } else {
+                    matches!(
+                        self.graph.nodes.get(condition),
+                        Some(Node::Call { function, args })
+                            if function == "exists" && args.as_slice() == [*then]
+                    ) && self.is_guaranteed_present_inner(*else_, depth + 1, visiting, memo)
                 }
-                matches!(
-                    self.graph.nodes.get(condition),
-                    Some(Node::Call { function, args })
-                        if function == "exists" && args.as_slice() == [*then]
-                ) && self.is_guaranteed_present_inner(*else_, depth + 1)
             }
             Some(Node::SourceField { path, frame }) => {
                 self.source_field_guaranteed_present(path, frame.as_deref())
             }
             _ => false,
-        }
+        };
+        visiting.remove(&id);
+        memo.insert(id, present);
+        present
     }
 
     fn source_field_guaranteed_present(&self, path: &[String], frame: Option<&[String]>) -> bool {
