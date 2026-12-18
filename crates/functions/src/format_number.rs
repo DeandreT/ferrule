@@ -113,6 +113,7 @@ pub(super) fn format_number(args: &[Value]) -> Result<Value, FunctionError> {
 enum DecimalValue {
     Int(i64),
     Float(f64),
+    Decimal(ir::Decimal96),
 }
 
 impl DecimalValue {
@@ -120,6 +121,7 @@ impl DecimalValue {
         match self {
             Self::Int(value) => value.is_negative(),
             Self::Float(value) => value.is_sign_negative(),
+            Self::Decimal(value) => value.is_negative(),
         }
     }
 
@@ -127,6 +129,13 @@ impl DecimalValue {
         match self {
             Self::Int(value) => value.unsigned_abs().to_string(),
             Self::Float(value) => value.abs().to_string(),
+            Self::Decimal(value) => {
+                if value.is_negative() {
+                    value.negated().to_string()
+                } else {
+                    value.to_string()
+                }
+            }
         }
     }
 }
@@ -142,6 +151,7 @@ impl TryFrom<&Value> for DecimalValue {
                 function: "format_number",
                 message: "requires a finite number",
             }),
+            Value::Decimal(value) => Ok(Self::Decimal(**value)),
             other => Err(FunctionError::TypeMismatch {
                 function: "format_number",
                 got: other.type_name(),

@@ -67,6 +67,7 @@ internal static partial class Program
             ("standalone decimal numeric text", DecimalNumberText),
             ("decimal scalar identity", DecimalValueIdentity),
             ("decimal mapping operations", DecimalMappingOperations),
+            ("decimal arithmetic, comparisons and formatting", DecimalArithmeticAndComparisons),
             ("ordered text selection", OrderedTextSelection),
             ("bounded distinct text count", DistinctTextCount),
             ("value maps", ValueMaps),

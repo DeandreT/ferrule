@@ -11,6 +11,7 @@ public enum FerruleDecimalError
     Overflow,
     PrecisionLoss,
     InvalidNumberLexical,
+    DivideByZero,
 }
 
 public sealed class FerruleDecimalException : Exception
@@ -28,6 +29,7 @@ public sealed class FerruleDecimalException : Exception
                     "decimal cannot be represented without rounding",
                 FerruleDecimalError.InvalidNumberLexical =>
                     "expected an ASCII decimal number with an optional exponent",
+                FerruleDecimalError.DivideByZero => "division by zero",
                 _ => throw new ArgumentOutOfRangeException(nameof(error)),
             }
         ) => Error = error;
@@ -81,6 +83,9 @@ public readonly struct FerruleDecimal96
     }
     public byte Scale => (byte)((decimal.GetBits(value)[3] >> 16) & 255);
     public bool IsNegative => decimal.GetBits(value)[3] < 0;
+    public bool IsZero => value == 0m;
+
+    public static FerruleDecimal96 FromInt64(long value) => new(value);
 
     public static FerruleDecimal96 FromParts(bool negative, UInt128 coefficient, byte scale)
     {
@@ -319,6 +324,34 @@ public readonly struct FerruleDecimal96
         try
         {
             return new(checked(value - other.value));
+        }
+        catch (OverflowException)
+        {
+            throw new FerruleDecimalException(FerruleDecimalError.Overflow);
+        }
+    }
+
+    public FerruleDecimal96 MultiplyRounded(FerruleDecimal96 other)
+    {
+        try
+        {
+            return new(checked(value * other.value));
+        }
+        catch (OverflowException)
+        {
+            throw new FerruleDecimalException(FerruleDecimalError.Overflow);
+        }
+    }
+
+    public FerruleDecimal96 DivideRounded(FerruleDecimal96 other)
+    {
+        try
+        {
+            return new(checked(value / other.value));
+        }
+        catch (DivideByZeroException)
+        {
+            throw new FerruleDecimalException(FerruleDecimalError.DivideByZero);
         }
         catch (OverflowException)
         {

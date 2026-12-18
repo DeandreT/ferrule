@@ -152,12 +152,21 @@ public static partial class FerruleFunctions
             throw Arity(function, 2, count);
         }
 
+        if (HasDecimal(arguments))
+        {
+            return DecimalNumeric(function, arguments, operation);
+        }
+
         if (count == 2)
         {
             var left = NumericOperand.From(arguments[0], function);
             var right = NumericOperand.From(arguments[1], function);
             if (left.IsDouble || right.IsDouble)
             {
+                if (TryExactDecimalNumeric(operation, arguments, out var exact))
+                {
+                    return FerruleValue.FromDouble(exact);
+                }
                 var l = left.AsDouble();
                 var r = right.AsDouble();
                 var result = operation switch
@@ -167,13 +176,6 @@ public static partial class FerruleFunctions
                     NumericOperation.Multiply => l * r,
                     _ => l,
                 };
-                if (
-                    operation == NumericOperation.Multiply
-                    && TryExactDecimalProduct(arguments, out var exact)
-                )
-                {
-                    result = exact;
-                }
                 return FerruleValue.FromDouble(result);
             }
 
@@ -211,6 +213,11 @@ public static partial class FerruleFunctions
 
         if (anyDouble)
         {
+            if (TryExactDecimalNumeric(operation, arguments, out var exact))
+            {
+                return FerruleValue.FromDouble(exact);
+            }
+
             var result = NumericOperand.From(arguments[0], function).AsDouble();
             for (var index = 1; index < count; index++)
             {
@@ -222,14 +229,6 @@ public static partial class FerruleFunctions
                     NumericOperation.Multiply => result * operand,
                     _ => result,
                 };
-            }
-
-            if (
-                operation == NumericOperation.Multiply
-                && TryExactDecimalProduct(arguments, out var exact)
-            )
-            {
-                result = exact;
             }
 
             return FerruleValue.FromDouble(result);
@@ -261,6 +260,75 @@ public static partial class FerruleFunctions
         }
 
         return FerruleValue.FromInt64(integer);
+    }
+
+    private static bool HasDecimal(IReadOnlyList<FerruleValue> arguments)
+    {
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i].Kind == FerruleValueKind.Decimal)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static FerruleDecimal96 DecimalOperand(FerruleValue value, string function) =>
+        value.Kind switch
+        {
+            FerruleValueKind.Decimal => value.DecimalValue,
+            FerruleValueKind.Int64 => FerruleDecimal96.FromInt64(value.Int64Value),
+            _ => throw Type(function, value),
+        };
+
+    private static FerruleRuntimeException DecimalArithmeticError(
+        string function,
+        FerruleDecimalException error
+    ) =>
+        error.Error == FerruleDecimalError.DivideByZero
+            ? new FerruleRuntimeException(FerruleRuntimeError.DivideByZero, "Division by zero.")
+            : new FerruleRuntimeException(
+                FerruleRuntimeError.DecimalConversion,
+                $"`{function}`: {error.Message}",
+                error,
+                function: function,
+                detail: error.Error.ToString()
+            );
+
+    private static FerruleValue DecimalNumeric(
+        string function,
+        IReadOnlyList<FerruleValue> arguments,
+        NumericOperation operation
+    )
+    {
+        var count = arguments.Count;
+        var operands = new FerruleDecimal96[count];
+        for (var i = 0; i < count; i++)
+        {
+            operands[i] = DecimalOperand(arguments[i], function);
+        }
+
+        var result = operands[0];
+        try
+        {
+            for (var i = 1; i < count; i++)
+            {
+                result = operation switch
+                {
+                    NumericOperation.Add => result.AddRounded(operands[i]),
+                    NumericOperation.Subtract => result.SubtractRounded(operands[i]),
+                    NumericOperation.Multiply => result.MultiplyRounded(operands[i]),
+                    _ => result,
+                };
+            }
+        }
+        catch (FerruleDecimalException error)
+        {
+            throw DecimalArithmeticError(function, error);
+        }
+
+        return FerruleValue.FromDecimal(result);
     }
 
     private static FerruleValue SqliteMultiply(IReadOnlyList<FerruleValue> arguments)
@@ -297,6 +365,23 @@ public static partial class FerruleFunctions
     private static FerruleValue Divide(IReadOnlyList<FerruleValue> arguments)
     {
         RequireArity("divide", arguments, 2);
+        if (
+            arguments[0].Kind == FerruleValueKind.Decimal
+            || arguments[1].Kind == FerruleValueKind.Decimal
+        )
+        {
+            var leftDecimal = DecimalOperand(arguments[0], "divide");
+            var rightDecimal = DecimalOperand(arguments[1], "divide");
+            try
+            {
+                return FerruleValue.FromDecimal(leftDecimal.DivideRounded(rightDecimal));
+            }
+            catch (FerruleDecimalException error)
+            {
+                throw DecimalArithmeticError("divide", error);
+            }
+        }
+
         var left = NumericOperand.From(arguments[0], "divide").AsDouble();
         var right = NumericOperand.From(arguments[1], "divide").AsDouble();
         if (right == 0.0)
@@ -305,6 +390,11 @@ public static partial class FerruleFunctions
                 FerruleRuntimeError.DivideByZero,
                 "Division by zero."
             );
+        }
+
+        if (TryExactDecimalQuotient(arguments[0], arguments[1], out var exact))
+        {
+            return FerruleValue.FromDouble(exact);
         }
 
         return FerruleValue.FromDouble(left / right);
@@ -319,10 +409,6 @@ public static partial class FerruleFunctions
         RequireArity(function, arguments, 2);
         var left = arguments[0];
         var right = arguments[1];
-        if (left.Kind == FerruleValueKind.Decimal || right.Kind == FerruleValueKind.Decimal)
-        {
-            throw Type(function, left.Kind == FerruleValueKind.Decimal ? left : right);
-        }
         if (
             left.Kind
                 is FerruleValueKind.Null
@@ -340,7 +426,7 @@ public static partial class FerruleFunctions
         var ordering = ValueOrdering(left, right);
         if (ordering is null)
         {
-            throw Type(function, right);
+            throw Type(function, left.Kind == FerruleValueKind.Decimal ? left : right);
         }
 
         return FerruleValue.FromBoolean(matches(ordering.Value));
@@ -348,6 +434,22 @@ public static partial class FerruleFunctions
 
     private static int? ValueOrdering(FerruleValue left, FerruleValue right)
     {
+        if (left.Kind == FerruleValueKind.Decimal && right.Kind == FerruleValueKind.Decimal)
+        {
+            return left.DecimalValue.CompareTo(right.DecimalValue);
+        }
+        if (left.Kind == FerruleValueKind.Decimal && right.Kind == FerruleValueKind.Int64)
+        {
+            return left.DecimalValue.CompareTo(FerruleDecimal96.FromInt64(right.Int64Value));
+        }
+        if (left.Kind == FerruleValueKind.Int64 && right.Kind == FerruleValueKind.Decimal)
+        {
+            return FerruleDecimal96.FromInt64(left.Int64Value).CompareTo(right.DecimalValue);
+        }
+        if (left.Kind == FerruleValueKind.Decimal || right.Kind == FerruleValueKind.Decimal)
+        {
+            return null;
+        }
         if (left.Kind == FerruleValueKind.Int64 && right.Kind == FerruleValueKind.Int64)
         {
             return left.Int64Value.CompareTo(right.Int64Value);
@@ -842,59 +944,50 @@ public static partial class FerruleFunctions
         return negative ? "-" + expanded : expanded;
     }
 
-    private static bool TryExactDecimalProduct(
+    private static bool TryExactDecimalNumeric(
+        NumericOperation operation,
         IReadOnlyList<FerruleValue> values,
         out double result
     )
     {
         result = 0.0;
-        if (!ExactDecimal.TryFrom(values[0], out var product))
+        if (!ExactDecimal.TryFrom(values[0], out var accumulated))
         {
             return false;
         }
         for (var index = 1; index < values.Count; index++)
         {
-            if (
-                !ExactDecimal.TryFrom(values[index], out var operand)
-                || !product.TryMultiply(operand, out product)
-            )
+            if (!ExactDecimal.TryFrom(values[index], out var operand))
+            {
+                return false;
+            }
+            var ok = operation switch
+            {
+                NumericOperation.Add => accumulated.TryAdd(operand, out accumulated),
+                NumericOperation.Subtract => accumulated.TrySubtract(operand, out accumulated),
+                NumericOperation.Multiply => accumulated.TryMultiply(operand, out accumulated),
+                _ => false,
+            };
+            if (!ok)
             {
                 return false;
             }
         }
 
-        Span<char> buffer = stackalloc char[64];
-        if (
-            !product.Coefficient.TryFormat(
-                buffer,
-                out var coefLen,
-                default,
-                CultureInfo.InvariantCulture
-            )
-            || coefLen >= buffer.Length - 2
-        )
-        {
-            return false;
-        }
-        buffer[coefLen] = 'e';
-        if (
-            !product.Exponent.TryFormat(
-                buffer[(coefLen + 1)..],
-                out var expLen,
-                default,
-                CultureInfo.InvariantCulture
-            )
-        )
-        {
-            return false;
-        }
+        return accumulated.TryToDouble(out result);
+    }
 
-        return double.TryParse(
-                buffer[..(coefLen + 1 + expLen)],
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out result
-            ) && double.IsFinite(result);
+    private static bool TryExactDecimalQuotient(
+        FerruleValue leftValue,
+        FerruleValue rightValue,
+        out double result
+    )
+    {
+        result = 0.0;
+        return ExactDecimal.TryFrom(leftValue, out var left)
+            && ExactDecimal.TryFrom(rightValue, out var right)
+            && left.TryDivideExact(right, out var quotient)
+            && quotient.TryToDouble(out result);
     }
 
     private enum NumericOperation
@@ -1049,6 +1142,117 @@ public static partial class FerruleFunctions
             return TryParseSpan(buf[..len], out result);
         }
 
+        internal bool TryToDouble(out double result)
+        {
+            result = 0.0;
+            Span<char> buffer = stackalloc char[64];
+            if (
+                !Coefficient.TryFormat(
+                    buffer,
+                    out var coefLen,
+                    default,
+                    CultureInfo.InvariantCulture
+                )
+                || coefLen >= buffer.Length - 2
+            )
+            {
+                return false;
+            }
+            buffer[coefLen] = 'e';
+            if (
+                !Exponent.TryFormat(
+                    buffer[(coefLen + 1)..],
+                    out var expLen,
+                    default,
+                    CultureInfo.InvariantCulture
+                )
+            )
+            {
+                return false;
+            }
+
+            return double.TryParse(
+                    buffer[..(coefLen + 1 + expLen)],
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out result
+                ) && double.IsFinite(result);
+        }
+
+        internal bool TryAdd(ExactDecimal other, out ExactDecimal result) =>
+            TryCombine(other, subtract: false, out result);
+
+        internal bool TrySubtract(ExactDecimal other, out ExactDecimal result) =>
+            TryCombine(other, subtract: true, out result);
+
+        private bool TryCombine(ExactDecimal other, bool subtract, out ExactDecimal result)
+        {
+            if (other.Coefficient == 0)
+            {
+                result = this;
+                return true;
+            }
+            if (Coefficient == 0)
+            {
+                if (subtract)
+                {
+                    if (other.Coefficient == Int128.MinValue)
+                    {
+                        result = default;
+                        return false;
+                    }
+                    result = new ExactDecimal(-other.Coefficient, other.Exponent);
+                    return true;
+                }
+                result = other;
+                return true;
+            }
+
+            Int128 left;
+            Int128 right;
+            int exponent;
+            if (Exponent >= other.Exponent)
+            {
+                var shift = (long)Exponent - other.Exponent;
+                if (!TryScaleTen(Coefficient, shift, out left))
+                {
+                    result = default;
+                    return false;
+                }
+                right = other.Coefficient;
+                exponent = other.Exponent;
+            }
+            else
+            {
+                var shift = (long)other.Exponent - Exponent;
+                if (!TryScaleTen(other.Coefficient, shift, out right))
+                {
+                    result = default;
+                    return false;
+                }
+                left = Coefficient;
+                exponent = Exponent;
+            }
+
+            Int128 combined;
+            if (subtract)
+            {
+                if (!TrySubtractInt128(left, right, out combined))
+                {
+                    result = default;
+                    return false;
+                }
+            }
+            else if (!TryAddInt128(left, right, out combined))
+            {
+                result = default;
+                return false;
+            }
+
+            result = Normalize(combined, exponent);
+            return true;
+        }
+
         internal bool TryMultiply(ExactDecimal other, out ExactDecimal result)
         {
             var exponent = (long)Exponent + other.Exponent;
@@ -1064,12 +1268,8 @@ public static partial class FerruleFunctions
             }
 
             var negative = (Coefficient < 0) ^ (other.Coefficient < 0);
-            UInt128 magA =
-                Coefficient < 0 ? (UInt128)(-(Coefficient + 1)) + 1 : (UInt128)Coefficient;
-            UInt128 magB =
-                other.Coefficient < 0
-                    ? (UInt128)(-(other.Coefficient + 1)) + 1
-                    : (UInt128)other.Coefficient;
+            var magA = UnsignedAbs(Coefficient);
+            var magB = UnsignedAbs(other.Coefficient);
             UInt128 limit = negative ? ((UInt128)1 << 127) : (((UInt128)1 << 127) - 1);
             if (magB > limit / magA)
             {
@@ -1077,11 +1277,160 @@ public static partial class FerruleFunctions
                 return false;
             }
             var productMag = magA * magB;
-            Int128 signed = negative
-                ? (productMag == ((UInt128)1 << 127) ? Int128.MinValue : -(Int128)productMag)
-                : (Int128)productMag;
-            result = Normalize(signed, (int)exponent);
+            result = Normalize(SignedMagnitude(negative, productMag), (int)exponent);
             return true;
+        }
+
+        internal bool TryDivideExact(ExactDecimal other, out ExactDecimal result)
+        {
+            // Let IEEE-754 division handle zero dividend (preserving -0.0) and zero divisor.
+            if (Coefficient == 0 || other.Coefficient == 0)
+            {
+                result = default;
+                return false;
+            }
+
+            var negative = (Coefficient < 0) ^ (other.Coefficient < 0);
+            var leftMag = UnsignedAbs(Coefficient);
+            var rightMag = UnsignedAbs(other.Coefficient);
+            var common = Gcd(leftMag, rightMag);
+            var numerator = leftMag / common;
+            var denominator = rightMag / common;
+
+            var twos = 0;
+            while ((denominator & 1) == 0)
+            {
+                denominator >>= 1;
+                twos++;
+            }
+            var fives = 0;
+            while (denominator % 5 == 0)
+            {
+                denominator /= 5;
+                fives++;
+            }
+            if (denominator != 1)
+            {
+                result = default;
+                return false;
+            }
+
+            int scale;
+            UInt128 factor;
+            int extra;
+            if (twos >= fives)
+            {
+                scale = twos;
+                factor = 5;
+                extra = twos - fives;
+            }
+            else
+            {
+                scale = fives;
+                factor = 2;
+                extra = fives - twos;
+            }
+
+            UInt128 limit = negative ? ((UInt128)1 << 127) : (((UInt128)1 << 127) - 1);
+            for (var i = 0; i < extra; i++)
+            {
+                if (numerator > limit / factor)
+                {
+                    result = default;
+                    return false;
+                }
+                numerator *= factor;
+            }
+            if (numerator > limit)
+            {
+                result = default;
+                return false;
+            }
+
+            var exponent = (long)Exponent - other.Exponent - scale;
+            if (exponent is < int.MinValue or > int.MaxValue)
+            {
+                result = default;
+                return false;
+            }
+
+            result = Normalize(SignedMagnitude(negative, numerator), (int)exponent);
+            return true;
+        }
+
+        private static UInt128 UnsignedAbs(Int128 value) =>
+            value < 0 ? (UInt128)(-(value + 1)) + 1 : (UInt128)value;
+
+        private static Int128 SignedMagnitude(bool negative, UInt128 magnitude) =>
+            negative
+                ? (magnitude == ((UInt128)1 << 127) ? Int128.MinValue : -(Int128)magnitude)
+                : (Int128)magnitude;
+
+        private static bool TryScaleTen(Int128 value, long shift, out Int128 scaled)
+        {
+            if (shift == 0)
+            {
+                scaled = value;
+                return true;
+            }
+            if (shift > 38)
+            {
+                scaled = default;
+                return false;
+            }
+            var negative = value < 0;
+            var magnitude = UnsignedAbs(value);
+            UInt128 limit = negative ? ((UInt128)1 << 127) : (((UInt128)1 << 127) - 1);
+            for (var i = 0; i < shift; i++)
+            {
+                if (magnitude > limit / 10)
+                {
+                    scaled = default;
+                    return false;
+                }
+                magnitude *= 10;
+            }
+            scaled = SignedMagnitude(negative, magnitude);
+            return true;
+        }
+
+        private static bool TryAddInt128(Int128 left, Int128 right, out Int128 result)
+        {
+            if (
+                (right > 0 && left > Int128.MaxValue - right)
+                || (right < 0 && left < Int128.MinValue - right)
+            )
+            {
+                result = default;
+                return false;
+            }
+            result = left + right;
+            return true;
+        }
+
+        private static bool TrySubtractInt128(Int128 left, Int128 right, out Int128 result)
+        {
+            if (
+                (right < 0 && left > Int128.MaxValue + right)
+                || (right > 0 && left < Int128.MinValue + right)
+            )
+            {
+                result = default;
+                return false;
+            }
+            result = left - right;
+            return true;
+        }
+
+        private static UInt128 Gcd(UInt128 a, UInt128 b)
+        {
+            while (b != 0)
+            {
+                var remainder = a % b;
+                a = b;
+                b = remainder;
+            }
+            return a;
         }
 
         private static bool TryParseSpan(ReadOnlySpan<char> lexical, out ExactDecimal result)

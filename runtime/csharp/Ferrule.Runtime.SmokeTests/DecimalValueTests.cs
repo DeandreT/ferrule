@@ -53,27 +53,12 @@ internal static partial class Program
                 FerruleFunctions.Call(function, new[] { exact })
             );
         }
-        foreach (
-            var function in new[]
-            {
-                "add",
-                "subtract",
-                "multiply",
-                "divide",
-                "equal",
-                "not_equal",
-                "less_than",
-                "greater_than",
-            }
-        )
-        {
-            Error(FerruleRuntimeError.FunctionType, () =>
-                FerruleFunctions.Call(function, new[] { exact, FerruleValue.FromInt64(1) })
-            );
-            Error(FerruleRuntimeError.FunctionType, () =>
-                FerruleFunctions.Call(function, new[] { FerruleValue.FromInt64(1), exact })
-            );
-        }
+        Error(FerruleRuntimeError.FunctionType, () =>
+            FerruleFunctions.Call("sqlite_multiply", new[] { exact, FerruleValue.FromInt64(1) })
+        );
+        Error(FerruleRuntimeError.FunctionType, () =>
+            FerruleFunctions.Call("sqlite_multiply", new[] { FerruleValue.FromInt64(1), exact })
+        );
         foreach (
             var operation in new[]
             {
@@ -185,5 +170,358 @@ internal static partial class Program
                 Equal("decimal", error.Got);
             }
         }
+    }
+
+    private static void DecimalArithmeticAndComparisons()
+    {
+        static FerruleValue Dec(string text) =>
+            FerruleValue.FromDecimal(FerruleDecimal96.ParseExact(text));
+
+        // Legacy exact base-10 fast paths.
+        Equal(
+            FerruleValue.FromDouble(0.3),
+            FerruleFunctions.Call("add", new[] { FerruleValue.FromDouble(0.1), FerruleValue.FromDouble(0.2) })
+        );
+        Equal(
+            FerruleValue.FromDouble(0.6),
+            FerruleFunctions.Call(
+                "add",
+                new[]
+                {
+                    FerruleValue.FromDouble(0.1),
+                    FerruleValue.FromDouble(0.2),
+                    FerruleValue.FromDouble(0.3),
+                }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(99_999_999.99),
+            FerruleFunctions.Call(
+                "subtract",
+                new[] { FerruleValue.FromDouble(100_000_000.0), FerruleValue.FromDouble(0.01) }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(-0.01),
+            FerruleFunctions.Call(
+                "subtract",
+                new[]
+                {
+                    FerruleValue.FromDouble(100_000_000.0),
+                    FerruleValue.FromDouble(100_000_000.01),
+                }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(0.01),
+            FerruleFunctions.Call(
+                "subtract",
+                new[]
+                {
+                    FerruleValue.FromDouble(100_000_000.01),
+                    FerruleValue.FromDouble(100_000_000.0),
+                }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(3.0),
+            FerruleFunctions.Call(
+                "divide",
+                new[] { FerruleValue.FromDouble(0.3), FerruleValue.FromDouble(0.1) }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(1.0 / 3.0),
+            FerruleFunctions.Call(
+                "divide",
+                new[] { FerruleValue.FromDouble(1.0), FerruleValue.FromDouble(3.0) }
+            )
+        );
+        Equal(
+            FerruleValue.FromInt64(3),
+            FerruleFunctions.Call("add", new[] { FerruleValue.FromInt64(1), FerruleValue.FromInt64(2) })
+        );
+        foreach (
+            var (function, left, right) in new[]
+            {
+                ("add", -0.0, -0.0),
+                ("subtract", -0.0, 0.0),
+                ("divide", 0.0, -1.0),
+                ("divide", -0.0, 1.0),
+            }
+        )
+        {
+            var zero = FerruleFunctions.Call(
+                function,
+                new[] { FerruleValue.FromDouble(left), FerruleValue.FromDouble(right) }
+            );
+            Equal(true, zero.DoubleValue == 0.0 && double.IsNegative(zero.DoubleValue));
+        }
+        Equal(
+            FerruleValue.FromDouble(1e300),
+            FerruleFunctions.Call(
+                "add",
+                new[] { FerruleValue.FromDouble(1e300), FerruleValue.FromDouble(1e-300) }
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(double.PositiveInfinity),
+            FerruleFunctions.Call(
+                "add",
+                new[] { FerruleValue.FromDouble(double.PositiveInfinity), FerruleValue.FromDouble(1.0) }
+            )
+        );
+        Equal(
+            true,
+            double.IsNaN(
+                FerruleFunctions
+                    .Call("add", new[] { FerruleValue.FromDouble(double.NaN), FerruleValue.FromDouble(1.0) })
+                    .DoubleValue
+            )
+        );
+        Equal(
+            FerruleValue.FromDouble(0.0),
+            FerruleFunctions.Call(
+                "divide",
+                new[] { FerruleValue.FromDouble(1.0), FerruleValue.FromDouble(double.PositiveInfinity) }
+            )
+        );
+
+        // Native Decimal arithmetic.
+        Equal(Dec("0.3"), FerruleFunctions.Call("add", new[] { Dec("0.1"), Dec("0.2") }));
+        Equal(
+            Dec("9007199254740994.1"),
+            FerruleFunctions.Call("add", new[] { Dec("9007199254740993.1"), FerruleValue.FromInt64(1) })
+        );
+        Equal(
+            Dec("9007199254740994.1"),
+            FerruleFunctions.Call("add", new[] { FerruleValue.FromInt64(1), Dec("9007199254740993.1") })
+        );
+        Equal(
+            Dec("2.3"),
+            FerruleFunctions.Call("add", new[] { Dec("0.1"), FerruleValue.FromInt64(2), Dec("0.2") })
+        );
+        Equal(
+            Dec("-0.01"),
+            FerruleFunctions.Call("subtract", new[] { Dec("100000000"), Dec("100000000.01") })
+        );
+        Equal(
+            Dec("6.5"),
+            FerruleFunctions.Call("subtract", new[] { Dec("10"), FerruleValue.FromInt64(3), Dec("0.5") })
+        );
+        Equal(
+            Dec("1.35"),
+            FerruleFunctions.Call("multiply", new[] { Dec("0.09"), FerruleValue.FromInt64(15) })
+        );
+        Equal(
+            Dec("2.7"),
+            FerruleFunctions.Call("multiply", new[] { Dec("0.09"), FerruleValue.FromInt64(15), Dec("2") })
+        );
+        Equal(Dec("3"), FerruleFunctions.Call("divide", new[] { Dec("0.3"), Dec("0.1") }));
+        Equal(
+            Dec("0.3333333333333333333333333333"),
+            FerruleFunctions.Call("divide", new[] { Dec("1"), FerruleValue.FromInt64(3) })
+        );
+        Equal(
+            Dec("0.6666666666666666666666666667"),
+            FerruleFunctions.Call("divide", new[] { FerruleValue.FromInt64(2), Dec("3") })
+        );
+
+        foreach (
+            var args in new[]
+            {
+                new[] { Dec("1"), Dec("0") },
+                new[] { Dec("1"), FerruleValue.FromInt64(0) },
+                new[] { FerruleValue.FromInt64(1), Dec("0") },
+            }
+        )
+        {
+            Error(FerruleRuntimeError.DivideByZero, () => FerruleFunctions.Call("divide", args));
+        }
+
+        var max = Dec("79228162514264337593543950335");
+        foreach (
+            var (function, args) in new[]
+            {
+                ("add", new[] { max, FerruleValue.FromInt64(1) }),
+                ("subtract", new[] { Dec("-79228162514264337593543950335"), FerruleValue.FromInt64(1) }),
+                ("multiply", new[] { max, FerruleValue.FromInt64(2) }),
+                ("divide", new[] { max, Dec("0.1") }),
+            }
+        )
+        {
+            var overflow = Error(
+                FerruleRuntimeError.DecimalConversion,
+                () => FerruleFunctions.Call(function, args)
+            );
+            Equal(
+                true,
+                overflow.InnerException
+                    is FerruleDecimalException { Error: FerruleDecimalError.Overflow }
+            );
+        }
+
+        Error(FerruleRuntimeError.FunctionType, () =>
+            FerruleFunctions.Call(
+                "add",
+                new[] { max, FerruleValue.FromInt64(1), FerruleValue.FromDouble(0.5) }
+            )
+        );
+        foreach (var function in new[] { "add", "subtract", "multiply", "divide" })
+        {
+            foreach (
+                var other in new[]
+                {
+                    FerruleValue.FromDouble(1.0),
+                    FerruleValue.FromString("1"),
+                    FerruleValue.FromBoolean(true),
+                    FerruleValue.Null,
+                    FerruleValue.JsonNull,
+                    FerruleValue.XmlNil,
+                }
+            )
+            {
+                Error(FerruleRuntimeError.FunctionType, () =>
+                    FerruleFunctions.Call(function, new[] { Dec("1"), other })
+                );
+                Error(FerruleRuntimeError.FunctionType, () =>
+                    FerruleFunctions.Call(function, new[] { other, Dec("1") })
+                );
+            }
+        }
+
+        // Native Decimal comparisons.
+        var high = Dec("9007199254740993");
+        var low = Dec("9007199254740992");
+        Equal(FerruleValue.FromBoolean(true), FerruleFunctions.Call("equal", new[] { high, high }));
+        Equal(FerruleValue.FromBoolean(false), FerruleFunctions.Call("equal", new[] { high, low }));
+        Equal(FerruleValue.FromBoolean(true), FerruleFunctions.Call("not_equal", new[] { high, low }));
+        Equal(FerruleValue.FromBoolean(true), FerruleFunctions.Call("greater_than", new[] { high, low }));
+        Equal(FerruleValue.FromBoolean(true), FerruleFunctions.Call("less_than", new[] { low, high }));
+        Equal(FerruleValue.FromBoolean(true), FerruleFunctions.Call("less_or_equal", new[] { low, high }));
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call("greater_or_equal", new[] { high, high })
+        );
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call("equal", new[] { high, FerruleValue.FromInt64(9_007_199_254_740_993L) })
+        );
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call(
+                "greater_than",
+                new[] { high, FerruleValue.FromInt64(9_007_199_254_740_992L) }
+            )
+        );
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call(
+                "less_than",
+                new[] { FerruleValue.FromInt64(9_007_199_254_740_992L), high }
+            )
+        );
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call(
+                "equal",
+                new[] { FerruleValue.FromInt64(long.MinValue), Dec("-9223372036854775808") }
+            )
+        );
+        Equal(
+            FerruleValue.FromBoolean(true),
+            FerruleFunctions.Call(
+                "equal",
+                new[] { Dec("9223372036854775807"), FerruleValue.FromInt64(long.MaxValue) }
+            )
+        );
+        foreach (
+            var function in new[]
+            {
+                "equal",
+                "not_equal",
+                "less_than",
+                "greater_than",
+                "less_or_equal",
+                "greater_or_equal",
+            }
+        )
+        {
+            foreach (
+                var absent in new[]
+                {
+                    FerruleValue.Null,
+                    FerruleValue.JsonNull,
+                    FerruleValue.XmlNil,
+                }
+            )
+            {
+                Equal(
+                    FerruleValue.FromBoolean(false),
+                    FerruleFunctions.Call(function, new[] { high, absent })
+                );
+                Equal(
+                    FerruleValue.FromBoolean(false),
+                    FerruleFunctions.Call(function, new[] { absent, high })
+                );
+            }
+            foreach (
+                var other in new[]
+                {
+                    FerruleValue.FromDouble(1.0),
+                    FerruleValue.FromString("9007199254740993"),
+                    FerruleValue.FromBoolean(true),
+                }
+            )
+            {
+                Error(FerruleRuntimeError.FunctionType, () =>
+                    FerruleFunctions.Call(function, new[] { high, other })
+                );
+                Error(FerruleRuntimeError.FunctionType, () =>
+                    FerruleFunctions.Call(function, new[] { other, high })
+                );
+            }
+        }
+
+        // Native Decimal format_number.
+        Equal(
+            FerruleValue.FromString("9,007,199,254,740,993.13"),
+            FerruleFunctions.Call(
+                "format_number",
+                new[] { Dec("9007199254740993.125"), FerruleValue.FromString("#,##0.00") }
+            )
+        );
+        Equal(
+            FerruleValue.FromString("9007199254740993.125"),
+            FerruleFunctions.Call(
+                "format_number",
+                new[] { Dec("9007199254740993.125"), FerruleValue.FromString("0.000") }
+            )
+        );
+        Equal(
+            FerruleValue.FromString("(1,234.57)"),
+            FerruleFunctions.Call(
+                "format_number",
+                new[] { Dec("-1234.567"), FerruleValue.FromString("#,##0.00;(#,##0.00)") }
+            )
+        );
+        Equal(
+            FerruleValue.FromString("12.5%"),
+            FerruleFunctions.Call(
+                "format_number",
+                new[] { Dec("0.125"), FerruleValue.FromString("0.0%") }
+            )
+        );
+        Equal(
+            FerruleValue.FromString("0.00"),
+            FerruleFunctions.Call(
+                "format_number",
+                new[] { Dec("0"), FerruleValue.FromString("0.00") }
+            )
+        );
+        Equal(
+            FerruleValue.FromString("79,228,162,514,264,337,593,543,950,335"),
+            FerruleFunctions.Call("format_number", new[] { max, FerruleValue.FromString("#,##0") })
+        );
     }
 }

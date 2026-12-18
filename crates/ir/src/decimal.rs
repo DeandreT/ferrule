@@ -19,6 +19,7 @@ pub enum DecimalError {
     Overflow,
     PrecisionLoss,
     InvalidNumberLexical,
+    DivideByZero,
 }
 
 impl fmt::Display for DecimalError {
@@ -32,6 +33,7 @@ impl fmt::Display for DecimalError {
             Self::InvalidNumberLexical => {
                 "expected an ASCII decimal number with an optional exponent"
             }
+            Self::DivideByZero => "division by zero",
         })
     }
 }
@@ -83,6 +85,14 @@ impl Decimal96 {
         Ok(result)
     }
 
+    pub const fn from_i64(value: i64) -> Self {
+        Self {
+            negative: value < 0,
+            coefficient: value.unsigned_abs() as u128,
+            scale: 0,
+        }
+    }
+
     pub const fn coefficient(self) -> u128 {
         self.coefficient
     }
@@ -91,6 +101,9 @@ impl Decimal96 {
     }
     pub const fn is_negative(self) -> bool {
         self.negative
+    }
+    pub const fn is_zero(self) -> bool {
+        self.coefficient == 0
     }
 
     /// Parse `[+-]?(digits[.digits?]?|.digits)` exactly, without trimming.
@@ -182,6 +195,69 @@ impl Decimal96 {
         self.add_rounded(other.negated())
     }
 
+    /// Multiply exact represented operands, rounding once to the most precise
+    /// representable scale with nearest/ties-to-even rounding.
+    pub fn multiply_rounded(self, other: Self) -> Result<Self, DecimalError> {
+        if self.is_zero() || other.is_zero() {
+            return Ok(Self::ZERO);
+        }
+        let product = Wide::multiply_coefficients(self.coefficient, other.coefficient);
+        Self::round_wide(
+            product,
+            self.negative ^ other.negative,
+            self.scale + other.scale,
+        )
+    }
+
+    /// Divide exact represented operands, rounding once to the most precise
+    /// representable scale with nearest/ties-to-even rounding.
+    pub fn divide_rounded(self, other: Self) -> Result<Self, DecimalError> {
+        if other.is_zero() {
+            return Err(DecimalError::DivideByZero);
+        }
+        if self.is_zero() {
+            return Ok(Self::ZERO);
+        }
+        let negative = self.negative ^ other.negative;
+        let divisor = other.coefficient;
+        let mut quotient = self.coefficient / divisor;
+        let mut remainder = self.coefficient % divisor;
+        let mut scale = i32::from(self.scale) - i32::from(other.scale);
+
+        while scale < 0 || (scale < i32::from(MAX_DECIMAL_SCALE) && remainder != 0) {
+            let scaled = remainder * 10;
+            let digit = scaled / divisor;
+            let next_quotient = quotient * 10 + digit;
+            if next_quotient > MAX_DECIMAL_COEFFICIENT {
+                if scale < 0 {
+                    return Err(DecimalError::Overflow);
+                }
+                break;
+            }
+            quotient = next_quotient;
+            remainder = scaled % divisor;
+            scale += 1;
+        }
+
+        let twice_remainder = remainder * 2;
+        let round_up = twice_remainder > divisor
+            || (twice_remainder == divisor && !quotient.is_multiple_of(2));
+        if round_up {
+            if quotient == MAX_DECIMAL_COEFFICIENT {
+                if scale == 0 {
+                    return Err(DecimalError::Overflow);
+                }
+                // MAX_DECIMAL_COEFFICIENT ends in 5 and remainder > 0, so dropping
+                // one fractional digit leaves a fractional part strictly above 0.5.
+                quotient = quotient / 10 + 1;
+                scale -= 1;
+            } else {
+                quotient += 1;
+            }
+        }
+        Self::from_parts(negative, quotient, scale as u8)
+    }
+
     fn aligned(self, scale: u8) -> Wide {
         let mut value = Wide::from_coefficient(self.coefficient);
         for _ in self.scale..scale {
@@ -191,7 +267,9 @@ impl Decimal96 {
     }
 
     fn round_wide(mut value: Wide, negative: bool, mut scale: u8) -> Result<Self, DecimalError> {
-        if let Some(coefficient) = value.coefficient() {
+        if scale <= MAX_DECIMAL_SCALE
+            && let Some(coefficient) = value.coefficient()
+        {
             return Self::from_parts(negative, coefficient, scale);
         }
         let mut sticky = false;
@@ -199,14 +277,16 @@ impl Decimal96 {
             let (quotient, digit) = value.divide_ten();
             value = quotient;
             scale -= 1;
-            let round_up = digit > 5 || (digit == 5 && (sticky || value.is_odd()));
-            let rounded = if round_up {
-                value.add(Wide::from_coefficient(1))
-            } else {
-                value
-            };
-            if let Some(coefficient) = rounded.coefficient() {
-                return Self::from_parts(negative, coefficient, scale);
+            if scale <= MAX_DECIMAL_SCALE {
+                let round_up = digit > 5 || (digit == 5 && (sticky || value.is_odd()));
+                let rounded = if round_up {
+                    value.add(Wide::from_coefficient(1))
+                } else {
+                    value
+                };
+                if let Some(coefficient) = rounded.coefficient() {
+                    return Self::from_parts(negative, coefficient, scale);
+                }
             }
             sticky |= digit != 0;
         }
@@ -258,13 +338,27 @@ impl PartialOrd for Decimal96 {
 }
 
 // A 96-bit coefficient aligned by at most 28 powers of ten, plus a second such
-// value, fits in 192 bits. All constructors are private and preserve this bound.
+// value — or the exact product of two 96-bit coefficients — fits in 192 bits.
+// All constructors are private and preserve this bound.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Wide([u64; 3]);
 
 impl Wide {
     fn from_coefficient(value: u128) -> Self {
         Self([value as u64, (value >> 64) as u64, 0])
+    }
+    fn multiply_coefficients(left: u128, right: u128) -> Self {
+        let left_lo = left as u64;
+        let left_hi = (left >> 64) as u64;
+        let right_lo = right as u64;
+        let right_hi = (right >> 64) as u64;
+        let low = u128::from(left_lo) * u128::from(right_lo);
+        let mid = (low >> 64)
+            + u128::from(left_lo) * u128::from(right_hi)
+            + u128::from(left_hi) * u128::from(right_lo);
+        let high = (mid >> 64) + u128::from(left_hi) * u128::from(right_hi);
+        debug_assert!(high <= u128::from(u64::MAX));
+        Self([low as u64, mid as u64, high as u64])
     }
     fn coefficient(self) -> Option<u128> {
         (self.0[2] == 0 && self.0[1] <= u64::from(u32::MAX))
@@ -327,5 +421,162 @@ impl Ord for Wide {
 impl PartialOrd for Wide {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Decimal96 {
+        Decimal96::parse_exact(text).unwrap()
+    }
+
+    #[test]
+    fn from_i64_preserves_exact_signed_64_bit_bounds() {
+        let zero = Decimal96::from_i64(0);
+        assert_eq!(zero, Decimal96::ZERO);
+        assert!(zero.is_zero());
+        assert!(!zero.is_negative());
+
+        let min = Decimal96::from_i64(i64::MIN);
+        assert_eq!(min.to_string(), "-9223372036854775808");
+        assert!(min.is_negative());
+        assert_eq!(min.scale(), 0);
+        assert_eq!(min.coefficient(), 1_u128 << 63);
+
+        let max = Decimal96::from_i64(i64::MAX);
+        assert_eq!(max.to_string(), "9223372036854775807");
+        assert!(!max.is_negative());
+        assert_eq!(max.scale(), 0);
+
+        assert_eq!(Decimal96::from_i64(-42), parse("-42"));
+    }
+
+    #[test]
+    fn multiply_rounded_handles_exact_products_scale_rounding_and_overflow() {
+        for (left, right, expected) in [
+            ("0.09", "15", "1.35"),
+            ("0.1", "0.2", "0.02"),
+            ("-2.5", "4", "-10"),
+            ("-2.5", "-4", "10"),
+            ("0", "79228162514264337593543950335", "0"),
+            (
+                "7922816251426433759354395033.5",
+                "10",
+                "79228162514264337593543950335",
+            ),
+            ("0.0000000000000000000000000001", "0.5", "0"),
+            (
+                "0.0000000000000000000000000003",
+                "0.5",
+                "0.0000000000000000000000000002",
+            ),
+            (
+                "0.0000000000000000000000000001",
+                "0.51",
+                "0.0000000000000000000000000001",
+            ),
+            ("0.00000000000000000001", "0.00000000000000000001", "0"),
+            (
+                "7922816251426433759354395033.5",
+                "0.0000000000000000000000000001",
+                "0.7922816251426433759354395034",
+            ),
+            (
+                "7922816251426433759354395032.5",
+                "0.0000000000000000000000000001",
+                "0.7922816251426433759354395032",
+            ),
+        ] {
+            let a = parse(left);
+            let b = parse(right);
+            let result = parse(expected);
+            assert_eq!(a.multiply_rounded(b), Ok(result), "{left} * {right}");
+            assert_eq!(b.multiply_rounded(a), Ok(result), "{right} * {left}");
+        }
+
+        let maximum = Decimal96::from_parts(false, MAX_DECIMAL_COEFFICIENT, 0).unwrap();
+        for factor in [
+            parse("2"),
+            parse("-2"),
+            parse("1.0000000000000000000000000001"),
+        ] {
+            assert_eq!(
+                maximum.multiply_rounded(factor),
+                Err(DecimalError::Overflow),
+                "MAX * {factor}"
+            );
+        }
+    }
+
+    #[test]
+    fn divide_rounded_handles_exact_repeating_ties_zero_and_overflow() {
+        for (left, right, expected) in [
+            ("1.2", "0.4", "3"),
+            ("0.3", "0.1", "3"),
+            ("-1.5", "0.5", "-3"),
+            ("-1.5", "-0.5", "3"),
+            ("0", "5", "0"),
+            ("0", "-5", "0"),
+            (
+                "1",
+                "0.0000000000000000000000000001",
+                "10000000000000000000000000000",
+            ),
+            (
+                "15845632502852867518708790067",
+                "0.2",
+                "79228162514264337593543950335",
+            ),
+            ("1", "3", "0.3333333333333333333333333333"),
+            ("2", "3", "0.6666666666666666666666666667"),
+            ("-1", "3", "-0.3333333333333333333333333333"),
+            ("0.0000000000000000000000000001", "2", "0"),
+            (
+                "0.0000000000000000000000000003",
+                "2",
+                "0.0000000000000000000000000002",
+            ),
+            (
+                "79228162514264337593543950335",
+                "2",
+                "39614081257132168796771975168",
+            ),
+            (
+                "79228162514264337593543950333",
+                "2",
+                "39614081257132168796771975166",
+            ),
+            (
+                "55.459713759985036315480765235",
+                "7",
+                "7.922816251426433759354395034",
+            ),
+        ] {
+            let result = parse(left).divide_rounded(parse(right));
+            assert_eq!(result, Ok(parse(expected)), "{left} / {right}");
+        }
+
+        assert_eq!(
+            parse("1").divide_rounded(Decimal96::ZERO),
+            Err(DecimalError::DivideByZero)
+        );
+        assert_eq!(
+            Decimal96::ZERO.divide_rounded(Decimal96::ZERO),
+            Err(DecimalError::DivideByZero)
+        );
+
+        for (left, right) in [
+            ("79228162514264337593543950335", "0.1"),
+            ("8", "0.0000000000000000000000000001"),
+            ("55459713759985036315480765235", "0.7"),
+        ] {
+            assert_eq!(
+                parse(left).divide_rounded(parse(right)),
+                Err(DecimalError::Overflow),
+                "{left} / {right}"
+            );
+        }
     }
 }

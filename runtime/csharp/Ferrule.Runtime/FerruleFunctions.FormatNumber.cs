@@ -253,31 +253,62 @@ public static partial class FerruleFunctions
         return output.ToString();
     }
 
-    private readonly record struct FormatDecimal(bool IsInteger, long Integer, double Double)
+    private readonly record struct FormatDecimal(
+        FerruleValueKind Kind,
+        long Integer,
+        double Double,
+        FerruleDecimal96 Decimal
+    )
     {
         internal bool IsNegative =>
-            IsInteger ? Integer < 0 : BitConverter.DoubleToInt64Bits(Double) < 0;
+            Kind switch
+            {
+                FerruleValueKind.Int64 => Integer < 0,
+                FerruleValueKind.Double => BitConverter.DoubleToInt64Bits(Double) < 0,
+                FerruleValueKind.Decimal => Decimal.IsNegative,
+                _ => false,
+            };
 
         internal static FormatDecimal From(FerruleValue value) =>
             value.Kind switch
             {
-                FerruleValueKind.Int64 => new(true, value.Int64Value, default),
-                FerruleValueKind.Double when double.IsFinite(value.DoubleValue) => new(
-                    false,
+                FerruleValueKind.Int64 => new(
+                    FerruleValueKind.Int64,
+                    value.Int64Value,
                     default,
-                    value.DoubleValue
+                    default
+                ),
+                FerruleValueKind.Double when double.IsFinite(value.DoubleValue) => new(
+                    FerruleValueKind.Double,
+                    default,
+                    value.DoubleValue,
+                    default
                 ),
                 FerruleValueKind.Double => throw InvalidArgument(
                     FormatNumberName,
                     "requires a finite number"
                 ),
+                FerruleValueKind.Decimal => new(
+                    FerruleValueKind.Decimal,
+                    default,
+                    default,
+                    value.DecimalValue
+                ),
                 _ => throw Type(FormatNumberName, value),
             };
 
         internal string Magnitude() =>
-            IsInteger
-                ? BigInteger.Abs(new BigInteger(Integer)).ToString(CultureInfo.InvariantCulture)
-                : DoubleText(Math.Abs(Double));
+            Kind switch
+            {
+                FerruleValueKind.Int64 => BigInteger
+                    .Abs(new BigInteger(Integer))
+                    .ToString(CultureInfo.InvariantCulture),
+                FerruleValueKind.Double => DoubleText(Math.Abs(Double)),
+                FerruleValueKind.Decimal => (
+                    Decimal.IsNegative ? Decimal.Negated() : Decimal
+                ).ToString(),
+                _ => string.Empty,
+            };
     }
 
     private sealed record NumberPicture(

@@ -217,6 +217,113 @@ fn decimal_multiplication_does_not_expose_binary_float_artifacts() {
 }
 
 #[test]
+fn decimal_addition_subtraction_and_terminating_division_avoid_binary_float_artifacts() {
+    let sum = call("add", &[Value::Float(0.1), Value::Float(0.2)]).unwrap();
+    assert_eq!(sum, Value::Float(0.3));
+    assert_eq!(scalar_text(&sum), "0.3");
+    assert_eq!(
+        call(
+            "add",
+            &[Value::Float(0.1), Value::Float(0.2), Value::Float(0.3)]
+        ),
+        Ok(Value::Float(0.6))
+    );
+    assert_eq!(
+        call(
+            "add",
+            &[Value::String("0.1".into()), Value::String("0.2".into())]
+        ),
+        Ok(Value::Float(0.3))
+    );
+
+    assert_eq!(
+        call(
+            "subtract",
+            &[Value::Float(100_000_000.0), Value::Float(0.01)]
+        ),
+        Ok(Value::Float(99_999_999.99))
+    );
+    assert_eq!(
+        call(
+            "subtract",
+            &[Value::Float(100_000_000.0), Value::Float(100_000_000.01)]
+        ),
+        Ok(Value::Float(-0.01))
+    );
+    assert_eq!(
+        call(
+            "subtract",
+            &[Value::Float(100_000_000.01), Value::Float(100_000_000.0)]
+        ),
+        Ok(Value::Float(0.01))
+    );
+    assert_eq!(
+        call(
+            "subtract",
+            &[Value::Float(1.0), Value::Float(0.3), Value::Float(0.2)]
+        ),
+        Ok(Value::Float(0.5))
+    );
+
+    assert_eq!(
+        call("divide", &[Value::Float(0.3), Value::Float(0.1)]),
+        Ok(Value::Float(3.0))
+    );
+    assert_eq!(
+        call("divide", &[Value::Float(1.2), Value::Float(0.4)]),
+        Ok(Value::Float(3.0))
+    );
+    assert_eq!(
+        call("divide", &[Value::Float(0.3), Value::Float(0.2)]),
+        Ok(Value::Float(1.5))
+    );
+    assert_eq!(
+        call("divide", &[Value::Float(1.0), Value::Float(3.0)]),
+        Ok(Value::Float(1.0_f64 / 3.0_f64))
+    );
+    assert_eq!(
+        call("divide", &[Value::Int(1), Value::Int(2)]),
+        Ok(Value::Float(0.5))
+    );
+
+    // Preserve signed zero, non-finite floats, and extreme exponent fallbacks.
+    for (function, left, right) in [
+        ("add", -0.0_f64, -0.0_f64),
+        ("subtract", -0.0_f64, 0.0_f64),
+        ("divide", 0.0_f64, -1.0_f64),
+        ("divide", -0.0_f64, 1.0_f64),
+    ] {
+        let Value::Float(value) =
+            call(function, &[Value::Float(left), Value::Float(right)]).unwrap()
+        else {
+            panic!("expected float for {function}");
+        };
+        assert!(
+            value == 0.0 && value.is_sign_negative(),
+            "{function}({left}, {right}) should preserve -0.0"
+        );
+    }
+
+    assert_eq!(
+        call("add", &[Value::Float(1e300), Value::Float(1e-300)]),
+        Ok(Value::Float(1e300))
+    );
+    assert_eq!(
+        call("add", &[Value::Float(f64::INFINITY), Value::Float(1.0)]),
+        Ok(Value::Float(f64::INFINITY))
+    );
+    let Value::Float(nan) = call("add", &[Value::Float(f64::NAN), Value::Float(1.0)]).unwrap()
+    else {
+        panic!("expected float NaN");
+    };
+    assert!(nan.is_nan());
+    assert_eq!(
+        call("divide", &[Value::Float(1.0), Value::Float(f64::INFINITY)]),
+        Ok(Value::Float(0.0))
+    );
+}
+
+#[test]
 fn upper_rejects_non_string_argument() {
     assert_eq!(
         call("upper", &[Value::Int(1)]),
