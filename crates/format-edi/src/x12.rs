@@ -24,12 +24,16 @@ use crate::segments::{
 };
 use crate::{EdiFormatError, read_bounded_input};
 
+#[path = "x12/encoding.rs"]
+mod encoding;
+
 #[path = "x12/tokenizer.rs"]
 mod tokenizer;
 
 #[path = "x12/segment_descriptions.rs"]
 mod segment_descriptions;
 
+pub use encoding::X12OutputEncoding;
 pub use segment_descriptions::segment_description;
 
 #[cfg(test)]
@@ -90,6 +94,7 @@ pub struct OutputOptions<'a> {
     autocomplete: Option<Autocomplete<'a>>,
     line_ending: X12SegmentLineEnding,
     maximum_bytes: Option<usize>,
+    pub output_encoding: X12OutputEncoding,
 }
 
 impl<'a> OutputOptions<'a> {
@@ -109,9 +114,18 @@ impl<'a> OutputOptions<'a> {
         self.line_ending = value;
         self
     }
-    /// Optional exact UTF-8 ceiling, checked before each segment is appended.
+    /// Optional byte ceiling. `to_string*` entrypoints check UTF-8 bytes before
+    /// each segment is appended; `to_bytes*` entrypoints enforce the ceiling on
+    /// the encoded output bytes under `output_encoding`.
     pub fn with_maximum_bytes(mut self, value: usize) -> Self {
         self.maximum_bytes = Some(value);
+        self
+    }
+    /// Selects the wire character encoding used by `to_bytes_with_output_options`
+    /// and `to_document_bytes_with_output_options`. `to_string*` entrypoints
+    /// always return UTF-8 strings.
+    pub fn with_output_encoding(mut self, encoding: X12OutputEncoding) -> Self {
+        self.output_encoding = encoding;
         self
     }
 }
@@ -130,6 +144,22 @@ pub fn to_document_string_with_output_options(
     options: OutputOptions<'_>,
 ) -> Result<String, EdiFormatError> {
     to_string_with_selected_options(schema, instance, options, true)
+}
+
+pub fn to_bytes_with_output_options(
+    schema: &SchemaNode,
+    instance: &Instance,
+    options: OutputOptions<'_>,
+) -> Result<Vec<u8>, EdiFormatError> {
+    to_bytes_with_selected_options(schema, instance, options, false)
+}
+
+pub fn to_document_bytes_with_output_options(
+    schema: &SchemaNode,
+    instance: &Instance,
+    options: OutputOptions<'_>,
+) -> Result<Vec<u8>, EdiFormatError> {
+    to_bytes_with_selected_options(schema, instance, options, true)
 }
 
 /// A node's physical X12 role, determined by its parent, never its label alone.
@@ -607,6 +637,38 @@ fn to_string_with_syntax_inner(
     )
 }
 
+fn to_bytes_with_selected_options(
+    schema: &SchemaNode,
+    instance: &Instance,
+    options: OutputOptions<'_>,
+    document_root: bool,
+) -> Result<Vec<u8>, EdiFormatError> {
+    let encoding = options.output_encoding;
+    let maximum_bytes = options.maximum_bytes;
+    if encoding == X12OutputEncoding::Utf8 {
+        return to_string_with_selected_options(schema, instance, options, document_root)
+            .map(String::into_bytes);
+    }
+    let string_options = OutputOptions {
+        // Every scalar emits at least one encoded byte and at most four UTF-8
+        // bytes, so `4 * limit` bounds intermediate allocation without
+        // rejecting payloads whose encoded form fits within `limit`.
+        maximum_bytes: maximum_bytes.and_then(|limit| limit.checked_mul(4)),
+        ..options
+    };
+    let text = to_string_with_selected_options(schema, instance, string_options, document_root)
+        .map_err(|error| match (error, maximum_bytes) {
+            (EdiFormatError::X12OutputLimit { bytes, .. }, Some(maximum)) => {
+                EdiFormatError::X12OutputLimit {
+                    bytes: bytes.div_ceil(4),
+                    maximum,
+                }
+            }
+            (error, _) => error,
+        })?;
+    encoding::encode_x12_bytes(&text, encoding, maximum_bytes)
+}
+
 fn to_string_with_selected_options(
     schema: &SchemaNode,
     instance: &Instance,
@@ -619,6 +681,7 @@ fn to_string_with_selected_options(
         autocomplete,
         line_ending,
         maximum_bytes,
+        output_encoding: _,
     } = selected;
     crate::refuse_json_tuple(schema)?;
     validate_instance_shape(schema, instance)?;

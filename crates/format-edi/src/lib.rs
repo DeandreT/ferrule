@@ -141,6 +141,15 @@ pub enum EdiFormatError {
     #[error("X12 output is {bytes} bytes; maximum is {maximum}")]
     X12OutputLimit { bytes: usize, maximum: usize },
     #[error(
+        "X12 {encoding} output cannot encode character `{}` ({})",
+        .character.escape_debug(),
+        .character.escape_unicode()
+    )]
+    UnencodableCharacter {
+        encoding: &'static str,
+        character: char,
+    },
+    #[error(
         "configured X12 {kind} separator `{}` does not match interchange separator `{}`",
         .expected.escape_debug(),
         .found.escape_debug()
