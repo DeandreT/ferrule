@@ -121,6 +121,42 @@ Activation needs all of the following, supplied and approved separately:
    crash recovery and finite retirement. Verify active-cache and reserve behavior
    before explicitly enabling any automatic policy.
 
+### First checkpoint: preserve one job without retiring it
+
+Keep the three decisions separate:
+
+- **Producer closure:** #359 established per-job scratch identity. The pre-job
+  compactor's dedicated-account process check still applies to local compaction;
+  neither it nor the workflow observation supplies #360's per-job confinement
+  or exclusion lease. Before testing a lease, name the supervisor and show how
+  it tracks descendants from admission through failure/cancellation, confines
+  temporary output to the admitted root, and blocks reopening by later jobs or
+  maintenance (including the local compactor) while the lease is held.
+- **Retention export:** A local compaction archive keeps the same host durability.
+  The optional Actions upload contains only a metadata receipt and may expire
+  or be deleted; the workflow observation records its outcome, not an export by
+  exact artifact ID. Before testing export, name the approved destination and
+  retention deadline and show how the complete archive and manifest will each
+  be read back by immutable object version and checked for enforced retention.
+- **Retirement:** The inactive #1041 controller implements finite manifest
+  retirement, but a preservation result grants no authority to use it.
+  Retirement and any automatic policy require their own qualification and
+  approval; neither belongs in the first live canary.
+
+The next decision is whether an administrator can provide **both** boundaries
+for one separately approved, isolated job with tiny self-authored evidence and
+lifecycle retirement still disabled. If either boundary is
+unavailable, stop at the offline controls. For a future preserve-only canary,
+capture the supervisor's independent identity and lease result, plus both object
+IDs/versions, digests, sizes and enforced deadlines. Compare the complete
+original tree and unrelated cache before and after; do not request `retire`.
+Keep the 16/8 GiB reserves and 4 GiB staging headroom: #355's recorded capacity
+recovery is not evidence of current canary capacity. A refused lease must not
+reach the provider; a failed transfer or retention query must leave the original
+tree in place.
+A saved `PRESERVED` record describes the last successful check and may remain
+after a refused retry; it is not a fresh verification result.
+
 Run the offline tests with an on-disk private temporary directory, for example:
 
 ```sh

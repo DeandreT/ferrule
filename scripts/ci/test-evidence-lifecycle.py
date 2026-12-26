@@ -113,6 +113,13 @@ class LifecycleTests(unittest.TestCase):
     def record(self):
         return json.loads((self.state / (self.job_id + ".json")).read_bytes())
 
+    def original_inventory(self):
+        root = os.open(self.root, life.jobs.DIRECTORY_FLAGS)
+        try:
+            return life.compact.inventory(root)
+        finally:
+            os.close(root)
+
     def unchanged_on_refusal(self, error=(ValueError, OSError)):
         before = self.body.read_bytes()
         with self.assertRaises(error):
@@ -134,6 +141,54 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(Path(second["TMPDIR"]).exists())
         self.assertEqual(self.run_job(retire=True), "RETIRED")
         self.assertEqual(self.provider.reads, 4)
+
+    def test_preserve_only_retry_requires_a_fresh_lease_before_provider_work(self):
+        before = self.original_inventory()
+        with mock.patch.object(self.controller, "_retire", side_effect=AssertionError("retired")):
+            self.assertEqual(self.controller.run(self.job_id), "PRESERVED")
+            last_success = self.record()
+            for field in ("closed", "compliant"):
+                with self.subTest(field=field), \
+                        mock.patch.object(self.authority, field, False), \
+                        mock.patch.object(self.provider, "put") as put, \
+                        mock.patch.object(self.provider, "read") as read, \
+                        mock.patch.object(self.provider, "retention") as retention:
+                    with self.assertRaisesRegex(ValueError, "Unproven containment"):
+                        self.controller.run(self.job_id)
+                    for call in (put, read, retention):
+                        call.assert_not_called()
+                    self.assertEqual(self.record(), last_success)
+                    self.assertEqual(self.original_inventory(), before)
+                    self.assertFalse(self.authority.held)
+
+    def test_preserve_only_retry_checks_retention_for_both_exact_versions(self):
+        before = self.original_inventory()
+        original_retention = self.provider.retention
+
+        def wrong_manifest_version(ref):
+            if ref.key.endswith(".manifest.json"):
+                wrong = life.ObjectRef(ref.provider, ref.destination, ref.key,
+                                       "other", ref.sha256, ref.size)
+                return original_retention(wrong)
+            return original_retention(ref)
+
+        with mock.patch.object(self.controller, "_retire", side_effect=AssertionError("retired")):
+            self.assertEqual(self.controller.run(self.job_id), "PRESERVED")
+            last_success = self.record()
+            archive, manifest = [life.ObjectRef(**obj) for obj in last_success["objects"]]
+            self.assertTrue(archive.key.endswith(".tar.gz"))
+            self.assertTrue(manifest.key.endswith(".manifest.json"))
+            with mock.patch.object(self.provider, "read", wraps=self.provider.read) as read, \
+                    mock.patch.object(self.provider, "retention", side_effect=wrong_manifest_version) as retention:
+                with self.assertRaisesRegex(ValueError, "not enforced for the exact object version"):
+                    self.controller.run(self.job_id)
+                self.assertEqual([call.args[0] for call in read.call_args_list], [archive, manifest])
+                self.assertEqual(retention.call_args_list, [mock.call(archive), mock.call(manifest)])
+            self.assertEqual(self.record(), last_success)
+            self.assertEqual(self.original_inventory(), before)
+            self.assertFalse(self.authority.held)
+            self.assertEqual(self.controller.run(self.job_id), "PRESERVED")
+            self.assertEqual(self.original_inventory(), before)
 
     def test_unconfigured_authority_never_creates_closed_record(self):
         self.controller.containment = life.Containment()
