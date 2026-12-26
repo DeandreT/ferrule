@@ -67,6 +67,49 @@ fn options() -> CsvWriteOptions {
 }
 
 #[test]
+fn raw_projection_distinguishes_empty_roster_empty_member_and_missing_rows() {
+    let raw = CsvWriteOptions {
+        delimiter: Some('|'),
+        has_headers: false,
+        quote_disabled: true,
+        raw_delimited_crlf: true,
+        ..Default::default()
+    };
+    let encode = |value: &Instance, settings: &CsvWriteOptions| {
+        to_mapped_document_bytes(&schema(), value, "DetailLines", settings)
+    };
+    let empty = Instance::DocumentSet(vec![]);
+    assert!(encode(&empty, &raw).unwrap().is_empty());
+    for mutation in 0..4 {
+        let mut invalid = raw;
+        match mutation {
+            0 => invalid.has_headers = true,
+            1 => invalid.utf8_bom = true,
+            2 => invalid.quote = Some('"'),
+            _ => invalid.quote_disabled = false,
+        }
+        assert!(matches!(
+            encode(&empty, &invalid),
+            Err(CsvDocumentsError::MappedConfiguration { .. })
+        ));
+    }
+    let roster = Instance::DocumentSet(vec![
+        DocumentMember::new(BP, wrap(vec![])).unwrap(),
+        DocumentMember::new(AP, wrap(vec![row("A", "x", 7, "t|\r\nu|")])).unwrap(),
+    ]);
+    let out = encode(&roster, &raw).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].path, BP);
+    assert!(out[0].bytes.is_empty());
+    assert_eq!(out[1].path, AP);
+    assert_eq!(out[1].bytes, b"A|x|7|t|\r\nu|\r\n");
+    assert!(matches!(
+        encode(&documents(Instance::Group(vec![].into())), &raw),
+        Err(CsvDocumentsError::DocumentShape { document: 1, .. })
+    ));
+}
+
+#[test]
 fn literal_documents_and_logical_paths_are_complete_ordered_and_opaque() {
     let bytes = to_mapped_document_bytes(&schema(), &value(), "DetailLines", &options()).unwrap();
     assert_eq!(

@@ -57,6 +57,8 @@ pub enum GenerateProfile {
     /// Direct primary CSV acquisition with computed-path strict CSV documents.
     /// The selected repeating target row field is exact, not normalized.
     PrimaryMappedCsvDocument { rows_field: String },
+    /// Explicit unescaped CRLF output for headerless, BOM-free mapped documents.
+    PrimaryMappedRawDelimitedDocument { rows_field: String },
 }
 
 impl GenerateProfile {
@@ -78,6 +80,7 @@ impl GenerateProfile {
             Self::PrimaryDocument
                 | Self::PrimaryRawDelimitedDocument
                 | Self::PrimaryMappedCsvDocument { .. }
+                | Self::PrimaryMappedRawDelimitedDocument { .. }
         )
     }
 }
@@ -191,7 +194,8 @@ fn admit_profile(
         GenerateProfile::PrimaryDocument | GenerateProfile::PrimaryRawDelimitedDocument => {
             bail!("generated primary CSV documents require a saved document project")
         }
-        GenerateProfile::PrimaryMappedCsvDocument { .. } => {
+        GenerateProfile::PrimaryMappedCsvDocument { .. }
+        | GenerateProfile::PrimaryMappedRawDelimitedDocument { .. } => {
             bail!("generated primary mapped CSV documents require a saved document project")
         }
         GenerateProfile::CsvJson => {
@@ -290,17 +294,23 @@ fn prepare_document(
         bail!("primary document adapters do not support explicit X12 segment line endings");
     }
     refuse_xlsx_grid_regions(document.project())?;
-    if let GenerateProfile::PrimaryMappedCsvDocument { rows_field } = profile {
+    if let GenerateProfile::PrimaryMappedCsvDocument { rows_field }
+    | GenerateProfile::PrimaryMappedRawDelimitedDocument { rows_field } = profile
+    {
         let lowered = codegen::lower_document_with(document, crate::format_validators()).map_err(
             |error| match error {
                 codegen::DocumentLowerError::Mapping(error) => lower_error(error),
                 filename => anyhow::Error::new(filename),
             },
         )?;
-        let policy = codegen::PrimaryMappedCsvDocumentPolicy::from_project(
+        let mut policy = codegen::PrimaryMappedCsvDocumentPolicy::from_project(
             document.project(),
             rows_field.as_str(),
         )?;
+        policy.output.target.raw_delimited_crlf = matches!(
+            profile,
+            GenerateProfile::PrimaryMappedRawDelimitedDocument { .. }
+        );
         return Ok(PreparedDesign {
             lowered: Lowered::Document(lowered),
             policy: ProfilePolicy::PrimaryMappedCsvDocument(policy),

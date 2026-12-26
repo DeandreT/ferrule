@@ -163,7 +163,9 @@ fn encode_projected(
                     .map(|_| ())
             })
             .and({
-                if options.raw_delimited_crlf {
+                if options.raw_delimited_crlf
+                    && (!options.quote_disabled || options.has_headers || options.utf8_bom)
+                {
                     Err(crate::CsvFormatError::UnsupportedSchema)
                 } else {
                     Ok(())

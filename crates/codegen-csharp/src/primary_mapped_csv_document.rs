@@ -1,4 +1,4 @@
-//! Explicit primary CSV acquisition followed by strict mapped-document output.
+//! Explicit primary CSV acquisition followed by policy-selected mapped-document output.
 
 use std::fmt;
 
@@ -54,7 +54,7 @@ impl From<MappedCsvDocumentEmitError> for PrimaryMappedCsvDocumentEmitError {
 }
 
 /// Acquire a directly named CSV document with a shared execution context, then
-/// map once and return the complete strict mapped CSV document list.
+/// map once and return the complete policy-selected mapped CSV document list.
 pub fn emit_with_primary_mapped_csv_documents(
     document: &DocumentProgram,
     policy: &PrimaryMappedCsvDocumentPolicy,

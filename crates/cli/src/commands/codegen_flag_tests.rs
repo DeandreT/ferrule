@@ -488,7 +488,23 @@ mod primary_mapped_csv_flag_tests {
     }
 
     #[test]
-    fn primary_mapped_csv_flag_conflicts_with_every_other_profile_and_raw_mode() {
+    fn primary_mapped_csv_flag_raw_output_is_explicit() {
+        for language in ["rust", "csharp"] {
+            let mut args = arguments(language, "Entries");
+            args.push("--raw-delimited-crlf".into());
+            assert!(matches!(
+                Cli::try_parse_from(args).unwrap().command,
+                Command::Generate {
+                    raw_delimited_crlf: true,
+                    primary_mapped_csv_documents: Some(rows),
+                    ..
+                } if rows == "Entries"
+            ));
+        }
+    }
+
+    #[test]
+    fn primary_mapped_csv_flag_conflicts_with_every_other_profile() {
         for option in [
             "--csv-output",
             "--csv-document-output",
@@ -500,7 +516,6 @@ mod primary_mapped_csv_flag_tests {
             "--csv-document-adapters",
             "--primary-documents",
             "--primary-csv-documents",
-            "--raw-delimited-crlf",
         ] {
             for first in [false, true] {
                 let mut args = arguments("csharp", "Entries");
@@ -509,14 +524,20 @@ mod primary_mapped_csv_flag_tests {
                 } else {
                     args.push(option.into());
                 }
-                let error = Cli::try_parse_from(args)
-                    .err()
-                    .expect("conflicting selectors");
-                assert_eq!(
-                    error.kind(),
-                    ErrorKind::ArgumentConflict,
-                    "{option}: {error}"
-                );
+                for raw in [false, true] {
+                    let mut combined = args.clone();
+                    if raw {
+                        combined.push("--raw-delimited-crlf".into());
+                    }
+                    let error = Cli::try_parse_from(combined)
+                        .err()
+                        .expect("conflicting selectors");
+                    assert_eq!(
+                        error.kind(),
+                        ErrorKind::ArgumentConflict,
+                        "{option}: {error}"
+                    );
+                }
             }
         }
     }

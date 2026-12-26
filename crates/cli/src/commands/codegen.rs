@@ -81,7 +81,11 @@ pub(crate) fn generate(args: GenerateArgs) -> anyhow::Result<ExitCode> {
         .identity
         .settings(matches!(args.language, CodegenLanguage::Rust))?;
     let profile = if let Some(rows_field) = args.primary_mapped_csv_documents {
-        cli::GenerateProfile::PrimaryMappedCsvDocument { rows_field }
+        if args.raw_delimited_crlf {
+            cli::GenerateProfile::PrimaryMappedRawDelimitedDocument { rows_field }
+        } else {
+            cli::GenerateProfile::PrimaryMappedCsvDocument { rows_field }
+        }
     } else if args.primary_documents {
         if args.raw_delimited_crlf {
             cli::GenerateProfile::PrimaryRawDelimitedDocument

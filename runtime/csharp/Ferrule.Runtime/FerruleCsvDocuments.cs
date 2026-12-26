@@ -117,11 +117,12 @@ public static class FerruleCsvDocuments
                 if (
                     fields.Any(field => string.IsNullOrEmpty(field.Name))
                     || fields.Sum(field => (long)Utf8.GetByteCount(field.Name)) > 1024 * 1024
-                    || options?.RawDelimitedCrLf == true
+                    || (options is { RawDelimitedCrLf: true }
+                        && (!options.QuoteDisabled || options.HasHeaders || options.Utf8Bom))
                 )
                     throw new FerruleCsvException(
                         FerruleCsvError.UnsupportedSchema,
-                        "Mapped CSV output requires canonical scalar fields and ordinary CSV settings."
+                        "Mapped CSV requires canonical fields; raw output requires disabled quotes, no headers and no BOM."
                     );
                 FerruleCsv.SerializeBytesBounded(
                     new FerruleRepeated(Array.Empty<FerruleInstance>()),

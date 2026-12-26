@@ -114,11 +114,46 @@ fn metadata_route_priority_is_output_filename_then_direct_then_input_then_output
     ));
     invalid.input = policy(&base).input;
     invalid.output.target.quote_disabled = true;
+    invalid.output.target.utf8_bom = true;
     invalid.output.target.raw_delimited_crlf = true;
     assert!(matches!(
         validate(&lowered(&base), &invalid),
         Err(Error::Output(_))
     ));
+}
+
+#[test]
+fn raw_output_is_explicit_and_primary_only_on_the_same_program() {
+    let document = fixture::document(false);
+    let program = lowered(&document);
+    let mut selected = policy(&document);
+    selected.output.target.utf8_bom = false;
+    assert!(selected.output.target.quote_disabled);
+    assert!(!selected.output.target.has_headers);
+    assert!(!selected.output.target.raw_delimited_crlf);
+    validate(&program, &selected).unwrap();
+    codegen::validate_csv_mapped_document_output(program.program(), &selected.output).unwrap();
+
+    selected.output.target.raw_delimited_crlf = true;
+    validate(&program, &selected).unwrap();
+    assert_eq!(
+        codegen::validate_csv_mapped_document_output(program.program(), &selected.output),
+        Err(codegen::CsvOutputError::ConflictingFormatOptions.into())
+    );
+    for mutation in 0..4 {
+        let mut invalid = selected.clone();
+        let target = &mut invalid.output.target;
+        match mutation {
+            0 => target.utf8_bom = true,
+            1 => target.has_headers = true,
+            2 => target.quote_disabled = false,
+            _ => target.quote = Some('"'),
+        }
+        assert!(matches!(
+            validate(&program, &invalid),
+            Err(Error::Output(_))
+        ));
+    }
 }
 
 #[test]

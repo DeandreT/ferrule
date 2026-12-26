@@ -133,6 +133,9 @@ fn check_error(case: &str, error: &Error<HostError>, records: &BTreeMap<String, 
                 RuntimeError::EmptyDynamicTargetPath { node: 76 }
             ))
         )),
+        "strict-output" => assert!(
+            matches!(error, Error::Output(CsvDocumentOutputError::Output(CsvDocumentsError::Document { document: 0, path, source: CsvBoundedError::Format(CsvFormatError::UnquotedFieldBoundary { row: 0, field }) })) if path == &records["east-path"] && field == "Comment")
+        ),
         "late-output" => assert!(
             matches!(error, Error::Output(CsvDocumentOutputError::Output(CsvDocumentsError::Document { document: 1, path, source: CsvBoundedError::Format(CsvFormatError::UnquotedFieldBoundary { row: 0, field }) })) if path == &records["west-path"] && field == "Comment")
         ),

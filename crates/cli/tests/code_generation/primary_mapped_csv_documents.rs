@@ -150,6 +150,7 @@ fn artifact_bytes(artifacts: &codegen::ArtifactSet) -> BTreeMap<&str, &[u8]> {
 fn cli_artifacts(
     document: &mapping::DocumentProject,
     rows_field: &str,
+    raw: bool,
     saved: &Path,
     output: &Path,
     target: &GenerateTarget,
@@ -160,10 +161,15 @@ fn cli_artifacts(
         mapping::document_project_file::encode_pretty(document)?,
     )?;
     let lowered = codegen::lower_document(document)?;
-    let policy = PrimaryMappedCsvDocumentPolicy::from_project(document.project(), rows_field)?;
+    let mut policy = PrimaryMappedCsvDocumentPolicy::from_project(document.project(), rows_field)?;
+    policy.output.target.raw_delimited_crlf = raw;
     let mut command = Command::new(env!("CARGO_BIN_EXE_ferrule"));
+    command.arg("generate");
+    if raw {
+        command.arg("--raw-delimited-crlf");
+    }
     command
-        .args(["generate", "--project"])
+        .arg("--project")
         .arg(saved)
         .arg("--out")
         .arg(output)
@@ -309,6 +315,7 @@ fn primary_mapped_csv_documents_cli_matches_configured_generators() -> TestResul
                         let artifacts = cli_artifacts(
                             &document,
                             rows,
+                            false,
                             &root.join("document.json"),
                             &root.join("library"),
                             &target,
@@ -356,6 +363,7 @@ fn primary_mapped_csv_documents_cli_matches_configured_generators() -> TestResul
         cli_artifacts(
             &document,
             fixture::ROWS,
+            false,
             &directory.0.join("explicit.document.json"),
             &directory.0.join(format!("explicit-{language}")),
             &target,
@@ -495,6 +503,98 @@ fn primary_mapped_csv_documents_native_contract() -> TestResult<()> {
 }
 
 #[test]
+fn primary_mapped_csv_documents_raw_refuses_before_publication() -> TestResult<()> {
+    let directory = TempDir::new("raw-mapped-refusals")?;
+    let saved = directory.0.join("input.json");
+    let parent = directory.0.join("unpublished");
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../codegen-runtime");
+    let runtime = runtime.to_str().ok_or("UTF-8 runtime path")?;
+    let base = fixture::document(false);
+    let mut project = base.project().clone();
+    project.target_options.csv_utf8_bom = false;
+    let write = |project: &mapping::Project| -> TestResult<()> {
+        let document =
+            mapping::DocumentProject::new(project.clone(), base.primary_source().clone());
+        std::fs::write(
+            &saved,
+            mapping::document_project_file::encode_pretty(&document)?,
+        )?;
+        Ok(())
+    };
+    let refuse = |language: &str, extra: &[&str], reason: &str| -> TestResult<()> {
+        let result = Command::new(env!("CARGO_BIN_EXE_ferrule"))
+            .args(["generate", "--project"])
+            .arg(&saved)
+            .args(["--language", language, "--out"])
+            .arg(parent.join("library"))
+            .args([
+                "--primary-mapped-csv-documents",
+                fixture::ROWS,
+                "--raw-delimited-crlf",
+            ])
+            .args(extra)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(reason),
+            "{language}: {stderr}"
+        );
+        assert!(!parent.exists(), "no parent or partial tree on refusal");
+        Ok(())
+    };
+    write(&project)?;
+    refuse("rust", &[], "--rust-runtime-path is required")?;
+    refuse(
+        "csharp",
+        &["--rust-runtime-path", runtime],
+        "applies only to --language rust",
+    )?;
+    refuse(
+        "csharp",
+        &["--rust-package-name", "other"],
+        "applies only to --language rust",
+    )?;
+    refuse(
+        "rust",
+        &[
+            "--rust-runtime-path",
+            runtime,
+            "--csharp-namespace",
+            "Other",
+        ],
+        "applies only to --language csharp",
+    )?;
+    refuse("csharp", &["--primary-documents"], "cannot be used with")?;
+    refuse("unknown", &[], "invalid value")?;
+    for mutation in 0..4 {
+        let mut invalid = project.clone();
+        let target = &mut invalid.target_options;
+        match mutation {
+            0 => target.csv_utf8_bom = true,
+            1 => target.has_header_row = Some(true),
+            2 => target.csv_quote_disabled = false,
+            _ => target.csv_quote = Some('"'),
+        }
+        let reason = match mutation {
+            2 => "requires disabled quoting",
+            3 => "quote cannot be set while quoting is disabled",
+            _ => "conflicting format options",
+        };
+        write(&invalid)?;
+        refuse("rust", &["--rust-runtime-path", runtime], reason)?;
+        refuse("csharp", &[], reason)?;
+    }
+    std::fs::write(&saved, mapping::project_file::encode_pretty(&project)?)?;
+    refuse(
+        "rust",
+        &["--rust-runtime-path", runtime],
+        "parsing document project",
+    )?;
+    refuse("csharp", &[], "parsing document project")?;
+    Ok(())
+}
+
+#[test]
 fn primary_mapped_csv_documents_admission_and_artifacts() -> TestResult<()> {
     for literal in [false, true] {
         let document = fixture::document(literal);
@@ -509,6 +609,42 @@ fn primary_mapped_csv_documents_admission_and_artifacts() -> TestResult<()> {
                     .into(),
             ),
         };
+        if !literal {
+            let mut raw = policy.clone();
+            raw.output.target.utf8_bom = false;
+            raw.output.target.raw_delimited_crlf = true;
+            codegen_rust::emit_with_primary_mapped_csv_documents(&lowered, &options, &raw)?;
+            codegen_csharp::emit_with_primary_mapped_csv_documents(&lowered, &raw)?;
+            let denied = codegen::CsvMappedDocumentOutputError::Output(
+                codegen::CsvOutputError::ConflictingFormatOptions,
+            );
+            assert!(matches!(
+                codegen_rust::emit_with_mapped_csv_document_output(lowered.program(), &options, &raw.output),
+                Err(codegen_rust::MappedCsvDocumentEmitError::Boundary(error)) if error == denied
+            ));
+            assert!(matches!(
+                codegen_csharp::emit_with_mapped_csv_document_output(lowered.program(), &raw.output),
+                Err(codegen_csharp::MappedCsvDocumentEmitError::Boundary(error)) if error == denied
+            ));
+            for mutation in 0..3 {
+                let mut invalid = policy.clone();
+                let target = &mut invalid.output.target;
+                target.raw_delimited_crlf = true;
+                target.utf8_bom = mutation == 0;
+                target.has_headers = mutation == 1;
+                target.quote_disabled = mutation != 2;
+                assert!(
+                    codegen_rust::emit_with_primary_mapped_csv_documents(
+                        &lowered, &options, &invalid,
+                    )
+                    .is_err()
+                );
+                assert!(
+                    codegen_csharp::emit_with_primary_mapped_csv_documents(&lowered, &invalid)
+                        .is_err()
+                );
+            }
+        }
         let free =
             codegen_rust::emit_with_primary_mapped_csv_documents(&lowered, &options, &policy)?;
         let configured = codegen_rust::Generator::new(&options)
@@ -687,16 +823,54 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
         .join("../codegen-runtime")
         .canonicalize()?;
     let csv = runtime.parent().ok_or("runtime parent")?.join("format-csv");
-    for literal in [false, true] {
-        let kind = if literal { "literal" } else { "parameter" };
+    for kind in ["parameter", "literal", "raw", "strict"] {
+        let raw = kind == "raw";
+        let twin = kind == "strict";
         let variant = root.join(kind);
         std::fs::create_dir_all(&variant)?;
         let fixture_path = variant.join("cases.tsv");
-        std::fs::write(
-            &fixture_path,
-            include_str!("primary_mapped_csv_documents/cases.tsv"),
-        )?;
-        let document = fixture::document(literal);
+        // The strict twin receives the identical model and input bytes without
+        // the raw generation option. Only the expected outcome changes.
+        let cases_text = if raw || twin {
+            let text = include_str!("primary_mapped_csv_documents/raw.tsv").replace("<empty>", "");
+            if twin {
+                text.lines()
+                    .map(|line| {
+                        if line.starts_with("common-cases\t") {
+                            "common-cases\tstrict-output,empty,null-cell,late-map,width"
+                        } else {
+                            line
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                text
+            }
+        } else {
+            include_str!("primary_mapped_csv_documents/cases.tsv").to_owned()
+        };
+        std::fs::write(&fixture_path, &cases_text)?;
+        let mut document = fixture::document(kind == "literal");
+        if raw || twin {
+            let mut project = document.project().clone();
+            project.target_options.csv_utf8_bom = false;
+            // Retain the outer group even when its entire child iteration is filtered.
+            let constant = |text: &str| mapping::Node::Const {
+                value: ir::Value::String(text.into()),
+            };
+            project.graph.nodes.insert(44, constant("end|"));
+            project.graph.nodes.insert(92, constant("keep"));
+            project.graph.nodes.insert(
+                93,
+                mapping::Node::Call {
+                    function: "equal".into(),
+                    args: vec![17, 92],
+                },
+            );
+            project.root.children[0].filter = Some(93);
+            document = mapping::DocumentProject::new(project, document.primary_source().clone());
+        }
         let library_name = format!("authored-primary-packets-{kind}");
         let host_name = format!("authored-primary-host-{kind}");
         let options = codegen_rust::Options {
@@ -710,6 +884,7 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
         let rust = cli_artifacts(
             &document,
             fixture::ROWS,
+            raw,
             &variant.join("document.json"),
             &variant.join("rust"),
             &GenerateTarget::Rust {
@@ -762,7 +937,7 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
                 "--target",
                 &native_host,
                 "--",
-                kind,
+                if twin { "raw" } else { kind },
             ])
             .current_dir(&host)
             .env("CARGO_TARGET_DIR", &target)
@@ -806,6 +981,7 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
         let csharp = cli_artifacts(
             &document,
             fixture::ROWS,
+            raw,
             &variant.join("document.json"),
             &variant.join("csharp"),
             &GenerateTarget::CSharp,
@@ -893,7 +1069,7 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
                 "-p:BuildInParallel=false",
                 "-p:UseSharedCompilation=false",
                 "--",
-                kind,
+                if twin { "raw" } else { kind },
             ])
             .current_dir(&variant)
             .env("FERRULE_PRIMARY_MAPPED_FIXTURE", &fixture_path)
@@ -930,26 +1106,33 @@ fn primary_mapped_csv_documents_compiled_release_hosts() -> TestResult<()> {
         );
         for language in ["rust", "csharp"] {
             let calls = std::fs::read_to_string(variant.join(format!("{language}-calls.txt")))?;
-            assert!(
-                calls
-                    .lines()
-                    .any(|line| line.starts_with("success|bytes|ok|2"))
-            );
-            assert!(
-                calls
-                    .lines()
-                    .any(|line| line.starts_with("success|text|ok|2"))
-            );
+            let (case, status) = if twin {
+                ("strict-output", "error")
+            } else {
+                ("success", "ok")
+            };
+            for api in ["bytes", "text"] {
+                let receipt = format!("{case}|{api}|{status}|2");
+                assert!(calls.lines().any(|line| line == receipt));
+            }
             assert!(
                 calls
                     .lines()
                     .any(|line| line.starts_with("late-map|bytes|error|2"))
             );
             assert!(calls.lines().all(|line| line.split('|').count() == 4));
-            let records = fixture::records();
-            let mut cases = records["common-cases"].split(',').collect::<Vec<_>>();
-            if !literal {
-                cases.extend(records["parameter-cases"].split(','));
+            let cases_for = |key: &str| {
+                cases_text
+                    .lines()
+                    .filter_map(|line| line.split_once('\t'))
+                    .find(|(name, _)| *name == key)
+                    .expect("authored case list")
+                    .1
+                    .split(',')
+            };
+            let mut cases = cases_for("common-cases").collect::<Vec<_>>();
+            if kind == "parameter" {
+                cases.extend(cases_for("parameter-cases"));
             }
             let expected = cases
                 .iter()

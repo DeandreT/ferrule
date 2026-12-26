@@ -66,6 +66,10 @@ static void CheckError(string test, Exception error, IReadOnlyDictionary<string,
         case "late-map":
             Require(error is FerruleRuntimeException { Error: FerruleRuntimeError.EmptyDynamicTargetPath, Node: 76 }, test);
             break;
+        case "strict-output":
+            Require(error is FerruleCsvDocumentsException { Error: FerruleCsvDocumentsError.Document, Document: 0,
+                InnerException: FerruleCsvException { Error: FerruleCsvError.UnquotedFieldBoundary, Row: 0, Field: "Comment" } } first && first.Path == records["east-path"], test);
+            break;
         case "late-output":
             Require(error is FerruleCsvDocumentsException { Error: FerruleCsvDocumentsError.Document, Document: 1,
                 InnerException: FerruleCsvException { Error: FerruleCsvError.UnquotedFieldBoundary, Row: 0, Field: "Comment" } } output && output.Path == records["west-path"], test);
@@ -75,6 +79,36 @@ static void CheckError(string test, Exception error, IReadOnlyDictionary<string,
 }
 
 var kind = args[0];
+if (kind == "raw")
+{
+    var zero = new FerruleDocumentSet(Array.Empty<FerruleDocument>());
+    var fields = new[] { new FerruleCsvField("Token", FerruleScalarType.String) };
+    var valid = new FerruleCsvWriteOptions
+    {
+        RawDelimitedCrLf = true, QuoteDisabled = true, HasHeaders = false, Utf8Bom = false,
+    };
+    Require(FerruleCsvDocuments.SerializeMappedBytes(zero, "Entries", fields, valid).Count == 0,
+        "valid raw policy with no documents");
+    foreach (var invalid in new[]
+    {
+        valid with { Utf8Bom = true },
+        valid with { HasHeaders = true },
+        valid with { QuoteDisabled = false },
+        valid with { Quote = '"' },
+    })
+    {
+        try
+        {
+            FerruleCsvDocuments.SerializeMappedBytes(zero, "Entries", fields, invalid);
+            throw new InvalidOperationException("expected invalid empty raw configuration");
+        }
+        catch (FerruleCsvDocumentsException error)
+        {
+            Require(error.Error == FerruleCsvDocumentsError.MappedConfiguration,
+                "raw policy must be checked before member iteration");
+        }
+    }
+}
 var records = Records();
 Require(ImplementationMapping.RuntimeIdentity == Environment.GetEnvironmentVariable("FERRULE_PRIMARY_MAPPED_RUNTIME_ID"), "compiled actual runtime identity");
 Require(ImplementationMapping.CompatibilityManifest.Contains("\"profile\": \"primary_mapped_csv_document\"", StringComparison.Ordinal), "new compiled profile");

@@ -1,7 +1,7 @@
 # Primary acquisition and mapped CSV documents
 
 `emit_with_primary_mapped_csv_documents` composes direct primary CSV acquisition
-with the strict mapped-document output profile. It accepts a lowered
+with mapped-document output (strict CSV by default). It accepts a lowered
 `DocumentProgram` and `PrimaryMappedCsvDocumentPolicy { input, output }`.
 Configured Rust and C# `Generator` methods use the same profile; an included
 compatibility manifest records `primary_mapped_csv_document`.
@@ -47,7 +47,9 @@ The selector is exact, nonempty field text. `Entries` is only an example; quote
 field names containing spaces and pass their whitespace unchanged. No trimming,
 normalization, conventional-name fallback or suffix inference is performed. All
 other companion selectors, `--primary-documents` (including its
-`--primary-csv-documents` alias) and `--raw-delimited-crlf` conflict with this flag.
+`--primary-csv-documents` alias) conflict with this flag. Add `--raw-delimited-crlf`
+only for deliberately unescaped text. The saved target must disable quoting,
+headers and the UTF-8 BOM. This mode uses the same API and manifest profile.
 The older primary-document profile keeps its flat CSV boundary.
 
 Existing Rust package and C# assembly/namespace/class flags and their backend
@@ -58,12 +60,24 @@ CSV inputs, bind runtime filename/business parameters or publish business
 documents. Generated consumers still supply the context, source host, decoding
 policy and input-document limit.
 
-Library callers can select
-`cli::GenerateProfile::PrimaryMappedCsvDocument { rows_field: String }` with
-`plan_generate` or `generate_project_with_settings`. Planning and generation use
-the same saved-document preparation and refusal order; planning writes nothing.
-`check_generate_project` and `plan_generate_project` accept ordinary projects,
-so they refuse this document-required variant.
+Library callers select `cli::GenerateProfile::PrimaryMappedCsvDocument { rows_field }`
+for strict CSV or `cli::GenerateProfile::PrimaryMappedRawDelimitedDocument { rows_field }`
+for raw output with `plan_generate` or `generate_project_with_settings`. Downstream
+exhaustive matches on `cli::GenerateProfile` must handle the new variant.
+Direct primary emitter callers explicitly set `policy.output.target.raw_delimited_crlf`
+after `PrimaryMappedCsvDocumentPolicy::from_project`; the factory never infers it.
+Standalone mapped output validation and both standalone emitters still refuse raw.
+
+The low-level Rust and C# mapped serializers have no acquisition context. Direct
+callers of those APIs can also pass the explicit raw option with quotes, headers
+and BOM disabled. They validate settings even for zero members. Use a matching
+updated Rust runtime and regenerate the C# library with its bundled runtime.
+The unchanged manifest profile describes the entrypoints, not raw capability;
+an older runtime may refuse the new settings.
+
+Planning and generation use the same saved-document preparation and refusal
+order; planning writes nothing. `check_generate_project` and `plan_generate_project`
+accept ordinary projects, so they refuse both document-required variants.
 
 **Rust API ownership migration:** `cli::GenerateProfile` now owns the selector
 and implements `Clone`, not `Copy`. Clone a profile before passing it by value if
@@ -111,7 +125,11 @@ parameter retain their distinct typed errors.
 Input parsing retains the existing physical/decoded/cell/row/column/node budgets
 and caller-selected decoding policy. Output retains 4,096 documents, 4,096 UTF-8
 path bytes, 64 MiB per document and 256 MiB total. Strict unquoted output still
-refuses delimiter/newline-bearing values; raw-delimited mode is not admitted.
+refuses delimiter/newline-bearing values. Explicit raw mode preserves these bytes
+literally, then appends CRLF to each row. It never adds a trailing delimiter:
+that must be part of the mapped value or follow from an empty final field.
+An existing wrapper with zero rows yields a zero-byte document; missing or
+malformed wrappers are errors. An empty document set yields no documents.
 Earlier input failures prevent mapping. Mapping and serialization failures occur
 after acquisition and retain the original stage, document/path and nested cause.
 

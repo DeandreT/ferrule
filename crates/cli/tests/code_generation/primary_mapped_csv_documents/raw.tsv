@@ -1,0 +1,17 @@
+# First record establishes the first document but produces no output row.
+common-cases	success,empty,null-cell,counter,counter-again,late-map,width
+clock	2032-04-05T06:07:08Z
+request	catalog.csv
+resolved	/resolved/catalog.csv
+parameter-name	data.csv
+raw-input	Depot,Code,Count,Words\r\neast,skip,1,unused\r\nwest,keep,4,tail\r\neast,keep,3,"A,""B""|\r\nC"
+raw-empty	Depot,Code,Count,Words\r\n
+raw-null	Depot,Code,Count,Words\r\neast,skip,1,
+raw-width	Depot,Code,Count,Words\neast,keep,2,ok,extra\n
+east-path	bundles/east-2032-04-05T06:07:08Z.log
+west-path	bundles/west-2032-04-05T06:07:08Z.log
+raw-east	item-keep!|3|A,"B"|\r\nC|end|\r\n
+raw-west	item-keep!|4|tail|end|\r\n
+raw-null-expected	<empty>
+raw-counter-east	item-keep!|10|A,"B"|\r\nC|end|\r\n
+raw-counter-west	item-keep!|20|tail|end|\r\n

@@ -189,7 +189,7 @@ mod command_line {
     ))]
         #[command(group(
         clap::ArgGroup::new("csv_document_host")
-            .args(["csv_document_adapters", "primary_documents"])
+            .args(["csv_document_adapters", "primary_documents", "primary_mapped_csv_documents"])
     ))]
         Generate {
             #[arg(long)]
@@ -242,9 +242,9 @@ mod command_line {
             /// selects through a host.
             #[arg(long, alias = "primary-csv-documents", conflicts_with_all = ["csv_output", "json5_adapters", "x12_adapters", "static_document_adapters", "csv_x12_adapters", "csv_json_adapters", "csv_document_adapters"])]
             primary_documents: bool,
-            /// Generate direct primary CSV acquisition and computed-path strict CSV
-            /// documents from a saved DocumentProject, selecting its exact row field.
-            #[arg(long, value_name = "ROWS_FIELD", conflicts_with_all = ["csv_output", "csv_document_output", "json5_adapters", "x12_adapters", "x12_source_envelope_profile", "x12_target_envelope_profile", "static_document_adapters", "csv_x12_adapters", "csv_x12_target_envelope_profile", "csv_json_adapters", "csv_document_adapters", "primary_documents", "raw_delimited_crlf"])]
+            /// Generate direct primary CSV acquisition and computed-path documents
+            /// from a saved DocumentProject. Raw mode also requires no headers or BOM.
+            #[arg(long, value_name = "ROWS_FIELD", conflicts_with_all = ["csv_output", "csv_document_output", "json5_adapters", "x12_adapters", "x12_source_envelope_profile", "x12_target_envelope_profile", "static_document_adapters", "csv_x12_adapters", "csv_x12_target_envelope_profile", "csv_json_adapters", "csv_document_adapters", "primary_documents"])]
             primary_mapped_csv_documents: Option<String>,
             /// Write unescaped target fields and CRLF records; target quoting must be disabled.
             #[arg(long, requires = "csv_document_host")]

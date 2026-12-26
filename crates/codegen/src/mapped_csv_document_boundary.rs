@@ -136,9 +136,28 @@ pub fn validate_csv_mapped_document_output(
     program: &Program,
     policy: &CsvMappedDocumentOutputPolicy,
 ) -> Result<(), CsvMappedDocumentOutputError> {
+    validate_mapped_output(program, policy, false)
+}
+
+/// Only after primary filename selection and input admission have succeeded.
+pub(crate) fn validate_primary_mapped_output(
+    program: &Program,
+    policy: &CsvMappedDocumentOutputPolicy,
+) -> Result<(), CsvMappedDocumentOutputError> {
+    validate_mapped_output(program, policy, true)
+}
+
+fn validate_mapped_output(
+    program: &Program,
+    policy: &CsvMappedDocumentOutputPolicy,
+    primary: bool,
+) -> Result<(), CsvMappedDocumentOutputError> {
     crate::validate_program(program).map_err(CsvOutputError::InvalidProgram)?;
     policy.target.validate_dialect()?;
-    if policy.target.raw_delimited_crlf {
+    // Only primary acquisition can opt in. An empty raw member must be zero bytes.
+    if policy.target.raw_delimited_crlf
+        && (!primary || policy.target.has_headers || policy.target.utf8_bom)
+    {
         return Err(CsvOutputError::ConflictingFormatOptions.into());
     }
     if program.xml_boundary.is_some() {

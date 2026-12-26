@@ -1,4 +1,4 @@
-//! Explicit primary CSV acquisition composed with strict mapped-document output.
+//! Explicit primary CSV acquisition with mapped output (strict CSV by default).
 
 use std::fmt;
 
@@ -79,6 +79,9 @@ pub fn validate_primary_mapped_csv_documents(
     }
     crate::validate_primary_csv_acquisition(document.program(), &policy.input)
         .map_err(PrimaryMappedCsvDocumentBoundaryError::Input)?;
-    crate::validate_csv_mapped_document_output(document.program(), &policy.output)
-        .map_err(PrimaryMappedCsvDocumentBoundaryError::Output)
+    crate::mapped_csv_document_boundary::validate_primary_mapped_output(
+        document.program(),
+        &policy.output,
+    )
+    .map_err(PrimaryMappedCsvDocumentBoundaryError::Output)
 }

@@ -52,7 +52,7 @@ impl From<MappedCsvDocumentEmitError> for PrimaryMappedCsvDocumentEmitError {
 }
 
 /// Acquire one directly named CSV input, then map once and return the complete
-/// strict mapped CSV document list. Publishing belongs to the caller.
+/// mapped document list in the selected dialect. Publishing belongs to the caller.
 pub fn emit_with_primary_mapped_csv_documents(
     document: &DocumentProgram,
     options: &Options,
