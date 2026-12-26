@@ -38,3 +38,13 @@ Use the existing issues to coordinate these checks. They’re not claims or comp
 - [Composition coverage](https://github.com/DeandreT/ferrule/issues/1306): Test anchored ASCII ranges separately from guarded last-token selection. Verify that a volatile operand isn’t evaluated twice. For counts, distinguish an empty group from a missing value and check which scope owns each materialized result.
 
 Two output questions need independent examples before extending any profile. For repeating X12 interchanges, compare absent, null and empty string elements without widening unrelated target types. For JSON-to-X12 filenames, distinguish a single source-independent path from one path per source occurrence. Compare Rust and C# diagnostics before allowing either generator to emit files.
+
+## Cases to check before changing behavior
+
+These are unverified design questions, not new support. Start with small synthetic examples and compare complete results or exact refusals.
+
+- **Dates and clocks:** For adjacent numeric fields, should the parser consume the longest allowed prefix without retrying? Check leap days and two-digit years at 50 and 51. Keep fixed and delimited inputs as controls. Compare default minute and second padding with explicit widths.
+- **Caller culture:** Compare direct C# calls with the existing generated casing tests under Turkish, Azerbaijani and English cultures. Check scalar length after expansion and restore the original culture even on failure.
+- **Document routes:** After saving and reopening, distinguish a direct EDI input and JSON output from a wildcard input set and one output. Check that unsupported pairs still fail. Test static JSON-to-X12 descriptors separately for error order, segment endings and explicit grouping.
+- **Conditional segments:** A repeating group of scalar fields doesn’t prove it represents a compiled X12 segment. Require evidence of segment identity and reject incomplete metadata or ambiguous ownership before widening admission. Keep XML behavior unchanged.
+- **Counts and encoding:** Distinguish counting an array property from counting its members, including nulls. Compare Rust and C# X12 bytes for Latin-1 output with CRLF, including characters outside the selected encoding.
