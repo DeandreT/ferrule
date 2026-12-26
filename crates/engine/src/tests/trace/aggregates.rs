@@ -78,6 +78,7 @@ fn aggregate_inputs_keep_item_positions_and_parent_argument_order() -> Result<()
         "Input",
         vec![
             SchemaNode::scalar("Separator", ScalarType::String),
+            SchemaNode::scalar("Text", ScalarType::String),
             SchemaNode::group("Row", vec![SchemaNode::scalar("Text", ScalarType::String)])
                 .repeating(),
         ],
@@ -145,6 +146,30 @@ fn aggregate_inputs_keep_item_positions_and_parent_argument_order() -> Result<()
     };
     *value = vec!["Text".into()];
     *expression = None;
+    // A missing direct item field must not borrow the enclosing Text value.
+    let terminal_source = Instance::Group(
+        vec![
+            (
+                "Separator".into(),
+                Instance::Scalar(Value::String("|".into())),
+            ),
+            (
+                "Text".into(),
+                Instance::Scalar(Value::String("outer".into())),
+            ),
+            (
+                "Row".into(),
+                Instance::Repeated(vec![row("a"), Instance::Group(Vec::new().into()), row("b")]),
+            ),
+        ]
+        .into(),
+    );
+    let output = crate::run(&project, &terminal_source)?;
+    assert_eq!(
+        output.field("Joined").and_then(Instance::as_scalar),
+        Some(&Value::String("a|b".into()))
+    );
+
     let empty_source = Instance::Group(
         (vec![
             (
@@ -446,6 +471,137 @@ fn failed_aggregate_expression_emits_no_input_or_parent_argument() {
             "input 3:0<-0=true",
         ]
     );
+}
+
+#[test]
+fn aggregate_join_projection_failure_precedes_separator_failure() {
+    let text = |value: &str| Value::String(value.into());
+    let item_field = |name: &str| Node::SourceField {
+        path: vec![name.into()],
+        frame: Some(vec!["Row".into()]),
+    };
+    let mut project = field_trace_project(
+        SchemaNode::group(
+            "Output",
+            vec![SchemaNode::scalar("Joined", ScalarType::String)],
+        ),
+        Graph {
+            nodes: [
+                (0, item_field("Text")),
+                (1, item_field("Fail")),
+                (2, Node::Raise { message: Some(0) }),
+                (
+                    3,
+                    Node::If {
+                        condition: 1,
+                        then: 2,
+                        else_: 0,
+                    },
+                ),
+                (
+                    4,
+                    Node::Const {
+                        value: text("separator failed"),
+                    },
+                ),
+                (5, Node::Raise { message: Some(4) }),
+                (
+                    6,
+                    Node::Aggregate {
+                        function: AggregateOp::Join,
+                        collection: vec!["Row".into()],
+                        value: Vec::new(),
+                        expression: Some(3),
+                        arg: Some(5),
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        },
+        Scope {
+            bindings: vec![Binding {
+                target_field: "Joined".into(),
+                node: 6,
+            }],
+            ..Scope::default()
+        },
+    );
+    project.source = SchemaNode::group(
+        "Input",
+        vec![
+            SchemaNode::group(
+                "Row",
+                vec![
+                    SchemaNode::scalar("Text", ScalarType::String),
+                    SchemaNode::scalar("Fail", ScalarType::Bool),
+                ],
+            )
+            .repeating(),
+        ],
+    );
+    let row = |value, fail| {
+        Instance::Group(
+            vec![
+                ("Text".into(), Instance::Scalar(text(value))),
+                ("Fail".into(), Instance::Scalar(Value::Bool(fail))),
+            ]
+            .into(),
+        )
+    };
+    let verify = |case: &str, rows: Option<Vec<Instance>>, node, message: &str, order: &[&str]| {
+        let fields = rows.map_or_else(Vec::new, |rows| {
+            vec![("Row".into(), Instance::Repeated(rows))]
+        });
+        let source = Instance::Group(fields.into());
+        let collector = Collector::default();
+        let execution =
+            ExecutionContext::new(Path::new("mapping.json")).with_trace_sink(&collector);
+        assert_eq!(
+            run_with_context(&project, &source, &execution),
+            Err(crate::EngineError::MappingException {
+                node,
+                message: Some(message.into()),
+            }),
+            "{case}"
+        );
+        let events = collector.0.into_inner();
+        let reached: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::NodeInputValue {
+                    consumer: 6,
+                    input: 3,
+                    input_index: 0,
+                    value,
+                    ..
+                }
+                | TraceEvent::NodeValue { node: 4, value, .. } => Some(value.preview.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reached.as_slice(), order, "{case}");
+    };
+    verify(
+        "both can fail; item wins",
+        Some(vec![row("a", false), row("second item failed", true)]),
+        2,
+        "second item failed",
+        &["a"],
+    );
+    verify(
+        "separator fails after successful items",
+        Some(vec![row("a", false), row("b", false)]),
+        5,
+        "separator failed",
+        &["a", "b", "separator failed"],
+    );
+    for (case, rows) in [
+        ("missing collection", None),
+        ("empty collection", Some(vec![])),
+    ] {
+        verify(case, rows, 5, "separator failed", &["separator failed"]);
+    }
 }
 
 #[test]
