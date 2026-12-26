@@ -16,3 +16,25 @@ Compare `feat/json-pattern-ascii-digit` and `test/json-pattern-boundaries` separ
 Keep inline XML import, filename endpoint layout and XML signing refusal out of the CSV change. Each needs a separate scope and fresh verification. For signing refusal, check that an unsupported request is rejected before existing outputs change. Don’t merge grouped execution as a shortcut.
 
 Run the applicable [development checks](docs/development.md) on each final head. Record results and remaining gaps on the corresponding issue before requesting review.
+
+## Additional changes to verify independently
+
+These branches preserve separate changes. They haven’t been built or run for this handoff. Compare each one with current `main` before using it.
+
+- `test/projected-join-order`: Run the engine trace tests for missing item fields, empty collections and failure order. A failed item projection should stop evaluation before the separator. Keep the shared aggregate implementation on `main`.
+- `test/literal-workbook-headers`: Compare the native workbook with the generated C# workbook. Check the literal header `field_x0041_`, formula-like cell text and the original ampersand case. Inspect the cell XML as well as the decoded row.
+- `test/preserve-only-retries`: Use the offline tests under [evidence retention](https://github.com/DeandreT/ferrule/issues/360). Check that retries require a fresh lease and verify retention for both object versions. These tests don’t qualify live retention or deletion.
+- `fix/refuse-xml-output-signing`: Check both import profiles with plain XML and enabled or disabled signing. Confirm rejection leaves the design and existing destinations unchanged. Verify connected pipelines separately.
+
+## Where to pick up the remaining questions
+
+Use the existing issues to coordinate these checks. They’re not claims or completed features.
+
+- [Runtime parity](https://github.com/DeandreT/ferrule/issues/1386): Compare one shared set of scalar sort and item-selection cases in Rust and C#. Include decimal boundaries, stable ties, nulls and invalid indices. Check builtin dispatch by identity rather than display name.
+- [Source ownership](https://github.com/DeandreT/ferrule/issues/1385): Use nested collections with the same label. Check that a missing scalar or scope driver never resolves against an unrelated outer item.
+- [Importer phases](https://github.com/DeandreT/ferrule/issues/1387): Preserve the first diagnostic when separating saved connections, registration, route selection and scope construction. Keep the warning text change independent.
+- [Schema roles](https://github.com/DeandreT/ferrule/issues/1389): Check workbook layout conflicts and XML wildcard exclusions. Round-trip existing projects before separating import provenance from runtime options.
+- [Filename metadata](https://github.com/DeandreT/ferrule/issues/1182): Check unqualified preview records and wrapper text separately. A preview path must not become an input fallback.
+- [Composition coverage](https://github.com/DeandreT/ferrule/issues/1306): Test anchored ASCII ranges separately from guarded last-token selection. Verify that a volatile operand isn’t evaluated twice. For counts, distinguish an empty group from a missing value and check which scope owns each materialized result.
+
+Two output questions need independent examples before extending any profile. For repeating X12 interchanges, compare absent, null and empty string elements without widening unrelated target types. For JSON-to-X12 filenames, distinguish a single source-independent path from one path per source occurrence. Compare Rust and C# diagnostics before allowing either generator to emit files.
