@@ -630,6 +630,11 @@ fn import_resolved_attempt(
                                 schema_components.push(sc);
                             };
                             match xml_serializer::read(&component, &sc) {
+                                _ if sc.is_target() && requests_xml_output_signing(component) => {
+                                    return Err(MfdError::UnsupportedImport(format!(
+                                        "XML target `{name}` requests output signing, which is not supported"
+                                    )));
+                                }
                                 Ok(Some(serializer)) => xml_serializers.push(serializer),
                                 Ok(None) => retain(sc),
                                 Err(reason) => {
@@ -2115,6 +2120,21 @@ fn with_endpoint_filename(
 ) -> mapping::FormatOptions {
     options.endpoint_filename = endpoint_filename;
     options
+}
+
+/// A native XML document can request signing in a component-level block.
+/// Check only the enable flag; signing settings can contain a saved password.
+fn requests_xml_output_signing(component: roxmltree::Node<'_, '_>) -> bool {
+    component.attribute("kind") == Some("14")
+        && component
+            .children()
+            .filter(|node| node.has_tag_name("data") && node.tag_name().namespace().is_none())
+            .flat_map(|data| data.children())
+            .any(|node| {
+                node.has_tag_name("signature")
+                    && node.tag_name().namespace().is_none()
+                    && node.attribute("create") == Some("1")
+            })
 }
 
 /// A component's format options in its target role, including the output

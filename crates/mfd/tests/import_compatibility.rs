@@ -2,6 +2,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use mfd::{ImportIssueKind, ImportOptions, ImportProfile, MfdError};
+use test_support::TempDir;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -19,6 +20,53 @@ fn strict_profile_accepts_a_complete_engine_valid_import() -> Result<(), Box<dyn
     assert!(outcome.report.executable);
     assert!(outcome.report.issues.is_empty());
     assert!(outcome.imported.warnings.is_empty());
+    Ok(())
+}
+
+#[test]
+fn requested_xml_output_signing_cannot_import_as_plain_xml() -> Result<(), Box<dyn Error>> {
+    let directory = TempDir::new("mfd_xml_output_signing")?;
+    for name in ["people-source.xsd", "people-target.xsd", "people.xml"] {
+        std::fs::copy(fixture(name), directory.path().join(name))?;
+    }
+    let design = directory.path().join("people.mfd");
+    let baseline = std::fs::read_to_string(fixture("people.mfd"))?;
+    let source = r#"<document schema="people-source.xsd" inputinstance="people.xml" instanceroot="{}Company"/>"#;
+    let target = r#"<document schema="people-target.xsd" instanceroot="{}People"/>"#;
+    let disabled = r#"<signature create="0"><settings KeyType="Password"/></signature>"#;
+    let detached = r#"<signature create="1" stop="1"><settings KeyType="Password" SignatureType="Detached" SavePassword="0"/></signature>"#;
+    let enveloped = r#"<signature create="1" stop="1"><settings KeyType="Password" SavePassword="0"/></signature>"#;
+    let unrelated_signature = r#"<other:signature xmlns:other="urn:test" create="1"/>"#;
+    let nested_signature = r#"<other><signature create="1"/></other>"#;
+    for (case, owner, declaration, refused) in [
+        ("plain XML", target, "", false),
+        ("detached", target, detached, true),
+        ("enveloped", target, enveloped, true),
+        ("disabled", target, disabled, false),
+        ("source component", source, detached, false),
+        ("different namespace", target, unrelated_signature, false),
+        ("nested element", target, nested_signature, false),
+    ] {
+        assert_eq!(baseline.matches(owner).count(), 1, "{case}");
+        std::fs::write(
+            &design,
+            baseline.replacen(owner, &format!("{owner}{declaration}"), 1),
+        )?;
+        for profile in [ImportProfile::BestEffort, ImportProfile::Executable] {
+            let result = mfd::import_with_profile(&design, &ImportOptions::default(), profile);
+            if refused {
+                assert!(
+                    matches!(result, Err(MfdError::UnsupportedImport(message))
+                        if message == "XML target `People` requests output signing, which is not supported"),
+                    "{case}, {profile:?}"
+                );
+            } else {
+                let outcome = result?;
+                assert!(outcome.report.executable, "{case}, {profile:?}");
+                assert!(outcome.imported.project.target_options.xml_document);
+            }
+        }
+    }
     Ok(())
 }
 

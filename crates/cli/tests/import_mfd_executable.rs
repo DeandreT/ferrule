@@ -110,6 +110,56 @@ fn decode(directory: &Path, label: &str, path: &Path) -> mapping::Project {
 }
 
 #[test]
+fn xml_output_signing_refusal_preserves_existing_destinations() {
+    const TARGET: &str =
+        r#"<document schema="output.xsd" outputinstance="output.xml" instanceroot="{}Output"/>"#;
+    let project_sentinel = b"existing project\n";
+    let xml_sentinel = b"<Existing/>\n";
+    assert_eq!(DESIGN.matches(TARGET).count(), 1);
+    for (mode, settings) in [
+        ("detached", r#" SignatureType="Detached""#),
+        ("enveloped", ""),
+    ] {
+        let dir = Directory::new(mode);
+        let replacement = format!(
+            r#"{TARGET}<signature create="1" stop="1"><settings KeyType="Password"{settings} SavePassword="0"/></signature>"#
+        );
+        let design_text = DESIGN.replacen(TARGET, &replacement, 1);
+        let design = dir.design(&design_text);
+        let xml = dir.0.join("output.xml");
+        std::fs::write(&xml, xml_sentinel).unwrap();
+        for strict in [false, true] {
+            let destination = dir.0.join(format!("existing-project-{strict}.json"));
+            std::fs::write(&destination, project_sentinel).unwrap();
+            let before = std::fs::metadata(&destination).unwrap().modified().unwrap();
+            let flags = if strict {
+                vec!["--require-executable".into()]
+            } else {
+                vec![]
+            };
+            let result = run(&dir.0, &format!("signing-{strict}"), &destination, &flags);
+            assert!(!result.status.success(), "{mode}, strict={strict}");
+            assert!(result.stdout.is_empty());
+            let errors = diagnostics(&result);
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+            assert_eq!(errors[0]["command"], "import-mfd");
+            assert_eq!(errors[0]["severity"], "error");
+            assert_eq!(
+                errors[0]["message"],
+                "importing design.mfd: cannot import: XML target `Output` requests output signing, which is not supported"
+            );
+            assert_eq!(std::fs::read(&destination).unwrap(), project_sentinel);
+            assert_eq!(
+                std::fs::metadata(&destination).unwrap().modified().unwrap(),
+                before
+            );
+            assert_eq!(std::fs::read(&xml).unwrap(), xml_sentinel);
+            assert_eq!(std::fs::read(&design).unwrap(), design_text.as_bytes());
+        }
+    }
+}
+
+#[test]
 fn complete_import_has_identical_default_and_strict_projects_and_exact_values() {
     for resource_flags in [false, true] {
         let dir = Directory::new("complete");
