@@ -135,10 +135,15 @@ Add scoped checks when your change reaches these areas:
   matching `cargo test --doc --locked`, the C# runtime smoke suite under
   `runtime/csharp/Ferrule.Runtime.SmokeTests`, and
   `cargo nextest run -p cli --test code_generation --features codegen-tests --locked`
-  (plus any affected `--run-ignored only` suites in
-  [Code generation](docs/code-generation.md)).
-- **CI scripts (`scripts/ci/`):** `bash -n scripts/ci/*.sh` and the relevant
-  `python3 -B scripts/ci/test-*.py` suites.
+  (plus any affected `--run-ignored only` suites listed in
+  [Before requesting review](docs/development.md#before-requesting-review) and
+  [`.github/workflows/codegen.yml`](.github/workflows/codegen.yml)).
+- **CI scripts (`scripts/ci/`):** syntax-check each shell script individually
+  (`(set -e; for f in scripts/ci/*.sh; do bash -n "$f"; done)`) and run
+  `python3 -B` on each affected test script separately (for example,
+  `python3 -B scripts/ci/test-runner-routing.py`, matching the per-script steps
+  in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
+  [`.github/workflows/codegen.yml`](.github/workflows/codegen.yml)).
 - **Shared reference tables (`docs/reference/*.toml`):**
   `cargo run -p reference-docs` and `cargo test -p reference-docs`.
 - **Docs-only changes:** verify links, referenced commands, and Markdown
@@ -191,9 +196,9 @@ for the current HEAD:
   streaming claim requires reproducible before-and-after measurements (finite
   input, profile, environment, and full output verification), not estimates or
   universal bounds.
-- **Known problems:** a ready pull request lists `None`. Fix regressions you
-  find before marking the PR ready, or leave it as a draft and file separate
-  issues for out-of-scope gaps.
+- **Known problems:** write `None` explicitly only when no unresolved problem
+  remains. Fix regressions you find before marking the PR ready, or leave it as
+  a draft and file separate issues for out-of-scope gaps.
 
 If you pause or stop work on an assigned lane, comment in the issue so another
 contributor can pick it up. Maintainers review pull requests directly;
