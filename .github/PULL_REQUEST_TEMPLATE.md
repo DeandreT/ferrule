@@ -61,8 +61,6 @@ See CONTRIBUTING.md for setup, toolchain pins, verification commands, and eviden
 
 ## Known problems
 
-None
-
-<!-- Leave `None` only when no unresolved problem remains in this PR. Fix
-     discovered regressions before marking ready, or keep the PR as draft and
-     open a separate scoped issue for out-of-scope gaps. -->
+<!-- Write `None` explicitly only when no unresolved problem remains in this PR.
+     Fix discovered regressions before marking ready, or keep the PR as draft
+     and open a separate scoped issue for out-of-scope gaps. -->
